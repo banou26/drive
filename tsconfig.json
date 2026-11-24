@@ -22,6 +22,7 @@
     "resolveJsonModule": true,
     "verbatimModuleSyntax": true,
     "allowImportingTsExtensions": true,
+    "allowJs": true,
     "types": ["vite-plus/client", "node"]
   },
   "include": ["src", "tests", "scripts", "*.ts"]
