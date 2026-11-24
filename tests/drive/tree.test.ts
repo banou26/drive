@@ -134,6 +134,22 @@ describe('tree helpers', () => {
     const search = listVisibleEntries(idx, { view: 'my-drive', folderId: null, query: 'spec-10' })
     expect(search).toHaveLength(1)
     expect(search[0]?.locationLabel).toBe('My Drive / Work / Specs')
+
+    // Missing parentId recovers into My Drive root so files are never stranded invisible
+    idx.entries.orphan = {
+      id: 'orphan',
+      kind: 'file',
+      parentId: 'deleted-parent',
+      name: 'stranded.txt',
+      mime: 'text/plain',
+      size: 5,
+      url: 'https://cdn.fkn.app/00000000-0000-4000-8000-000000000004',
+      key: 'D'.repeat(43),
+      createdAt: 70,
+      updatedAt: 70,
+    }
+    const rootWithOrphan = listVisibleEntries(idx, { view: 'my-drive', folderId: null })
+    expect(rootWithOrphan.map((i) => i.entry.id)).toContain('orphan')
   })
 
   test('resolves restore parent to root when parent is missing or trashed', () => {

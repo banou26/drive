@@ -4,6 +4,7 @@ import type {
   AccountProfile,
   DriveBackend,
   IndexReadResult,
+  PutObjectInput,
   QuotaInfo,
   StoredObjectInfo,
   StoredReadable,
@@ -234,12 +235,12 @@ export const createMockBackendWithControls = (
         usedBytes,
         limitBytes: state.limitBytes,
         remaining: Math.max(0, state.limitBytes - usedBytes),
-        objects: state.index ? 1 : 0,
+        objects: Object.keys(state.objects).length + (state.index ? 1 : 0),
         maxObjects: 10_000,
       }
     },
 
-    putObject: async (data, opts) => {
+    putObject: async (data: PutObjectInput, opts) => {
       await readyPromise
       if (!state.signedIn) throw storageError('denied', 'storage: storing needs an account')
       if (opts?.signal?.aborted) throw opts.signal.reason
@@ -251,7 +252,28 @@ export const createMockBackendWithControls = (
         throw storageError('too-many', 'storage: too many stored objects')
       }
       const key = opts?.key ?? randomBase64UrlKey()
-      const buf = new Uint8Array(await data.arrayBuffer())
+      let buf: Uint8Array
+      if (data instanceof Blob) {
+        buf = new Uint8Array(await data.arrayBuffer())
+      } else {
+        const reader = data.stream.getReader()
+        const parts: Uint8Array[] = []
+        let total = 0
+        while (true) {
+          const { done, value } = await reader.read()
+          if (done) break
+          if (value && value.byteLength > 0) {
+            parts.push(value)
+            total += value.byteLength
+          }
+        }
+        buf = new Uint8Array(total)
+        let offset = 0
+        for (const part of parts) {
+          buf.set(part, offset)
+          offset += part.byteLength
+        }
+      }
       if (opts?.signal?.aborted) throw opts.signal.reason
       opts?.onProgress?.({ loaded: buf.byteLength, total: buf.byteLength })
       const id = crypto.randomUUID()

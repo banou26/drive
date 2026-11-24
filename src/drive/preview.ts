@@ -1,4 +1,5 @@
 export const MAX_TEXT_PREVIEW_BYTES = 2 * 1024 * 1024
+export const MAX_IMAGE_PREVIEW_BYTES = 32 * 1024 * 1024
 export const MAX_MEDIA_PREVIEW_BYTES = 64 * 1024 * 1024
 
 export type PreviewKind = 'image' | 'video' | 'audio' | 'text' | 'none'
@@ -83,9 +84,9 @@ export const classifyPreview = (
 
   if (headerBytes) {
     const raster = sniffRasterMime(headerBytes)
-    if (raster) return 'image'
+    if (raster) return entry.size <= MAX_IMAGE_PREVIEW_BYTES ? 'image' : 'none'
   } else if (mime.startsWith('image/') && mime !== 'image/svg+xml') {
-    return 'image'
+    return entry.size <= MAX_IMAGE_PREVIEW_BYTES ? 'image' : 'none'
   }
 
   if (SAFE_VIDEO_MIMES.has(mime) && entry.size <= MAX_MEDIA_PREVIEW_BYTES) return 'video'

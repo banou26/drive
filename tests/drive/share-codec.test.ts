@@ -37,6 +37,14 @@ describe('share-codec', () => {
     expect(() => encodeShareHash('bad')).toThrow()
   })
 
+  test('strips Unicode bidi controls and control chars from shared filename', () => {
+    const spoofed = 'invoice\u202Efdp.exe\u2066\u2069\u200F\x00\x07'
+    const url = buildShareUrl('https://drive.fkn.app', URL, KEY, spoofed)
+    const parsedUrl = new globalThis.URL(url)
+    const decoded = decodeShareHash(parsedUrl.hash)
+    expect(decoded?.name).toBe('invoicefdp.exe')
+  })
+
   test('report mailto contains object URL only and never includes key', () => {
     const mailto = buildReportMailto(URL)
     expect(mailto).toContain('admin@fkn.app')

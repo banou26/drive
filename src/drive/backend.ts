@@ -1,4 +1,4 @@
-import type { DriveBackend } from './types'
+import type { DriveBackend, QuotaInfo } from './types'
 
 export const isStorageQuotaError = (error: unknown): boolean =>
   error instanceof Error && (error as { code?: unknown }).code === 'quota'
@@ -6,9 +6,14 @@ export const isStorageQuotaError = (error: unknown): boolean =>
 export const isStorageTooManyError = (error: unknown): error is Error =>
   error instanceof Error && (error as { code?: unknown }).code === 'too-many'
 
-export const isHourlyRateLimitError = (error: unknown, existingObjectCount: number): boolean => {
+export const isHourlyRateLimitError = (
+  error: unknown,
+  existingObjectCount: number,
+  quota?: QuotaInfo | null,
+): boolean => {
   if (!isStorageTooManyError(error)) return false
   if (error.message.toLowerCase().includes('this hour')) return true
+  if (quota) return quota.objects < quota.maxObjects
   return existingObjectCount < 10_000
 }
 

@@ -88,6 +88,8 @@ export type IndexReadResult =
   | { status: 'corrupt', message: string }
   | { status: 'unreachable', message: string }
 
+export type PutObjectInput = Blob | { stream: ReadableStream<Uint8Array>, size: number }
+
 export type DriveBackend = {
   accountInfo: () => Promise<AccountProfile | null>
   login: () => Promise<boolean>
@@ -98,7 +100,7 @@ export type DriveBackend = {
   removeIndex?: () => Promise<void>
   quota: () => Promise<QuotaInfo | null>
   putObject: (
-    data: Blob,
+    data: PutObjectInput,
     options?: {
       key?: string
       signal?: AbortSignal

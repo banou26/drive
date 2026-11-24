@@ -29,6 +29,8 @@ describe('preview safety', () => {
 
     const pngHeader = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])
     expect(classifyPreview({ name: 'photo.png', mime: 'application/octet-stream', size: 1024 }, pngHeader)).toBe('image')
+    expect(classifyPreview({ name: 'huge.png', mime: 'image/png', size: 40 * 1024 * 1024 }, pngHeader)).toBe('none')
+    expect(classifyPreview({ name: 'huge-mime.png', mime: 'image/png', size: 40 * 1024 * 1024 })).toBe('none')
   })
 
   test('allows safe video/audio formats within cap and truncates oversized text', () => {

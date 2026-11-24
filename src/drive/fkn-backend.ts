@@ -1,3 +1,5 @@
+// Note: @fkn/lib/node-fs externalizes Node `buffer` to an empty stub in Vite browser builds.
+// Always use cloudFs.readFileSealed and Uint8Array writes; never call readFile() or string writeFile().
 import * as account from '@fkn/lib/account'
 import * as cloudFs from '@fkn/lib/cloud/fs'
 import * as storage from '@fkn/lib/storage'
@@ -24,10 +26,8 @@ const isLockedError = (error: unknown): boolean =>
 
 export const createFknBackend = (): DriveBackend => {
   const readIndexOnce = async (): Promise<{ bytes: Uint8Array, updatedAt: string | null }> => {
-    const listEntries = await cloudFs.list().catch(() => [])
-    const updatedAt = listEntries.find((entry) => entry.path === INDEX_PATH)?.updatedAt ?? null
     const sealed = await cloudFs.readFileSealed(INDEX_PATH)
-    return { bytes: sealed.data, updatedAt }
+    return { bytes: sealed.data, updatedAt: null }
   }
 
   return {
@@ -86,9 +86,7 @@ export const createFknBackend = (): DriveBackend => {
       while (true) {
         try {
           await cloudFs.promises.writeFile(INDEX_PATH, bytes, { contentType: 'application/octet-stream' })
-          const entries = await cloudFs.list().catch(() => [])
-          const updatedAt = entries.find((entry) => entry.path === INDEX_PATH)?.updatedAt ?? null
-          return { updatedAt }
+          return { updatedAt: null }
         } catch (error) {
           if (isLockedError(error) && attempt === 0) {
             attempt++
@@ -112,11 +110,18 @@ export const createFknBackend = (): DriveBackend => {
       cloudFs.quota().catch(() => null),
 
     putObject: async (data, options) => {
-      const result = await storage.put(data, {
-        key: options?.key,
-        signal: options?.signal,
-        onProgress: options?.onProgress,
-      })
+      const result = data instanceof Blob
+        ? await storage.put(data, {
+            key: options?.key,
+            signal: options?.signal,
+            onProgress: options?.onProgress,
+          })
+        : await storage.put(data.stream, {
+            size: data.size,
+            key: options?.key,
+            signal: options?.signal,
+            onProgress: options?.onProgress,
+          })
       return {
         url: result.url,
         size: result.size,

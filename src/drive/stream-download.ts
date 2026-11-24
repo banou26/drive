@@ -77,7 +77,12 @@ export const openStreamSink = async (name: string, size = 0): Promise<Sink | nul
   })
 
   worker.postMessage({ type: 'stream-open', id, name, size }, [channel.port2])
-  if (!await withTimeout(opened, READY_MS)) { port.onmessage = null; port.close(); return null }
+  if (!await withTimeout(opened, READY_MS)) {
+    try { worker.postMessage({ type: 'stream-abort', id }) } catch {}
+    port.onmessage = null
+    port.close()
+    return null
+  }
 
   const frame = openDownloadFrame(STREAM_PREFIX + id + '/' + encodeURIComponent(name))
 
@@ -104,6 +109,7 @@ export const openStreamSink = async (name: string, size = 0): Promise<Sink | nul
   }
 
   const abort = () => {
+    try { worker.postMessage({ type: 'stream-abort', id }) } catch {}
     try { port.postMessage({ type: 'abort', reason: 'cancelled' }) } catch {}
     teardown()
   }
@@ -115,8 +121,8 @@ export const openStreamSink = async (name: string, size = 0): Promise<Sink | nul
     ready.then(() => true),
     new Promise<false>((resolve) => setTimeout(() => resolve(false), FIRST_PULL_MS)),
   ])
-  if (failure) { teardown(); throw failure }
-  if (!started) { teardown(); return null }
+  if (failure) { abort(); throw failure }
+  if (!started) { abort(); return null }
 
   return {
     write: async (chunk) => {

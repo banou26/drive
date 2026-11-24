@@ -2,7 +2,7 @@ import { showSaveFilePicker } from '@banou/ponyfill'
 
 import type { DriveBackend, DriveEntry, DriveFileEntry } from './types'
 import { openStreamSink, type Sink } from './stream-download'
-import { collectSubtree, deduplicateZipPaths } from './tree'
+import { collectSubtree, deduplicateZipPaths, isEffectivelyTrashed } from './tree'
 import { writeZip, type ZipEntry } from './zip'
 
 const MAX_BUFFERED_BYTES = 512 * 1024 * 1024
@@ -86,8 +86,9 @@ export const streamReadableToSink = async (
       const { done, value } = await reader.read()
       if (done) break
       if (value && value.byteLength > 0) {
+        const bytes = value.byteLength
         await sink.write(value)
-        loaded += value.byteLength
+        loaded += bytes
         onProgress?.(loaded)
       }
     }
@@ -163,7 +164,7 @@ export const collectFilesForZip = (
     }
     const subtree = collectSubtree(entries, [root.id])
     for (const node of subtree) {
-      if (node.kind !== 'file' || seenFiles.has(node.id)) continue
+      if (node.kind !== 'file' || isEffectivelyTrashed(entries, node) || seenFiles.has(node.id)) continue
       seenFiles.add(node.id)
       rawItems.push({
         file: node,

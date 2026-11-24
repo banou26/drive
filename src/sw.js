@@ -30,7 +30,9 @@ self.addEventListener('install', (event) => {
     const cache = await caches.open(CACHE)
     const missing = []
     for (const [path] of MANIFEST) {
-      if (!await caches.match(path)) missing.push(path)
+      const existing = await caches.match(path)
+      if (existing) await cache.put(path, existing.clone())
+      else missing.push(path)
     }
     if (missing.length === 0) return
     const answers = await Promise.all(missing.map(async (path) => [path, await fetch(path)]))
@@ -56,6 +58,7 @@ self.addEventListener('activate', (event) => {
 })
 
 const SILENT_MINUTES = 11
+const IDLE_STREAM_MS = 30_000
 
 self.addEventListener('message', (event) => {
   const data = event.data
@@ -63,8 +66,31 @@ self.addEventListener('message', (event) => {
   if (data.type === 'stream-open') {
     const port = event.ports[0]
     if (!port) return
-    live.set(data.id, { name: data.name, size: data.size, port, resolvePull: null, silent: 0 })
+    const idle = setTimeout(() => {
+      const cur = live.get(data.id)
+      if (!cur || cur.started) return
+      live.delete(data.id)
+      try { cur.port.close() } catch {}
+    }, IDLE_STREAM_MS)
+    live.set(data.id, {
+      name: data.name,
+      size: data.size,
+      port,
+      resolvePull: null,
+      silent: 0,
+      started: false,
+      idle,
+    })
     port.postMessage({ type: 'stream-ready' })
+    return
+  }
+  if (data.type === 'stream-abort') {
+    const cur = live.get(data.id)
+    if (cur && !cur.started) {
+      clearTimeout(cur.idle)
+      live.delete(data.id)
+      try { cur.port.close() } catch {}
+    }
     return
   }
   if (data.type === 'ping' && live.has(data.id) && event.source) {
@@ -124,6 +150,8 @@ self.addEventListener('fetch', (event) => {
     event.respondWith(new Response('Unknown download', { status: 404 }))
     return
   }
+  entry.started = true
+  clearTimeout(entry.idle)
 
   let headers
   try {
@@ -145,6 +173,7 @@ self.addEventListener('fetch', (event) => {
   const finish = () => {
     if (entry.done) return
     entry.done = true
+    clearTimeout(entry.idle)
     clearInterval(entry.watch)
     live.delete(id)
     const resolve = entry.resolvePull

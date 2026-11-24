@@ -41,6 +41,24 @@ export const encodeShareHash = (key: string, name?: string): string => {
   return `#${key}.${encodedName}`
 }
 
+const isUnsafeDisplayCode = (code: number): boolean =>
+  code < 0x20
+  || code === 0x7f
+  || code === 0x061c
+  || code === 0x200e
+  || code === 0x200f
+  || (code >= 0x202a && code <= 0x202e)
+  || (code >= 0x2066 && code <= 0x2069)
+
+const sanitizeDisplayName = (raw: string): string => {
+  let cleaned = ''
+  for (let i = 0; i < raw.length; i++) {
+    const code = raw.charCodeAt(i)
+    if (!isUnsafeDisplayCode(code)) cleaned += raw[i]
+  }
+  return cleaned.trim()
+}
+
 export const decodeShareHash = (hash: string): { key: string, name: string | null } | null => {
   const clean = hash.startsWith('#') ? hash.slice(1) : hash
   if (!clean) return null
@@ -53,7 +71,7 @@ export const decodeShareHash = (hash: string): { key: string, name: string | nul
   const bytes = fromBase64Url(encodedName)
   if (!bytes) return { key, name: null }
   try {
-    const decoded = new TextDecoder('utf-8', { fatal: true }).decode(bytes).trim()
+    const decoded = sanitizeDisplayName(new TextDecoder('utf-8', { fatal: true }).decode(bytes))
     return { key, name: decoded || null }
   } catch {
     return { key, name: null }

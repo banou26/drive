@@ -32,6 +32,8 @@ const IGNORED_FILES = new Set(['.ds_store', 'thumbs.db', 'desktop.ini'])
 const MAX_CONCURRENCY = 3
 const BATCH_COMMIT_SIZE = 5
 const BATCH_COMMIT_MS = 2_000
+const PROGRESS_EMIT_MS = 100
+const DEFAULT_RATE_LIMIT_RETRY_MS = 5 * 60_000
 
 const isIgnoredFileName = (name: string): boolean => IGNORED_FILES.has(name.toLowerCase())
 
@@ -39,6 +41,7 @@ type PendingEntry = {
   item: UploadItem
   file: File
   controller?: AbortController
+  pendingAttachment?: UploadAttachment
 }
 
 type PendingCommit = {
@@ -97,12 +100,21 @@ export const extractDroppedFiles = async (dataTransfer: DataTransfer): Promise<R
     }))
 }
 
-export const createUploadQueue = (backend: DriveBackend, store: DriveStore) => {
+export const createUploadQueue = (
+  backend: DriveBackend,
+  store: DriveStore,
+  options: { rateLimitRetryMs?: number } = {},
+) => {
+  const rateLimitRetryMs = options.rateLimitRetryMs ?? DEFAULT_RATE_LIMIT_RETRY_MS
   const records = new Map<string, PendingEntry>()
   const commitBuffer: PendingCommit[] = []
+  let queuedIds: string[] = []
+  let queueHead = 0
   let pausedReason: UploadPauseReason = null
   let activeCount = 0
   let commitTimer: ReturnType<typeof setTimeout> | null = null
+  let progressTimer: ReturnType<typeof setTimeout> | null = null
+  let rateLimitTimer: ReturnType<typeof setTimeout> | null = null
   let committing = Promise.resolve()
   let snapshot: UploadQueueSnapshot = { items: [], pausedReason: null }
   const listeners = new Set<() => void>()
@@ -115,13 +127,62 @@ export const createUploadQueue = (backend: DriveBackend, store: DriveStore) => {
     window.onbeforeunload = active ? (e) => { e.preventDefault() } : null
   }
 
-  const emit = () => {
+  const emitNow = () => {
+    if (progressTimer) {
+      clearTimeout(progressTimer)
+      progressTimer = null
+    }
     snapshot = {
       items: Array.from(records.values(), (r) => ({ ...r.item })),
       pausedReason,
     }
     updateBeforeUnload()
     for (const listener of listeners) listener()
+  }
+
+  const emitProgress = () => {
+    if (progressTimer) return
+    progressTimer = setTimeout(() => {
+      progressTimer = null
+      emitNow()
+    }, PROGRESS_EMIT_MS)
+  }
+
+  const enqueueWaiting = (id: string) => {
+    queuedIds.push(id)
+  }
+
+  const dequeueWaiting = (): PendingEntry | undefined => {
+    while (queueHead < queuedIds.length) {
+      const id = queuedIds[queueHead++]
+      if (queueHead > 256 && queueHead * 2 >= queuedIds.length) {
+        queuedIds = queuedIds.slice(queueHead)
+        queueHead = 0
+      }
+      if (!id) continue
+      const entry = records.get(id)
+      if (entry && entry.item.status === 'queued') return entry
+    }
+    if (queueHead > 0) {
+      queuedIds = []
+      queueHead = 0
+    }
+    return undefined
+  }
+
+  const clearRateLimitTimer = () => {
+    if (rateLimitTimer) {
+      clearTimeout(rateLimitTimer)
+      rateLimitTimer = null
+    }
+  }
+
+  const scheduleRateLimitResume = () => {
+    if (rateLimitTimer) return
+    rateLimitTimer = setTimeout(() => {
+      rateLimitTimer = null
+      if (pausedReason === 'rate-limit') resume()
+    }, rateLimitRetryMs)
   }
 
   const flushCommits = (): Promise<void> => {
@@ -140,7 +201,10 @@ export const createUploadQueue = (backend: DriveBackend, store: DriveStore) => {
         if (expectedGen !== store.getGeneration()) return
         for (const entry of batch) {
           const rec = records.get(entry.itemId)
-          if (rec && rec.item.status === 'committing') rec.item.status = 'done'
+          if (rec) {
+            rec.pendingAttachment = undefined
+            if (rec.item.status === 'committing') rec.item.status = 'done'
+          }
         }
       } catch (error) {
         const message = error instanceof Error ? error.message : 'Failed to save file metadata'
@@ -152,12 +216,13 @@ export const createUploadQueue = (backend: DriveBackend, store: DriveStore) => {
           }
         }
       }
-      emit()
+      emitNow()
     })
     return committing
   }
 
   const scheduleCommit = (itemId: string, attachment: UploadAttachment) => {
+    if (commitBuffer.some((c) => c.itemId === itemId)) return
     commitBuffer.push({ itemId, attachment })
     if (commitBuffer.length >= BATCH_COMMIT_SIZE) {
       void flushCommits()
@@ -171,7 +236,7 @@ export const createUploadQueue = (backend: DriveBackend, store: DriveStore) => {
   const pump = () => {
     if (pausedReason !== null) return
     while (activeCount < MAX_CONCURRENCY) {
-      const next = Array.from(records.values()).find((r) => r.item.status === 'queued')
+      const next = dequeueWaiting()
       if (!next) break
       activeCount++
       void runOne(next)
@@ -187,7 +252,7 @@ export const createUploadQueue = (backend: DriveBackend, store: DriveStore) => {
     entry.controller = controller
     entry.item.status = 'uploading'
     entry.item.error = undefined
-    emit()
+    emitNow()
 
     try {
       const putRes = await backend.putObject(entry.file, {
@@ -195,7 +260,7 @@ export const createUploadQueue = (backend: DriveBackend, store: DriveStore) => {
         onProgress: ({ loaded }) => {
           if (entry.item.status !== 'uploading') return
           entry.item.loaded = loaded
-          emit()
+          emitProgress()
         },
       })
 
@@ -207,15 +272,11 @@ export const createUploadQueue = (backend: DriveBackend, store: DriveStore) => {
       if (controller.signal.aborted) {
         await backend.deleteObject(putRes.url).catch(() => {})
         entry.item.status = 'cancelled'
-        emit()
+        emitNow()
         return
       }
 
-      entry.item.loaded = entry.item.size
-      entry.item.status = 'committing'
-      emit()
-
-      scheduleCommit(entry.item.id, {
+      const attachment: UploadAttachment = {
         parentId: entry.item.parentId,
         name: entry.item.name,
         mime: entry.item.mime,
@@ -223,7 +284,17 @@ export const createUploadQueue = (backend: DriveBackend, store: DriveStore) => {
         url: putRes.url,
         key: putRes.key,
         createdAt: putRes.created,
-      })
+      }
+      entry.pendingAttachment = attachment
+      await store.recordPendingUpload(attachment).catch(() => {})
+
+      if (startGen !== store.getGeneration()) return
+
+      entry.item.loaded = entry.item.size
+      entry.item.status = 'committing'
+      emitNow()
+
+      scheduleCommit(entry.item.id, attachment)
     } catch (error) {
       if (startGen !== store.getGeneration()) return
       if (controller.signal.aborted) {
@@ -232,16 +303,24 @@ export const createUploadQueue = (backend: DriveBackend, store: DriveStore) => {
         entry.item.status = 'queued'
         entry.item.loaded = 0
         pausedReason = 'quota'
+        enqueueWaiting(entry.item.id)
       } else if (isStorageTooManyError(error)) {
-        const count = countStoredObjects(store.getSnapshot().index)
+        const snap = store.getSnapshot()
+        const count = countStoredObjects(snap.index)
         entry.item.status = 'queued'
         entry.item.loaded = 0
-        pausedReason = isHourlyRateLimitError(error, count) ? 'rate-limit' : 'object-cap'
+        enqueueWaiting(entry.item.id)
+        if (isHourlyRateLimitError(error, count, snap.quota)) {
+          pausedReason = 'rate-limit'
+          scheduleRateLimitResume()
+        } else {
+          pausedReason = 'object-cap'
+        }
       } else {
         entry.item.status = 'error'
         entry.item.error = error instanceof Error ? error.message : 'Upload failed'
       }
-      emit()
+      emitNow()
     } finally {
       entry.controller = undefined
       activeCount--
@@ -254,11 +333,18 @@ export const createUploadQueue = (backend: DriveBackend, store: DriveStore) => {
       clearTimeout(commitTimer)
       commitTimer = null
     }
+    if (progressTimer) {
+      clearTimeout(progressTimer)
+      progressTimer = null
+    }
+    clearRateLimitTimer()
     commitBuffer.length = 0
+    queuedIds = []
+    queueHead = 0
     for (const rec of records.values()) rec.controller?.abort()
     records.clear()
     pausedReason = null
-    emit()
+    emitNow()
   })
 
   const enqueueFiles = (files: readonly File[], parentId: string | null) => {
@@ -277,17 +363,28 @@ export const createUploadQueue = (backend: DriveBackend, store: DriveStore) => {
         },
         file,
       })
+      enqueueWaiting(id)
     }
-    emit()
+    emitNow()
     pump()
   }
 
   const enqueueRelativeFiles = async (inputs: readonly RelativeFileInput[], rootParentId: string | null) => {
     const resolvedDirs = new Set<string>()
+    const cleanDirKey = (relativePath: string): { dirKey: string, fileName: string, fallbackName: string } => {
+      const parts = relativePath.split('/').filter(Boolean)
+      const dirParts = parts.slice(0, -1).map((seg) => seg.trim()).filter(Boolean)
+      const last = (parts[parts.length - 1] ?? '').trim()
+      return {
+        dirKey: dirParts.join('/'),
+        fileName: last,
+        fallbackName: parts.join('/'),
+      }
+    }
+
     for (const { file, relativePath } of inputs) {
       if (isIgnoredFileName(file.name)) continue
-      const parts = relativePath.split('/').filter(Boolean)
-      const dirKey = parts.length > 1 ? parts.slice(0, -1).join('/') : ''
+      const { dirKey } = cleanDirKey(relativePath)
       if (dirKey) resolvedDirs.add(dirKey)
     }
 
@@ -298,24 +395,24 @@ export const createUploadQueue = (backend: DriveBackend, store: DriveStore) => {
 
     for (const { file, relativePath } of inputs) {
       if (isIgnoredFileName(file.name)) continue
-      const parts = relativePath.split('/').filter(Boolean)
-      const dirKey = parts.length > 1 ? parts.slice(0, -1).join('/') : ''
-      const fileName = parts[parts.length - 1] ?? file.name
+      const { dirKey, fileName } = cleanDirKey(relativePath)
+      const cleanFileName = fileName || file.name
       const id = crypto.randomUUID()
       records.set(id, {
         item: {
           id,
-          name: fileName,
+          name: cleanFileName,
           size: file.size,
           loaded: 0,
-          mime: guessMimeFromName(fileName, file.type),
+          mime: guessMimeFromName(cleanFileName, file.type),
           parentId: dirCache.get(dirKey) ?? rootParentId,
           status: 'queued',
         },
         file,
       })
+      enqueueWaiting(id)
     }
-    emit()
+    emitNow()
     pump()
   }
 
@@ -324,7 +421,7 @@ export const createUploadQueue = (backend: DriveBackend, store: DriveStore) => {
     if (!rec) return
     if (rec.item.status === 'queued') {
       rec.item.status = 'cancelled'
-      emit()
+      emitNow()
       return
     }
     rec.controller?.abort()
@@ -333,27 +430,43 @@ export const createUploadQueue = (backend: DriveBackend, store: DriveStore) => {
   const retryItem = (id: string) => {
     const rec = records.get(id)
     if (!rec || (rec.item.status !== 'error' && rec.item.status !== 'cancelled')) return
+    rec.item.error = undefined
+    clearRateLimitTimer()
+    pausedReason = null
+    if (rec.pendingAttachment) {
+      rec.item.status = 'committing'
+      rec.item.loaded = rec.item.size
+      emitNow()
+      scheduleCommit(rec.item.id, rec.pendingAttachment)
+      if (activeCount === 0) void flushCommits()
+      return
+    }
     rec.item.status = 'queued'
     rec.item.loaded = 0
-    rec.item.error = undefined
-    pausedReason = null
-    emit()
+    enqueueWaiting(id)
+    emitNow()
     pump()
   }
 
   const resume = () => {
+    clearRateLimitTimer()
     pausedReason = null
-    emit()
+    emitNow()
     pump()
   }
 
   const clearFinished = () => {
     for (const [id, rec] of records.entries()) {
       if (rec.item.status === 'done' || rec.item.status === 'cancelled' || rec.item.status === 'error') {
+        if ((rec.item.status === 'error' || rec.item.status === 'cancelled') && rec.pendingAttachment) {
+          const orphanUrl = rec.pendingAttachment.url
+          void store.discardPendingUpload(orphanUrl).catch(() => {})
+          void backend.deleteObject(orphanUrl).catch(() => {})
+        }
         records.delete(id)
       }
     }
-    emit()
+    emitNow()
   }
 
   const flush = () => flushCommits()

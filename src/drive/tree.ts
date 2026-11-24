@@ -216,7 +216,13 @@ export const listVisibleEntries = (
 
   if (view === 'my-drive') {
     for (const entry of Object.values(entries)) {
-      if (entry.parentId !== folderId) continue
+      if (folderId === null) {
+        const parent = entry.parentId === null ? null : entries[entry.parentId]
+        const atRoot = entry.parentId === null || !parent || parent.kind !== 'folder'
+        if (!atRoot) continue
+      } else if (entry.parentId !== folderId) {
+        continue
+      }
       if (isEffectivelyTrashed(entries, entry)) continue
       items.push({ entry })
     }
