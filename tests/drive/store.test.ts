@@ -432,4 +432,105 @@ describe('drive store', () => {
     expect((await controls.backend.listObjects()).map((o) => o.url)).toContain(put.url)
     store.destroy()
   })
+
+  test('skips missing deleted CDN objects during pending journal replay and clears journal on orphan/retired wipe', async () => {
+    const controls = createMockBackendWithControls()
+    const goneUrl = 'https://cdn.fkn.app/00000000-0000-4000-8000-000000000777'
+    const deadKey = 'M'.repeat(43)
+    const records = new Map<string, { url: string, accountName: string, attachment: UploadAttachment }>([
+      [
+        goneUrl,
+        {
+          url: goneUrl,
+          accountName: 'banou',
+          attachment: {
+            parentId: null,
+            name: 'deleted-orphan.txt',
+            mime: 'text/plain',
+            size: 12,
+            url: goneUrl,
+            key: deadKey,
+            createdAt: 100,
+          },
+        },
+      ],
+    ])
+    const journal = {
+      put: async (accountName: string, attachment: UploadAttachment) => {
+        records.set(attachment.url, { url: attachment.url, accountName, attachment })
+      },
+      remove: async (urls: readonly string[]) => {
+        for (const u of urls) records.delete(u)
+      },
+      list: async (accountName: string) =>
+        Array.from(records.values())
+          .filter((r) => r.accountName === accountName)
+          .map((r) => r.attachment),
+    }
+
+    const store = createDriveStore(controls.backend, { journal })
+    await store.init()
+
+    expect(Object.keys(store.getSnapshot().index.entries)).toEqual([])
+    expect(records.has(goneUrl)).toBe(false)
+
+    // deleteOrphans and wipeRetiredStorage also purge removed URLs from journal
+    await store.createFolder(null, 'Root')
+    const orphan = await controls.seedOrphan(20, 100_000_000)
+    await journal.put('banou', {
+      parentId: null,
+      name: 'late-orphan.txt',
+      mime: 'text/plain',
+      size: 20,
+      url: orphan.url,
+      key: deadKey,
+      createdAt: orphan.created,
+    })
+    await store.deleteOrphans([orphan.url])
+    expect(records.has(orphan.url)).toBe(false)
+
+    controls.setRetired(true)
+    await journal.put('banou', {
+      parentId: null,
+      name: 'retired-pending.txt',
+      mime: 'text/plain',
+      size: 5,
+      url: goneUrl,
+      key: deadKey,
+      createdAt: 100,
+    })
+    await store.wipeRetiredStorage()
+    expect(await journal.list('banou')).toEqual([])
+    store.destroy()
+  })
+
+  test('moveEntries ignores stale deleted ids and stopSharing cleans up new object if index commit fails', async () => {
+    const controls = createMockBackendWithControls()
+    const store = createDriveStore(controls.backend)
+    await store.init()
+
+    const dest = await store.createFolder(null, 'Dest')
+    const put = await controls.backend.putObject(new Blob(['payload']))
+    const [live] = await store.attachUploadedFiles([{
+      parentId: null,
+      name: 'live.txt',
+      mime: 'text/plain',
+      size: put.size,
+      url: put.url,
+      key: put.key,
+      createdAt: put.created,
+    }])
+    const liveId = live?.id ?? ''
+
+    // Including a deleted/missing id moves the surviving live item instead of throwing
+    await store.moveEntries([liveId, 'deleted-elsewhere'], dest.id)
+    expect(store.getSnapshot().index.entries[liveId]?.parentId).toBe(dest.id)
+
+    // Fail index write during stopSharing -> newly uploaded object is deleted cleanly
+    controls.setLocked(true)
+    await expect(store.stopSharing(liveId)).rejects.toThrow()
+    const remainingUrls = (await controls.backend.listObjects()).map((o) => o.url)
+    expect(remainingUrls).toEqual([put.url])
+    store.destroy()
+  })
 })

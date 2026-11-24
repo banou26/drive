@@ -289,6 +289,13 @@ export const createUploadQueue = (
       await store.recordPendingUpload(attachment).catch(() => {})
 
       if (startGen !== store.getGeneration()) return
+      if (controller.signal.aborted) {
+        entry.pendingAttachment = undefined
+        await store.discardUnreferencedUpload(putRes.url).catch(() => {})
+        entry.item.status = 'cancelled'
+        emitNow()
+        return
+      }
 
       entry.item.loaded = entry.item.size
       entry.item.status = 'committing'
@@ -460,8 +467,7 @@ export const createUploadQueue = (
       if (rec.item.status === 'done' || rec.item.status === 'cancelled' || rec.item.status === 'error') {
         if ((rec.item.status === 'error' || rec.item.status === 'cancelled') && rec.pendingAttachment) {
           const orphanUrl = rec.pendingAttachment.url
-          void store.discardPendingUpload(orphanUrl).catch(() => {})
-          void backend.deleteObject(orphanUrl).catch(() => {})
+          void store.discardUnreferencedUpload(orphanUrl).catch(() => {})
         }
         records.delete(id)
       }

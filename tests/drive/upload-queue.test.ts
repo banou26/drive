@@ -229,4 +229,44 @@ describe('upload-queue', () => {
     expect(queue2.getSnapshot().items[0]?.status).toBe('done')
     store2.destroy()
   })
+
+  test('clearFinished does not delete an uploaded object if the index already references it', async () => {
+    const controls = createMockBackendWithControls()
+    let dropAck = true
+    const deletedUrls: string[] = []
+    const origWrite = controls.backend.writeIndex
+    const origDelete = controls.backend.deleteObject
+    const spyBackend: DriveBackend = {
+      ...controls.backend,
+      writeIndex: async (bytes, ifUpdatedAt) => {
+        const res = await origWrite(bytes, ifUpdatedAt)
+        if (dropAck) throw new Error('network dropped after write')
+        return res
+      },
+      deleteObject: async (url) => {
+        deletedUrls.push(url)
+        return origDelete(url)
+      },
+    }
+
+    const store = createDriveStore(spyBackend)
+    await store.init()
+    const queue = createUploadQueue(spyBackend, store)
+
+    queue.enqueueFiles([new File(['saved-anyway'], 'saved.txt')], null)
+    await flushAsync()
+    await queue.flush()
+
+    // Write landed remotely before ack threw, so item is 'error' with pendingAttachment
+    expect(queue.getSnapshot().items[0]?.status).toBe('error')
+    dropAck = false
+
+    queue.clearFinished()
+    await flushAsync()
+
+    expect(deletedUrls).toEqual([])
+    const objects = await controls.backend.listObjects()
+    expect(objects).toHaveLength(1)
+    store.destroy()
+  })
 })

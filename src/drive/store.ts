@@ -261,7 +261,22 @@ export const createDriveStore = (
       await journal.remove(alreadyCommitted.map((item) => item.url)).catch(() => {})
     }
     if (missing.length > 0 && expectedGen === generation) {
-      await attachUploadedFiles(missing).catch(() => {})
+      let listed: StoredObjectInfo[]
+      try {
+        listed = await backend.listObjects()
+      } catch {
+        return
+      }
+      if (expectedGen !== generation) return
+      const readyUrls = new Set(listed.filter((o) => o.status === 'ready').map((o) => o.url))
+      const alive = missing.filter((item) => readyUrls.has(item.url))
+      const dead = missing.filter((item) => !readyUrls.has(item.url))
+      if (dead.length > 0) {
+        await journal.remove(dead.map((item) => item.url)).catch(() => {})
+      }
+      if (alive.length > 0 && expectedGen === generation) {
+        await attachUploadedFiles(alive).catch(() => {})
+      }
     }
   }
 
@@ -407,8 +422,20 @@ export const createDriveStore = (
     await journal.put(accountName, attachment)
   }
 
-  const discardPendingUpload = async (url: string): Promise<void> => {
-    await journal.remove([url])
+  const discardUnreferencedUpload = async (url: string): Promise<void> => {
+    const myGen = generation
+    const deleted = await withIndexLock(async () => {
+      await journal.remove([url]).catch(() => {})
+      if (myGen !== generation) return false
+      const read = await backend.readIndex()
+      if (myGen !== generation) return false
+      const canDelete = read.status === 'missing'
+        || (read.status === 'ok' && !collectReferencedUrls(read.index).has(url))
+      if (!canDelete) return false
+      await backend.deleteObject(url).catch(() => {})
+      return true
+    })
+    if (deleted && myGen === generation) void refreshQuota(myGen)
   }
 
   const createFolder = (parentId: string | null, name: string): Promise<DriveFolderEntry> => {
@@ -522,12 +549,16 @@ export const createDriveStore = (
   const moveEntries = (ids: readonly string[], targetFolderId: string | null): Promise<void> =>
     mutateIndex<string[]>(
       (current, now) => {
-        if (!canMove(current.entries, ids, targetFolderId)) {
+        const existingIds = ids.filter((id) => Boolean(current.entries[id]))
+        if (existingIds.length === 0) {
+          return { next: current, result: [], skipped: true }
+        }
+        if (!canMove(current.entries, existingIds, targetFolderId)) {
           throw new Error('Cannot move into that folder')
         }
         const entries = { ...current.entries }
         const movedIds: string[] = []
-        for (const id of ids) {
+        for (const id of existingIds) {
           const existing = entries[id]
           if (!existing) continue
           entries[id] = { ...existing, parentId: targetFolderId, updatedAt: now }
@@ -687,32 +718,41 @@ export const createDriveStore = (
       throw new Error('Account changed during operation')
     }
 
-    const { updated, previousUrl } = await mutateIndex<{ updated: DriveFileEntry | null, previousUrl: string | null }>(
-      (current, now) => {
-        const fresh = current.entries[id]
-        if (!fresh || fresh.kind !== 'file') {
-          return { next: current, result: { updated: null, previousUrl: null }, skipped: true }
-        }
-        const nextEntry: DriveFileEntry = {
-          ...fresh,
-          url: uploaded.url,
-          key: uploaded.key,
-          size: uploaded.size,
-          updatedAt: now,
-        }
-        delete nextEntry.shared
-        return {
-          next: { ...current, entries: { ...current.entries, [id]: nextEntry } },
-          result: { updated: nextEntry, previousUrl: fresh.url },
-        }
-      },
-      (persisted, result) => {
-        if (!result.updated) return true
-        if (persisted.tombstones?.[result.updated.id] !== undefined) return true
-        const current = persisted.entries[result.updated.id]
-        return Boolean(current && current.kind === 'file' && current.url === uploaded.url && !current.shared)
-      },
-    )
+    let updated: DriveFileEntry | null = null
+    let previousUrl: string | null = null
+    try {
+      const committed = await mutateIndex<{ updated: DriveFileEntry | null, previousUrl: string | null }>(
+        (current, now) => {
+          const fresh = current.entries[id]
+          if (!fresh || fresh.kind !== 'file') {
+            return { next: current, result: { updated: null, previousUrl: null }, skipped: true }
+          }
+          const nextEntry: DriveFileEntry = {
+            ...fresh,
+            url: uploaded.url,
+            key: uploaded.key,
+            size: uploaded.size,
+            updatedAt: now,
+          }
+          delete nextEntry.shared
+          return {
+            next: { ...current, entries: { ...current.entries, [id]: nextEntry } },
+            result: { updated: nextEntry, previousUrl: fresh.url },
+          }
+        },
+        (persisted, result) => {
+          if (!result.updated) return true
+          if (persisted.tombstones?.[result.updated.id] !== undefined) return true
+          const current = persisted.entries[result.updated.id]
+          return Boolean(current && current.kind === 'file' && current.url === uploaded.url && !current.shared)
+        },
+      )
+      updated = committed.updated
+      previousUrl = committed.previousUrl
+    } catch (error) {
+      await backend.deleteObject(uploaded.url).catch(() => {})
+      throw error
+    }
 
     if (!updated) {
       await backend.deleteObject(uploaded.url).catch(() => {})
@@ -788,6 +828,7 @@ export const createDriveStore = (
       if (myGen !== generation) return
       if (allowedUrls.length > 0) {
         await runInSeries(allowedUrls, DELETE_CONCURRENCY, (url) => backend.deleteObject(url).catch(() => {}))
+        await journal.remove(allowedUrls).catch(() => {})
       }
       if (myGen !== generation) return
       const deletedSet = new Set(allowedUrls)
@@ -802,11 +843,20 @@ export const createDriveStore = (
 
   const wipeRetiredStorage = async (): Promise<void> => {
     const myGen = generation
+    const accountName = snapshot.account?.name
     patch({ busy: true })
     try {
       const listed = await backend.listObjects()
       if (myGen !== generation) return
-      await runInSeries(listed.map((o) => o.url), DELETE_CONCURRENCY, (url) => backend.deleteObject(url).catch(() => {}))
+      const urls = listed.map((o) => o.url)
+      await runInSeries(urls, DELETE_CONCURRENCY, (url) => backend.deleteObject(url).catch(() => {}))
+      await journal.remove(urls).catch(() => {})
+      if (accountName !== undefined) {
+        const pending = await journal.list(accountName).catch(() => [])
+        if (pending.length > 0) {
+          await journal.remove(pending.map((item) => item.url)).catch(() => {})
+        }
+      }
       if (myGen !== generation) return
       if (backend.removeIndex) {
         await backend.removeIndex()
@@ -848,7 +898,7 @@ export const createDriveStore = (
     destroy,
     refresh: () => load(generation),
     recordPendingUpload,
-    discardPendingUpload,
+    discardUnreferencedUpload,
     login,
     logout,
     createFolder,

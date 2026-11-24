@@ -8,7 +8,7 @@ let nextId = 1
 let listening = false
 
 const handleKeyDown = (event: KeyboardEvent) => {
-  if (event.key !== 'Escape' || stack.length === 0) return
+  if (event.key !== 'Escape' || event.isComposing || stack.length === 0) return
   const top = stack[stack.length - 1]
   if (!top) return
   event.preventDefault()

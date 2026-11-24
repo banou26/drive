@@ -38,7 +38,7 @@ describe('share-codec', () => {
   })
 
   test('strips Unicode bidi controls and control chars from shared filename', () => {
-    const spoofed = 'invoice\u202Efdp.exe\u2066\u2069\u200F\x00\x07'
+    const spoofed = 'invoice\u202Efdp.exe\u2066\u2069\u200F\u0085\u2028\u2029\uFEFF\u00AD\x00\x07'
     const url = buildShareUrl('https://drive.fkn.app', URL, KEY, spoofed)
     const parsedUrl = new globalThis.URL(url)
     const decoded = decodeShareHash(parsedUrl.hash)

@@ -96,6 +96,7 @@ export const ContextMenu = ({
   }, [x, y])
 
   useLayoutEffect(() => {
+    const previousFocus = document.activeElement as HTMLElement | null
     const layer = pushLayer(() => onCloseRef.current())
     const menuEl = ref.current
     const firstItem = menuEl?.querySelector<HTMLButtonElement>('[role="menuitem"]')
@@ -129,6 +130,15 @@ export const ContextMenu = ({
       window.removeEventListener('pointerdown', onPointerDown)
       window.removeEventListener('keydown', onKeyDown)
       layer.remove()
+      const active = document.activeElement
+      if (
+        previousFocus
+        && previousFocus.isConnected
+        && typeof previousFocus.focus === 'function'
+        && (!active || active === document.body || menuEl?.contains(active))
+      ) {
+        previousFocus.focus()
+      }
     }
   }, [])
 
