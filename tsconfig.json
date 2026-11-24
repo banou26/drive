@@ -6,13 +6,6 @@
     "lib": ["esnext", "dom", "dom.iterable"],
     "jsx": "react-jsx",
     "jsxImportSource": "@emotion/react",
-    "paths": {
-      "react": ["./node_modules/preact/compat/"],
-      "react-dom": ["./node_modules/preact/compat/"],
-      "react-dom/client": ["./node_modules/preact/compat/client.d.ts"],
-      "react/jsx-runtime": ["./node_modules/preact/jsx-runtime/"],
-      "react/jsx-dev-runtime": ["./node_modules/preact/jsx-runtime/"]
-    },
     "strict": true,
     "strictNullChecks": true,
     "noUncheckedIndexedAccess": true,
