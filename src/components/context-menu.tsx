@@ -1,8 +1,9 @@
 import { css } from '@emotion/react'
 import { Download, Eye, FolderInput, Pencil, RotateCcw, Share2, Star, Trash2 } from 'lucide-react'
-import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { useLayoutEffect, useRef, useState } from 'react'
 
 import type { DriveEntry } from '../drive/types'
+import { pushLayer } from './layer-stack'
 
 const menuStyle = css`
   position: fixed;
@@ -82,6 +83,9 @@ export const ContextMenu = ({
   const ref = useRef<HTMLDivElement>(null)
   const [pos, setPos] = useState({ left: x, top: y })
 
+  const onCloseRef = useRef(onClose)
+  useLayoutEffect(() => { onCloseRef.current = onClose }, [onClose])
+
   useLayoutEffect(() => {
     const el = ref.current
     if (!el) return
@@ -91,20 +95,42 @@ export const ContextMenu = ({
     setPos({ left, top })
   }, [x, y])
 
-  useEffect(() => {
+  useLayoutEffect(() => {
+    const layer = pushLayer(() => onCloseRef.current())
+    const menuEl = ref.current
+    const firstItem = menuEl?.querySelector<HTMLButtonElement>('[role="menuitem"]')
+    firstItem?.focus({ preventScroll: true })
+
     const onPointerDown = (event: PointerEvent) => {
-      if (ref.current && !ref.current.contains(event.target as Node)) onClose()
+      if (ref.current && !ref.current.contains(event.target as Node)) onCloseRef.current()
     }
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') onClose()
+      if (!layer.isTop() || !ref.current) return
+      const items = Array.from(ref.current.querySelectorAll<HTMLButtonElement>('[role="menuitem"]:not(:disabled)'))
+      if (items.length === 0) return
+      const activeIdx = items.indexOf(document.activeElement as HTMLButtonElement)
+      if (event.key === 'ArrowDown') {
+        event.preventDefault()
+        items[(activeIdx + 1) % items.length]?.focus()
+      } else if (event.key === 'ArrowUp') {
+        event.preventDefault()
+        items[(activeIdx - 1 + items.length) % items.length]?.focus()
+      } else if (event.key === 'Home') {
+        event.preventDefault()
+        items[0]?.focus()
+      } else if (event.key === 'End') {
+        event.preventDefault()
+        items[items.length - 1]?.focus()
+      }
     }
     window.addEventListener('pointerdown', onPointerDown)
     window.addEventListener('keydown', onKeyDown)
     return () => {
       window.removeEventListener('pointerdown', onPointerDown)
       window.removeEventListener('keydown', onKeyDown)
+      layer.remove()
     }
-  }, [onClose])
+  }, [])
 
   if (entries.length === 0) return null
   const single = entries.length === 1 ? entries[0] : null

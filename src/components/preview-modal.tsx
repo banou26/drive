@@ -1,13 +1,14 @@
 import { css } from '@emotion/react'
 import { ChevronLeft, ChevronRight, Download, Share2, X } from 'lucide-react'
-import { useEffect, useState } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 
 import { downloadStoredObject, isDownloadCancelled } from '../drive/download'
 import { useDrive } from '../drive/hooks'
-import { classifyPreview, decodeTextPreview, sniffRasterMime } from '../drive/preview'
+import { classifyPreview, decodeTextPreview, MAX_IMAGE_PREVIEW_BYTES, sniffRasterMime } from '../drive/preview'
 import { formatBytes } from '../drive/tree'
 import type { DriveFileEntry } from '../drive/types'
 import { FileIcon } from './file-icon'
+import { pushLayer, trapFocusInContainer } from './layer-stack'
 
 const backdropStyle = css`
   position: fixed;
@@ -202,21 +203,47 @@ export const PreviewModal = ({
   const { backend } = useDrive()
   const [loaded, setLoaded] = useState<{ id: string, view: LoadedPreview } | null>(null)
   const [dlError, setDlError] = useState<string | null>(null)
+  const dialogRef = useRef<HTMLDivElement>(null)
+  const onCloseRef = useRef(onClose)
   const state: LoadedPreview = loaded?.id === file.id ? loaded.view : { kind: 'loading' }
 
   const idx = files.findIndex((f) => f.id === file.id)
   const prevFile = idx > 0 ? files[idx - 1] ?? null : null
   const nextFile = idx >= 0 && idx < files.length - 1 ? files[idx + 1] ?? null : null
 
-  useEffect(() => {
+  const navRef = useRef({ onSelect, prevFile, nextFile })
+  useLayoutEffect(() => {
+    onCloseRef.current = onClose
+    navRef.current = { onSelect, prevFile, nextFile }
+  }, [onClose, onSelect, prevFile, nextFile])
+
+  useLayoutEffect(() => {
+    const previousFocus = document.activeElement as HTMLElement | null
+    const layer = pushLayer(() => onCloseRef.current())
+    const el = dialogRef.current
+    if (el && !el.contains(document.activeElement)) {
+      el.focus({ preventScroll: true })
+    }
+
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') onClose()
-      else if (event.key === 'ArrowLeft' && prevFile) onSelect(prevFile)
-      else if (event.key === 'ArrowRight' && nextFile) onSelect(nextFile)
+      if (!layer.isTop()) return
+      if (event.key === 'Tab') {
+        trapFocusInContainer(dialogRef.current, event)
+      } else if (event.key === 'ArrowLeft' && navRef.current.prevFile) {
+        navRef.current.onSelect(navRef.current.prevFile)
+      } else if (event.key === 'ArrowRight' && navRef.current.nextFile) {
+        navRef.current.onSelect(navRef.current.nextFile)
+      }
     }
     window.addEventListener('keydown', onKeyDown)
-    return () => window.removeEventListener('keydown', onKeyDown)
-  }, [onClose, onSelect, prevFile, nextFile])
+    return () => {
+      window.removeEventListener('keydown', onKeyDown)
+      layer.remove()
+      if (previousFocus && previousFocus.isConnected && typeof previousFocus.focus === 'function') {
+        previousFocus.focus()
+      }
+    }
+  }, [])
 
   useEffect(() => {
     const controller = new AbortController()
@@ -225,7 +252,7 @@ export const PreviewModal = ({
     void (async () => {
       try {
         const preliminary = classifyPreview(file)
-        if (preliminary === 'none' && !file.mime.startsWith('image/')) {
+        if (preliminary === 'none' && (!file.mime.startsWith('image/') || file.size > MAX_IMAGE_PREVIEW_BYTES)) {
           setLoaded({ id: file.id, view: { kind: 'none' } })
           return
         }
@@ -288,7 +315,7 @@ export const PreviewModal = ({
   }
 
   return (
-    <div css={backdropStyle} role="dialog" aria-modal="true" aria-label={`Preview ${file.name}`}>
+    <div ref={dialogRef} tabIndex={-1} css={backdropStyle} role="dialog" aria-modal="true" aria-label={`Preview ${file.name}`}>
       <div css={barStyle}>
         <div className="title">
           <FileIcon entry={file} size={18} />

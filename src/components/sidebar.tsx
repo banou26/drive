@@ -1,11 +1,12 @@
 import { css } from '@emotion/react'
 import { Clock, FolderPlus, FolderUp, HardDrive, Plus, Star, Trash2, Upload } from 'lucide-react'
-import { useEffect, useRef, useState } from 'react'
+import { useLayoutEffect, useRef, useState } from 'react'
 import { Link } from 'wouter'
 
 import { useDriveSnapshot } from '../drive/hooks'
 import { countStoredObjects, formatBytes } from '../drive/tree'
 import type { DriveView } from '../drive/types'
+import { pushLayer } from './layer-stack'
 
 const sidebarStyle = css`
   display: flex;
@@ -223,19 +224,16 @@ export const Sidebar = ({
   const menuRef = useRef<HTMLDivElement>(null)
   const ready = status === 'ready'
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!menuOpen) return
+    const layer = pushLayer(() => setMenuOpen(false))
     const onPointerDown = (event: PointerEvent) => {
       if (menuRef.current && !menuRef.current.contains(event.target as Node)) setMenuOpen(false)
     }
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') setMenuOpen(false)
-    }
     window.addEventListener('pointerdown', onPointerDown)
-    window.addEventListener('keydown', onKeyDown)
     return () => {
       window.removeEventListener('pointerdown', onPointerDown)
-      window.removeEventListener('keydown', onKeyDown)
+      layer.remove()
     }
   }, [menuOpen])
 
@@ -311,7 +309,7 @@ export const Sidebar = ({
             <div className="meta">{objects.toLocaleString('en-US')} / 10,000 objects</div>
             {ready && (
               <button className="action-btn" type="button" onClick={onOpenOrphans}>
-                {orphans.length > 0 ? `Clean up ${orphans.length} unused` : 'Check unused blobs'}
+                {orphans.length > 0 ? `Clean up ${orphans.length} unused` : 'Check unused files'}
               </button>
             )}
           </div>

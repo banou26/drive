@@ -1,6 +1,6 @@
 import { css } from '@emotion/react'
 import { PoweredByFkn } from '@fkn/lib/react'
-import { Download, Flag, Folder, Moon, Sun } from 'lucide-react'
+import { Download, Flag, Folder, Monitor, Moon, Sun } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { Link, useLocation } from 'wouter'
 
@@ -319,7 +319,7 @@ export const SharePage = ({
         </div>
         <div className="right">
           <button className="icon-btn" type="button" aria-label={`Theme: ${themePref}`} onClick={onCycleTheme}>
-            {themePref === 'light' ? <Sun size={16} /> : <Moon size={16} />}
+            {themePref === 'dark' ? <Moon size={16} /> : themePref === 'light' ? <Sun size={16} /> : <Monitor size={16} />}
           </button>
           <Link className="btn-link" href="/">Open Drive</Link>
         </div>

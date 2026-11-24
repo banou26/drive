@@ -671,7 +671,15 @@ export const DrivePage = ({
     setSelectedIdState([])
     setAnchorId(null)
     setMenu(null)
+    setPreviewFile(null)
+    setModal(null)
   }
+
+  const run = useCallback((promise: Promise<unknown>) => {
+    void promise.catch((err) => {
+      setActionError(err instanceof Error ? err.message : 'Operation failed')
+    })
+  }, [])
 
   const sortBy = sortState.view === view ? sortState.by : (view === 'recent' ? 'modified' : 'name')
   const sortDir = sortState.view === view ? sortState.dir : (view === 'recent' ? 'desc' : 'asc')
@@ -839,13 +847,13 @@ export const DrivePage = ({
         if (view === 'trash') {
           setModal({ kind: 'delete-forever', ids: selectedEntries.map((e) => e.id) })
         } else {
-          void store.trashEntries(selectedEntries.map((e) => e.id))
+          run(store.trashEntries(selectedEntries.map((e) => e.id)))
         }
       }
     }
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
-  }, [modal, previewFile, activeMenu, visibleItems, selectedEntries, view, store, openEntry, setSelectedIds])
+  }, [modal, previewFile, activeMenu, visibleItems, selectedEntries, view, store, openEntry, setSelectedIds, run])
 
   const handleDragEnterExternal = (event: ReactDragEvent) => {
     if (!event.dataTransfer?.types.includes('Files')) return
@@ -866,8 +874,12 @@ export const DrivePage = ({
     dropDepthRef.current = 0
     setDropActive(false)
     if (snap.status !== 'ready') return
-    const items = await extractDroppedFiles(event.dataTransfer)
-    if (items.length > 0) await queue.enqueueRelativeFiles(items, targetUploadFolder)
+    try {
+      const items = await extractDroppedFiles(event.dataTransfer)
+      if (items.length > 0) await queue.enqueueRelativeFiles(items, targetUploadFolder)
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : 'Upload failed')
+    }
   }
 
   const startInternalDrag = (entry: DriveEntry, event: ReactDragEvent) => {
@@ -892,7 +904,7 @@ export const DrivePage = ({
     setDropFolderId(undefined)
     if (ids.length === 0 || !canMove(snap.index.entries, ids, targetId)) return
     event.preventDefault()
-    void store.moveEntries(ids, targetId)
+    run(store.moveEntries(ids, targetId))
   }
 
   const renderHeaderTitle = () => {
@@ -1018,7 +1030,7 @@ export const DrivePage = ({
                   <button className="btn" type="button" onClick={() => setSelectedIds([])}>Clear</button>
                   {view === 'trash' ? (
                     <>
-                      <button className="btn" type="button" onClick={() => void store.restoreEntries(selectedIds)}>
+                      <button className="btn" type="button" onClick={() => run(store.restoreEntries(selectedIds))}>
                         <RotateCcw size={14} />
                         Restore
                       </button>
@@ -1043,11 +1055,11 @@ export const DrivePage = ({
                         <FolderInput size={14} />
                         Move
                       </button>
-                      <button className="btn" type="button" onClick={() => void store.setStarred(selectedIds, !allSelectedStarred)}>
+                      <button className="btn" type="button" onClick={() => run(store.setStarred(selectedIds, !allSelectedStarred))}>
                         <Star size={14} />
                         {allSelectedStarred ? 'Unstar' : 'Star'}
                       </button>
-                      <button className="btn danger" type="button" onClick={() => void store.trashEntries(selectedIds)}>
+                      <button className="btn danger" type="button" onClick={() => run(store.trashEntries(selectedIds))}>
                         <Trash2 size={14} />
                         Trash
                       </button>
@@ -1096,9 +1108,8 @@ export const DrivePage = ({
             {snap.status === 'signed-out' && (
               <div css={stateBoxStyle}>
                 <h2>Sign in to open Drive</h2>
-                <p>Connect your FKN account to encrypt, upload, and manage your files.</p>
                 {import.meta.env.VITE_DRIVE_MOCK === '1' ? (
-                  <button className="btn primary" type="button" onClick={() => void store.login()}>
+                  <button className="btn primary" type="button" onClick={() => run(store.login())}>
                     Connect FKN
                   </button>
                 ) : (
@@ -1112,7 +1123,7 @@ export const DrivePage = ({
                 <h2>Storage is locked</h2>
                 <p>Unlock your FKN encryption key to access your files.</p>
                 <div className="row">
-                  <button className="btn primary" type="button" onClick={() => void store.refresh()}>
+                  <button className="btn primary" type="button" onClick={() => run(store.refresh())}>
                     Unlock
                   </button>
                 </div>
@@ -1122,7 +1133,7 @@ export const DrivePage = ({
             {snap.status === 'retired' && (
               <div css={stateBoxStyle}>
                 <h2>Files need a previous key</h2>
-                <p>Your index was sealed before a key reset. Restore a backup on fkn.app or remove unreadable objects to free quota.</p>
+                <p>Restore a backup on fkn.app or delete unreadable files.</p>
                 <div className="row">
                   <a className="btn primary" href="https://fkn.app/account/usage" target="_blank" rel="noreferrer">
                     Restore backup on fkn.app
@@ -1139,7 +1150,7 @@ export const DrivePage = ({
                 <h2>{snap.status === 'corrupt' ? 'Index format error' : 'Storage unreachable'}</h2>
                 <p>{snap.errorMessage ?? 'Unable to load Drive index.'}</p>
                 <div className="row">
-                  <button className="btn primary" type="button" onClick={() => void store.refresh()}>
+                  <button className="btn primary" type="button" onClick={() => run(store.refresh())}>
                     Retry
                   </button>
                 </div>
@@ -1355,10 +1366,10 @@ export const DrivePage = ({
           const files = Array.from((e.target as HTMLInputElement).files ?? [])
           ;(e.target as HTMLInputElement).value = ''
           if (files.length > 0) {
-            void queue.enqueueRelativeFiles(
+            run(queue.enqueueRelativeFiles(
               files.map((file) => ({ file, relativePath: file.webkitRelativePath || file.name })),
               targetUploadFolder,
-            )
+            ))
           }
         }}
       />
@@ -1377,9 +1388,9 @@ export const DrivePage = ({
           onShare={(file) => { if (file.kind === 'file') setModal({ kind: 'share', file }) }}
           onRename={(entry) => setModal({ kind: 'rename', entry })}
           onMove={(entries) => setModal({ kind: 'move', ids: entries.map((e) => e.id) })}
-          onToggleStar={(entries, starred) => void store.setStarred(entries.map((e) => e.id), starred)}
-          onTrash={(entries) => void store.trashEntries(entries.map((e) => e.id))}
-          onRestore={(entries) => void store.restoreEntries(entries.map((e) => e.id))}
+          onToggleStar={(entries, starred) => run(store.setStarred(entries.map((e) => e.id), starred))}
+          onTrash={(entries) => run(store.trashEntries(entries.map((e) => e.id)))}
+          onRestore={(entries) => run(store.restoreEntries(entries.map((e) => e.id)))}
           onDeleteForever={(entries) => setModal({ kind: 'delete-forever', ids: entries.map((e) => e.id) })}
         />
       )}

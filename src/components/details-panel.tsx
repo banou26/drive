@@ -132,7 +132,7 @@ export const DetailsPanel = ({
       </div>
 
       {!entry ? (
-        <div style={{ color: 'var(--muted)', fontSize: '0.875rem' }}>Select a file or folder to inspect its metadata.</div>
+        <div style={{ color: 'var(--muted)', fontSize: '0.875rem' }}>No item selected.</div>
       ) : (
         <>
           <dl>

@@ -359,4 +359,46 @@ test.describe('FKN Drive', () => {
     await page.getByRole('dialog').getByRole('button', { name: 'Delete all' }).click()
     await expect(page.getByRole('heading', { name: 'Nothing here yet' })).toBeVisible()
   })
+
+  test('opens Share dialog above Preview on top z-index, layers Escape, and surfaces locked action errors', async ({ page }) => {
+    await page.goto('/')
+    await waitReady(page)
+
+    await page.getByTestId('upload-files-input').setInputFiles({
+      name: 'photo.png',
+      mimeType: 'image/png',
+      buffer: PNG_1X1,
+    })
+    await expect(page.getByRole('option', { name: /photo\.png/ })).toBeVisible()
+
+    // Open Preview, click Share -> Share dialog sits above Preview (not behind z-index 90)
+    await page.getByRole('option', { name: /photo\.png/ }).dblclick()
+    const previewDialog = page.getByRole('dialog', { name: 'Preview photo.png' })
+    await expect(previewDialog).toBeVisible()
+    await previewDialog.getByRole('button', { name: 'Share' }).click()
+
+    const shareDialog = page.getByRole('dialog', { name: 'Share "photo.png"' })
+    await expect(shareDialog).toBeVisible()
+    const topElementIsShare = await shareDialog.evaluate((el) => {
+      const rect = el.getBoundingClientRect()
+      const hit = document.elementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2)
+      return hit !== null && el.contains(hit)
+    })
+    expect(topElementIsShare).toBe(true)
+
+    // First Escape closes only Share dialog; second Escape closes Preview
+    await page.keyboard.press('Escape')
+    await expect(shareDialog).toHaveCount(0)
+    await expect(previewDialog).toBeVisible()
+    await page.keyboard.press('Escape')
+    await expect(previewDialog).toHaveCount(0)
+
+    // Locked storage error during toolbar/menu mutation surfaces in role="alert" banner
+    await page.evaluate(() => {
+      ;(globalThis as unknown as { __driveMock: { setLocked: (v: boolean) => void } }).__driveMock.setLocked(true)
+    })
+    await page.getByRole('option', { name: /photo\.png/ }).click()
+    await page.getByRole('button', { name: 'Star', exact: true }).click()
+    await expect(page.getByRole('alert')).toContainText('Unlock your encrypted FKN storage')
+  })
 })

@@ -1,9 +1,10 @@
 import { css } from '@emotion/react'
 import { ConnectButton } from '@fkn/lib/react'
 import { ChevronDown, ExternalLink, LogOut } from 'lucide-react'
-import { useEffect, useRef, useState } from 'react'
+import { useLayoutEffect, useRef, useState } from 'react'
 
 import { useDrive, useDriveSnapshot } from '../drive/hooks'
+import { pushLayer } from './layer-stack'
 
 const MANAGE_URL = 'https://fkn.app/account'
 
@@ -144,19 +145,16 @@ export const AccountWidget = () => {
   const menuOpen = Boolean(account) && open
   const isBusy = Boolean(account) && busy
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!menuOpen) return
+    const layer = pushLayer(() => setOpen(false))
     const onPointerDown = (event: PointerEvent) => {
       if (rootRef.current && !rootRef.current.contains(event.target as Node)) setOpen(false)
     }
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') setOpen(false)
-    }
     window.addEventListener('pointerdown', onPointerDown)
-    window.addEventListener('keydown', onKeyDown)
     return () => {
       window.removeEventListener('pointerdown', onPointerDown)
-      window.removeEventListener('keydown', onKeyDown)
+      layer.remove()
     }
   }, [menuOpen])
 

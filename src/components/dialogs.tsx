@@ -1,16 +1,17 @@
 import { css } from '@emotion/react'
 import { Check, Copy, Folder, Link2Off, X } from 'lucide-react'
 import type { FormEvent, ReactNode } from 'react'
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 
 import { buildShareUrl } from '../drive/share-codec'
 import { canMove, formatBytes, formatTimestamp } from '../drive/tree'
 import type { DriveEntry, DriveFileEntry, DriveFolderEntry, StoredObjectInfo } from '../drive/types'
+import { pushLayer, trapFocusInContainer } from './layer-stack'
 
 const overlayStyle = css`
   position: fixed;
   inset: 0;
-  z-index: 80;
+  z-index: 100;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -215,17 +216,36 @@ export const Modal = ({
   onClose: () => void
   children: ReactNode
 }) => {
-  useEffect(() => {
+  const dialogRef = useRef<HTMLDivElement>(null)
+  const onCloseRef = useRef(onClose)
+  useLayoutEffect(() => { onCloseRef.current = onClose }, [onClose])
+
+  useLayoutEffect(() => {
+    const previousFocus = document.activeElement as HTMLElement | null
+    const layer = pushLayer(() => onCloseRef.current())
+    const el = dialogRef.current
+    if (el && !el.contains(document.activeElement)) {
+      el.focus({ preventScroll: true })
+    }
+
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') onClose()
+      if (event.key === 'Tab' && layer.isTop()) {
+        trapFocusInContainer(dialogRef.current, event)
+      }
     }
     window.addEventListener('keydown', onKeyDown)
-    return () => window.removeEventListener('keydown', onKeyDown)
-  }, [onClose])
+    return () => {
+      window.removeEventListener('keydown', onKeyDown)
+      layer.remove()
+      if (previousFocus && previousFocus.isConnected && typeof previousFocus.focus === 'function') {
+        previousFocus.focus()
+      }
+    }
+  }, [])
 
   return (
     <div css={overlayStyle} onMouseDown={(e) => { if (e.target === e.currentTarget) onClose() }}>
-      <div css={dialogStyle} role="dialog" aria-modal="true" aria-label={title}>
+      <div ref={dialogRef} tabIndex={-1} css={dialogStyle} role="dialog" aria-modal="true" aria-label={title}>
         <div className="dialog-head">
           <h2>{title}</h2>
           <button className="close-btn" type="button" aria-label="Close" onClick={onClose}>
@@ -545,14 +565,17 @@ export const OrphansDialog = ({
   onDeleteAll: (urls: string[]) => Promise<void>
 }) => {
   const [busy, setBusy] = useState(false)
+  const [error, setError] = useState<string | null>(null)
   const totalBytes = orphans.reduce((n, o) => n + o.size, 0)
 
   const handleDelete = async () => {
     setBusy(true)
+    setError(null)
     try {
       await onDeleteAll(orphans.map((o) => o.url))
       onClose()
-    } finally {
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Unable to delete unused files')
       setBusy(false)
     }
   }
@@ -578,6 +601,7 @@ export const OrphansDialog = ({
           </div>
         </>
       )}
+      {error && <div className="error-line">{error}</div>}
       <div className="actions">
         <button className="btn" type="button" disabled={busy} onClick={onClose}>Close</button>
         {orphans.length > 0 && !scanning && (
