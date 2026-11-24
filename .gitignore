@@ -24,6 +24,7 @@ dist-ssr
 *.sw?
 
 build
+build-test
 playwright-report
 test-results
 .vitest-attachments/

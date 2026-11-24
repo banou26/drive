@@ -1,0 +1,47 @@
+{
+  "name": "@banou/drive",
+  "version": "0.1.0",
+  "description": "End-to-end encrypted cloud storage on FKN.",
+  "private": true,
+  "type": "module",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/banou26/drive.git"
+  },
+  "scripts": {
+    "dev": "vp dev --port 4580",
+    "build": "vp build && node scripts/build-sw.mjs",
+    "build:test": "VITE_DRIVE_MOCK=1 vp build --outDir build-test && DRIVE_BUILD_DIR=build-test node scripts/build-sw.mjs",
+    "preview": "vp preview",
+    "typecheck": "tsc --noEmit",
+    "lint": "vp check --no-fmt",
+    "test": "vp test run",
+    "test:e2e": "npm run build:test && playwright test"
+  },
+  "dependencies": {
+    "@banou/ponyfill": "^0.0.15",
+    "@emotion/react": "^11.14.0",
+    "@fkn/lib": "^0.9.87",
+    "lucide-react": "^0.536.0",
+    "preact": "^11.2.0",
+    "wouter": "^3.7.1"
+  },
+  "devDependencies": {
+    "@playwright/test": "1.58.2",
+    "@preact/preset-vite": "^2.10.2",
+    "@types/node": "^25.9.5",
+    "@types/react": "^19.0.0",
+    "@types/react-dom": "^19.0.0",
+    "playwright": "1.58.2",
+    "serve": "^14.2.1",
+    "typescript": "^7.0.2",
+    "vite": "npm:@voidzero-dev/vite-plus-core@1.4.0",
+    "vite-plus": "1.4.0",
+    "vitest": "5.0.5"
+  },
+  "overrides": {
+    "vite": "npm:@voidzero-dev/vite-plus-core@1.4.0",
+    "vitest": "5.0.5"
+  }
+}
