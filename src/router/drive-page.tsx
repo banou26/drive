@@ -649,10 +649,12 @@ export const DrivePage = ({
   })
   const [layout, setLayout] = useState<LayoutMode>(savedLayout)
   const [showDetails, setShowDetails] = useState(false)
-  const [selection, setSelection] = useState<{ scopeKey: string, ids: string[] }>({ scopeKey, ids: [] })
+  const [prevScope, setPrevScope] = useState(scopeKey)
+  const [selectedIdState, setSelectedIdState] = useState<string[]>([])
+  const [anchorId, setAnchorId] = useState<string | null>(null)
   const [previewFile, setPreviewFile] = useState<DriveFileEntry | null>(null)
   const [modal, setModal] = useState<ActiveModal | null>(null)
-  const [menuState, setMenuState] = useState<{ scopeKey: string, x: number, y: number, entries: DriveEntry[] } | null>(null)
+  const [menu, setMenu] = useState<{ x: number, y: number, entries: DriveEntry[] } | null>(null)
   const [dropActive, setDropActive] = useState(false)
   const [dropFolderId, setDropFolderId] = useState<string | null | undefined>(undefined)
   const [actionError, setActionError] = useState<string | null>(null)
@@ -660,16 +662,21 @@ export const DrivePage = ({
   const fileInputRef = useRef<HTMLInputElement>(null)
   const folderInputRef = useRef<HTMLInputElement>(null)
   const searchInputRef = useRef<HTMLInputElement>(null)
-  const anchorIdRef = useRef<{ scopeKey: string, id: string | null }>({ scopeKey, id: null })
   const draggingIdsRef = useRef<string[]>([])
   const dropDepthRef = useRef(0)
 
+  const inScope = prevScope === scopeKey
+  if (!inScope) {
+    setPrevScope(scopeKey)
+    setSelectedIdState([])
+    setAnchorId(null)
+    setMenu(null)
+  }
+
   const sortBy = sortState.view === view ? sortState.by : (view === 'recent' ? 'modified' : 'name')
   const sortDir = sortState.view === view ? sortState.dir : (view === 'recent' ? 'desc' : 'asc')
-  const menu = menuState?.scopeKey === scopeKey ? menuState : null
-  const setMenu = (next: { x: number, y: number, entries: DriveEntry[] } | null) => {
-    setMenuState(next ? { scopeKey, ...next } : null)
-  }
+  const activeMenu = inScope ? menu : null
+  const activeAnchorId = inScope ? anchorId : null
 
   useEffect(() => {
     const input = folderInputRef.current as (HTMLInputElement & { webkitdirectory?: boolean }) | null
@@ -677,16 +684,15 @@ export const DrivePage = ({
   }, [])
 
   const selectedIds = useMemo(
-    () => (selection.scopeKey === scopeKey ? selection.ids : []).filter((id) => Boolean(snap.index.entries[id])),
-    [selection, scopeKey, snap.index.entries],
+    () => (inScope ? selectedIdState : []).filter((id) => Boolean(snap.index.entries[id])),
+    [inScope, selectedIdState, snap.index.entries],
   )
   const setSelectedIds = useCallback((updater: string[] | ((prev: string[]) => string[])) => {
-    setSelection((prev) => {
-      const current = (prev.scopeKey === scopeKey ? prev.ids : []).filter((id) => Boolean(snap.index.entries[id]))
-      const nextIds = typeof updater === 'function' ? updater(current) : updater
-      return { scopeKey, ids: nextIds }
+    setSelectedIdState((prev) => {
+      const current = (inScope ? prev : []).filter((id) => Boolean(snap.index.entries[id]))
+      return typeof updater === 'function' ? updater(current) : updater
     })
-  }, [scopeKey, snap.index.entries])
+  }, [inScope, snap.index.entries])
 
   const breadcrumbs = useMemo(
     () => (view === 'my-drive' ? getBreadcrumbs(snap.index.entries, folderId) : []),
@@ -761,9 +767,8 @@ export const DrivePage = ({
 
   const selectRow = (entry: DriveEntry, event: ReactMouseEvent) => {
     const visibleIds = visibleItems.map((i) => i.entry.id)
-    const anchor = anchorIdRef.current.scopeKey === scopeKey ? anchorIdRef.current.id : null
-    if (event.shiftKey && anchor) {
-      const a = visibleIds.indexOf(anchor)
+    if (event.shiftKey && activeAnchorId) {
+      const a = visibleIds.indexOf(activeAnchorId)
       const b = visibleIds.indexOf(entry.id)
       if (a !== -1 && b !== -1) {
         const [start, end] = a < b ? [a, b] : [b, a]
@@ -775,11 +780,11 @@ export const DrivePage = ({
       setSelectedIds((prev) =>
         prev.includes(entry.id) ? prev.filter((x) => x !== entry.id) : [...prev, entry.id],
       )
-      anchorIdRef.current = { scopeKey, id: entry.id }
+      setAnchorId(entry.id)
       return
     }
     setSelectedIds([entry.id])
-    anchorIdRef.current = { scopeKey, id: entry.id }
+    setAnchorId(entry.id)
   }
 
   const toggleCheck = (entry: DriveEntry, event: ReactMouseEvent) => {
@@ -787,7 +792,7 @@ export const DrivePage = ({
     setSelectedIds((prev) =>
       prev.includes(entry.id) ? prev.filter((x) => x !== entry.id) : [...prev, entry.id],
     )
-    anchorIdRef.current = { scopeKey, id: entry.id }
+    setAnchorId(entry.id)
   }
 
   const openOrphansModal = () => {
@@ -801,7 +806,7 @@ export const DrivePage = ({
     const onKeyDown = (event: KeyboardEvent) => {
       const target = event.target as HTMLElement | null
       const editing = target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.isContentEditable)
-      if (modal || previewFile || menu) return
+      if (modal || previewFile || activeMenu) return
 
       if (event.key === '/' && !editing) {
         event.preventDefault()
@@ -840,7 +845,7 @@ export const DrivePage = ({
     }
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
-  }, [modal, previewFile, menu, visibleItems, selectedEntries, view, store, openEntry, setSelectedIds])
+  }, [modal, previewFile, activeMenu, visibleItems, selectedEntries, view, store, openEntry, setSelectedIds])
 
   const handleDragEnterExternal = (event: ReactDragEvent) => {
     if (!event.dataTransfer?.types.includes('Files')) return
@@ -1360,11 +1365,11 @@ export const DrivePage = ({
 
       <UploadTray />
 
-      {menu && (
+      {activeMenu && (
         <ContextMenu
-          x={menu.x}
-          y={menu.y}
-          entries={menu.entries}
+          x={activeMenu.x}
+          y={activeMenu.y}
+          entries={activeMenu.entries}
           inTrash={view === 'trash'}
           onClose={() => setMenu(null)}
           onOpen={openEntry}
