@@ -1,0 +1,133 @@
+import type { Readable } from '../crypto/dkc1'
+import type { BackendEntry, Replica } from '../domain/types'
+import type { PlatformErrorCode } from '../platform/port'
+import type { Backend, Place } from './port'
+import type { RawError, RawStore } from './raw'
+
+import { readAll } from '../crypto/bytes'
+import { decrypt, encrypt, newKey } from '../crypto/dkc1'
+import { errorCode, platformError } from '../platform/port'
+import { placePath, taggedPath } from './place'
+
+const OBJECTS = 'objects'
+
+const CODES: Record<RawError['code'], PlatformErrorCode> = {
+  denied: 'denied',
+  'not-found': 'not-found',
+  exists: 'invalid',
+  blocked: 'unavailable',
+  unavailable: 'unavailable',
+  'too-large': 'invalid',
+}
+
+const translate = (error: unknown): unknown => {
+  const code = (error as { code?: unknown } | null)?.code
+  const message = error instanceof Error ? error.message : String(error)
+  if (code === 'too-large') return platformError('invalid', 'This storage takes a file sent as a stream only up to 256 MiB.')
+  if (typeof code === 'string' && Object.hasOwn(CODES, code)) return platformError(CODES[code as RawError['code']], message)
+  if (errorCode(error) || (error as { name?: unknown } | null)?.name === 'AbortError') return error
+  return platformError('unavailable', message)
+}
+
+const guard = <T>(promise: Promise<T>): Promise<T> =>
+  promise.catch((error: unknown) => {
+    throw translate(error)
+  })
+
+const guardStream = (stream: ReadableStream<Uint8Array>): ReadableStream<Uint8Array> => {
+  const reader = stream.getReader()
+  return new ReadableStream({
+    pull: async controller => {
+      const next = await guard(reader.read())
+      if (next.done) controller.close()
+      else controller.enqueue(next.value)
+    },
+    cancel: reason => reader.cancel(reason),
+  })
+}
+
+const clamp = (at: number, size: number) => (at < 0 ? Math.max(0, size + at) : Math.min(size, at))
+
+/** Bytes `start` to `end` of a stored object as the `Readable` DKC1 opens, each slice read as one ranged read. */
+const rawReadable = (raw: RawStore, locator: string, start: number, end: number, signal?: AbortSignal): Readable => ({
+  size: end - start,
+  stream: () => raw.read(locator, start, end, signal),
+  arrayBuffer: async () => (await readAll(raw.read(locator, start, end, signal))).buffer,
+  slice: (from = 0, to = end - start) => {
+    const first = clamp(from, end - start)
+    return rawReadable(raw, locator, start + first, start + Math.max(first, clamp(to, end - start)), signal)
+  },
+})
+
+const randomName = () => Array.from(crypto.getRandomValues(new Uint8Array(16)), byte => byte.toString(16).padStart(2, '0')).join('')
+
+/**
+ * A backend over storage the person added. Encrypted, it keeps DKC1 objects under `objects/<random>` and checks every
+ * chunk it reads. Readable, it keeps each file at its path in the tree, or at the tagged path when that is taken, and
+ * never lists anything for collection, because the folder may hold the person's other files.
+ */
+export const createExternalBackend = (entry: BackendEntry, raw: RawStore, options: { chunkSize?: number } = {}): Backend => {
+  const stored = (locator: string, storedSize: number, encrypted: boolean): Replica =>
+    ({ backendId: entry.id, locator, encrypted, storedSize })
+  const remove = (replica: Replica) => guard(raw.remove(replica.locator))
+
+  if (entry.encrypted) {
+    return {
+      id: entry.id,
+      put: async (data, { key = newKey(), signal, onProgress } = {}) => {
+        const locator = `${OBJECTS}/${randomName()}`
+        const sealed = encrypt(data, key, { chunkSize: options.chunkSize, signal })
+        const progress = (loaded: number) => onProgress?.(Math.min(data.size, Math.floor(loaded * data.size / sealed.size)))
+        await guard(raw.put(locator, sealed, { createOnly: true, signal, onProgress: progress }))
+        return { replica: stored(locator, sealed.size, true), key }
+      },
+      open: async (replica, key, signal) => {
+        const plain = await guard(decrypt(rawReadable(raw, replica.locator, 0, replica.storedSize, signal), key, { signal }))
+        return { size: plain.size, read: (start, end) => guardStream(plain.slice(start, end).stream()) }
+      },
+      remove,
+      list: async () =>
+        (await guard(raw.list(OBJECTS))).map(object => ({ locator: object.path, created: object.modified, ready: true })),
+    }
+  }
+
+  const paths = (place: Place) => {
+    const plain = placePath(place.path)
+    return { plain, tagged: taggedPath(plain, place.tag) }
+  }
+
+  return {
+    id: entry.id,
+    put: async (data, { key = newKey(), place, signal, onProgress } = {}) => {
+      if (!place) throw platformError('invalid', 'A readable copy needs the place it belongs at.')
+      const { plain, tagged } = paths(place)
+      const write = (path: string, createOnly: boolean) => raw.put(path, data, { createOnly, signal, onProgress })
+      // A stream can be sent once, so it is not sent to a taken path first.
+      let locator = data instanceof Blob || (await guard(raw.size(plain))) === null ? plain : tagged
+      await guard(write(locator, locator === plain).catch((error: unknown) => {
+        if ((error as RawError).code !== 'exists' || !(data instanceof Blob)) throw error
+        locator = tagged
+        return write(tagged, false)
+      }))
+      return { replica: stored(locator, data.size, false), key }
+    },
+    open: async replica =>
+      ({ size: replica.storedSize, read: (start, end, signal) => guardStream(raw.read(replica.locator, start, end, signal)) }),
+    remove,
+    list: async () => [],
+    inPlace: (replica, place) => {
+      const { plain, tagged } = paths(place)
+      return replica.locator === plain || replica.locator === tagged
+    },
+    move: async (replica, place) => {
+      const { plain, tagged } = paths(place)
+      const taken = await guard(raw.copy(replica.locator, plain, { createOnly: true }).then(() => false, (error: unknown) => {
+        if ((error as RawError).code !== 'exists') throw error
+        return true
+      }))
+      if (!taken) return { ...replica, locator: plain }
+      if (replica.locator !== tagged) await guard(raw.copy(replica.locator, tagged))
+      return { ...replica, locator: tagged }
+    },
+  }
+}

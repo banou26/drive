@@ -190,6 +190,17 @@ export default defineConfig(() => {
           },
         },
         {
+          files: ['src/backends/raw/**'],
+          rules: {
+            'no-restricted-imports': restrictedImports([
+              {
+                group: ['*', '!./**', '!../*', '!../../domain/**', '!../../crypto/**', '!../../platform/port'],
+                message: 'src/backends imports only src/backends, src/domain, src/crypto and src/platform/port.',
+              },
+            ]),
+          },
+        },
+        {
           files: ['src/transfer/**'],
           rules: {
             'no-restricted-imports': restrictedImports([
@@ -234,7 +245,7 @@ export default defineConfig(() => {
               LIB_ONLY_IN_FKN,
               NO_TESTS,
               {
-                regex: '(^|/)(sw|crypto)/|(^|/)backends/(fkn|open)$|(^|/)platform(/(fkn|errors|index))?$',
+                regex: '(^|/)(sw|crypto)/|(^|/)backends/(fkn|open|external|registry|relay-read|place|device-db|local-handles|raw)(/|$)|(^|/)platform(/(fkn|errors|index))?$',
                 message: 'src/ui imports only src/ui, src/app, src/transfer, src/backends/port, src/library, src/domain, src/site, src/platform/port and packages.',
               },
             ]),
@@ -284,6 +295,16 @@ export default defineConfig(() => {
             name: 'unit',
             environment: 'node',
             include: ['tests/**/*.test.ts'],
+            exclude: ['tests/**/*.integration.test.ts'],
+          },
+        },
+        {
+          extends: true,
+          test: {
+            name: 'integration',
+            environment: 'node',
+            include: ['tests/**/*.integration.test.ts'],
+            testTimeout: 60_000,
           },
         },
       ],

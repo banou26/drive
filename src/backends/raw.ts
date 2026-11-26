@@ -1,0 +1,36 @@
+/** Every rejection of a `RawStore`. `exists` is a `createOnly` write that met an object; `blocked` see `RawStore`. */
+export type RawError = Error & { code: 'exists' | 'not-found' | 'denied' | 'blocked' | 'too-large' | 'unavailable' }
+
+export const rawError = (code: RawError['code'], message: string): RawError => Object.assign(new Error(message), { code })
+
+export type RawEntry = { path: string, size: number, modified: number }
+
+export type TestResult =
+  | { ok: true }
+  /** `blocked`: the host refuses this browser's request before it is made (CORS), which no credential fixes. */
+  | { ok: false, reason: 'unreachable' | 'denied' | 'blocked' | 'read-only' }
+
+/**
+ * A path-addressed byte store: one S3 bucket prefix, one WebDAV collection or one local folder. It knows nothing of
+ * encryption or of the library. Paths are relative, `/`-separated, and never start or end with `/`.
+ * Rejections are `RawError`s; `blocked` means the browser was not allowed to make the request at all.
+ */
+export type RawStore = {
+  /** Writes `size` bytes. With `createOnly` an existing object rejects `exists` and is left as it was. */
+  put: (path: string, data: Blob | { size: number, stream: ReadableStream<Uint8Array> }, options?: {
+    createOnly?: boolean
+    signal?: AbortSignal
+    onProgress?: (loaded: number) => void
+  }) => Promise<void>
+  /** Bytes `start` up to `end` exclusive. */
+  read: (path: string, start: number, end: number, signal?: AbortSignal) => ReadableStream<Uint8Array>
+  /** The object's size, `null` when there is none. */
+  size: (path: string) => Promise<number | null>
+  /** Resolves for an object already gone. */
+  remove: (path: string) => Promise<void>
+  /** A copy made by the store itself where it can. With `createOnly` an existing target rejects `exists`. */
+  copy: (from: string, to: string, options?: { createOnly?: boolean }) => Promise<void>
+  list: (prefix: string) => Promise<RawEntry[]>
+  /** Writes, reads back and removes a small probe object. */
+  test: () => Promise<TestResult>
+}

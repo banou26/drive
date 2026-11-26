@@ -1,6 +1,7 @@
 import type { Platform, StoredBlob } from './port'
 
 import * as account from '@fkn/lib/account'
+import { fetch as cloudFetch } from '@fkn/lib/cloud/fetch'
 import * as cloudFs from '@fkn/lib/cloud/fs'
 import * as storage from '@fkn/lib/storage'
 
@@ -59,5 +60,8 @@ export const createFknPlatform = (): Platform => ({
     get: async (url, key, options) => translateBlob(await translate(storage.get(url, key, options))),
     list: options => translate(storage.list(options)),
     delete: url => translate(storage.delete(url)),
+  },
+  relay: {
+    fetch: (url, init = {}) => translate(cloudFetch(url, { method: 'GET', headers: init.headers, signal: init.signal })),
   },
 })

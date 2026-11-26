@@ -1,10 +1,11 @@
-import type { Id, Replica, Stamp } from './types'
+import type { BackendConfig, Id, Replica, Stamp, StorageSettings } from './types'
 
 /**
  * One write to one register. A register is `(e, id, g, k)`; the op with the greater stamp wins it.
  * `g: 'dead'` deletes the entity for good: every other register of it is dropped and later writes to it are ignored.
  * Ops are idempotent and commute, so any set of them folds to the same state in any order.
  * A node is visible once `born`, `name` and `parent` are all set (and `body` for a file); a content once `blob` is.
+ * A backend's `config` holds its address and credentials: they live only in this sealed log and in memory.
  * A batch that creates an entity carries all of them, and a batch is never split across segments.
  */
 export type Op =
@@ -17,9 +18,14 @@ export type Op =
   | { s: Stamp, e: 'file', id: Id, g: 'share', v: number | null }
   | { s: Stamp, e: 'content', id: Id, g: 'blob', v: { size: number, mime: string, key: string, sha256?: string } }
   | { s: Stamp, e: 'content', id: Id, g: 'replica', k: string, v: Omit<Replica, 'backendId'> | null }
-  | { s: Stamp, e: 'folder' | 'file' | 'content', id: Id, g: 'dead', v: true }
+  | { s: Stamp, e: 'backend', id: Id, g: 'config', v: BackendConfig }
+  | { s: Stamp, e: 'settings', id: typeof SETTINGS_ID, g: 'storage', v: StorageSettings }
+  | { s: Stamp, e: 'folder' | 'file' | 'content' | 'backend', id: Id, g: 'dead', v: true }
 
 export type Entity = Op['e']
+
+/** The one `settings` entity. */
+export const SETTINGS_ID = 'library'
 
 type OmitEach<T, K extends PropertyKey> = T extends unknown ? Omit<T, K> : never
 

@@ -1,4 +1,4 @@
-/** Just enough IndexedDB for the job store: values are cloned on put with `structuredClone`, as the real one does. */
+/** Just enough IndexedDB for the device database: values are cloned on put with `structuredClone`, as the real one does. */
 export const fakeIndexedDB = (): IDBFactory => {
   const databases = new Map<string, Map<string, Map<IDBValidKey, unknown>>>()
 
@@ -17,6 +17,7 @@ export const fakeIndexedDB = (): IDBFactory => {
   }
 
   const database = (stores: Map<string, Map<IDBValidKey, unknown>>) => ({
+    objectStoreNames: { contains: (name: string) => stores.has(name) },
     createObjectStore: (name: string) => stores.set(name, new Map()),
     transaction: (name: string) => {
       const store = stores.get(name) ?? new Map()
@@ -27,6 +28,7 @@ export const fakeIndexedDB = (): IDBFactory => {
           return request(() => store.set(key, copy))
         },
         delete: (key: IDBValidKey) => request(() => store.delete(key)),
+        get: (key: IDBValidKey) => request(() => structuredClone(store.get(key))),
         getAll: () => request(() => [...store.values()].map(value => structuredClone(value))),
       }
       setTimeout(() => setTimeout(() => transaction.oncomplete?.()))

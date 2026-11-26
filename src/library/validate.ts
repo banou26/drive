@@ -1,5 +1,7 @@
 import type { Covers, Entity, Op } from '../domain/ops'
 
+import { SETTINGS_ID } from '../domain/ops'
+
 type Fields = Record<string, unknown>
 
 const STAMP = /^\d{15}[0-9a-z]{4}[A-Za-z0-9_-]{8,64}$/
@@ -42,21 +44,70 @@ const isRange = (value: unknown) =>
   Array.isArray(value) && value.length === 2 && value.every(isCount)
 
 const isReplica = (value: unknown) =>
-  isFields(value) && hasExactly(value, ['locator', 'encrypted', 'storedSize'], ['range'])
+  isFields(value) && hasExactly(value, ['locator', 'encrypted', 'storedSize'], ['range', 'key'])
   && isText(2048)(value.locator) && typeof value.encrypted === 'boolean' && isCount(value.storedSize)
   && (value.range === undefined || isRange(value.range))
+  && (value.key === undefined || matches(KEY)(value.key))
+
+const isBoolean = (value: unknown) => typeof value === 'boolean'
+
+const isHttpUrl = (value: unknown): value is string => {
+  if (typeof value !== 'string' || value.length > 2048) return false
+  try {
+    const url = new URL(value)
+    return (url.protocol === 'http:' || url.protocol === 'https:') && !url.username && !url.password && !url.search && !url.hash
+  } catch {
+    return false
+  }
+}
+
+const isEndpoint = (value: unknown) => isHttpUrl(value) && new URL(value).origin === value
+const isCollection = (value: unknown) => isHttpUrl(value) && value.endsWith('/')
+const isPrefix = (value: unknown) =>
+  typeof value === 'string' && value.length <= 1024 && !value.startsWith('/') && !value.endsWith('/')
+
+const isAuth = (value: unknown) =>
+  value === null || (isFields(value) && (
+    (hasExactly(value, ['username', 'password']) && isText(255)(value.username) && typeof value.password === 'string' && value.password.length <= 1024)
+    || (hasExactly(value, ['token']) && isText(4096)(value.token))
+  ))
+
+const COMMON = ['kind', 'name', 'encrypted', 'mirror']
+
+const KINDS: Record<string, { fields: string[], check: (value: Fields) => boolean }> = {
+  s3: {
+    fields: ['endpoint', 'region', 'bucket', 'accessKeyId', 'secretAccessKey', 'prefix', 'pathStyle'],
+    check: value => isEndpoint(value.endpoint) && isText(255)(value.region) && isText(255)(value.bucket)
+      && isText(255)(value.accessKeyId) && isText(255)(value.secretAccessKey) && isPrefix(value.prefix)
+      && isBoolean(value.pathStyle),
+  },
+  webdav: { fields: ['url', 'auth'], check: value => isCollection(value.url) && isAuth(value.auth) },
+  local: { fields: [], check: () => true },
+}
+
+const isConfig = (value: unknown) => {
+  if (!isFields(value) || typeof value.kind !== 'string' || !Object.hasOwn(KINDS, value.kind)) return false
+  const kind = KINDS[value.kind]
+  return !!kind && hasExactly(value, [...COMMON, ...kind.fields]) && isText(100)(value.name)
+    && isBoolean(value.encrypted) && isBoolean(value.mirror) && kind.check(value)
+}
+
+const isStorage = (value: unknown) =>
+  isFields(value) && hasExactly(value, ['primary', 'fknMirror']) && isId(value.primary) && isBoolean(value.fknMirror)
 
 const RULES: Record<Op['g'], { entities: Entity[], value: (value: unknown) => boolean }> = {
   born: { entities: NODES, value: isCount },
   name: { entities: NODES, value: isText(1024) },
   parent: { entities: NODES, value: orNull(isId) },
-  star: { entities: NODES, value: value => typeof value === 'boolean' },
+  star: { entities: NODES, value: isBoolean },
   trash: { entities: NODES, value: orNull(isCount) },
   body: { entities: ['file'], value: isBody },
   share: { entities: ['file'], value: orNull(isCount) },
   blob: { entities: ['content'], value: isBlob },
   replica: { entities: ['content'], value: orNull(isReplica) },
-  dead: { entities: ['folder', 'file', 'content'], value: value => value === true },
+  config: { entities: ['backend'], value: isConfig },
+  storage: { entities: ['settings'], value: isStorage },
+  dead: { entities: ['folder', 'file', 'content', 'backend'], value: value => value === true },
 }
 
 export const isOp = (value: unknown): value is Op => {
@@ -67,6 +118,7 @@ export const isOp = (value: unknown): value is Op => {
     && matches(STAMP)(value.s)
     && rule.entities.includes(value.e as Entity)
     && isId(value.id)
+    && (value.e !== 'settings' || value.id === SETTINGS_ID)
     && (!keyed || isId(value.k))
     && rule.value(value.v)
 }

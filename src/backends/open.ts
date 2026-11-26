@@ -14,7 +14,7 @@ export const openContent = async (
     const backend = backends.get(replica.backendId)
     if (!backend) continue
     try {
-      return await backend.open(replica, content.key, signal)
+      return await backend.open(replica, replica.key ?? content.key, signal)
     } catch (error) {
       failure = error
     }

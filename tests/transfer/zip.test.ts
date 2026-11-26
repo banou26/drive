@@ -13,6 +13,7 @@ import { describe, expect, test } from 'vite-plus/test'
 
 import { createFknBackend } from '../../src/backends/fkn'
 import { FKN_BACKEND } from '../../src/domain/types'
+import { emptyView } from '../../src/domain/view'
 import { downloadFile, downloadSelection, zipPlan } from '../../src/transfer/download'
 import { zipStream } from '../../src/transfer/zip'
 import { world } from '../library/helpers'
@@ -189,6 +190,7 @@ describe('downloading a selection', () => {
     const base = { createdAt: 1, starred: false, trashedAt: null, sharedAt: null }
     const content = { id: 'c', size: 0, mime: 'text/plain', key: 'k', replicas: [] }
     const view = {
+      ...emptyView(),
       rev: 1,
       contents: new Map([['c', content]]),
       nodes: new Map<string, Node>([

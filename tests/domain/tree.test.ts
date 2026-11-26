@@ -5,6 +5,7 @@ import { describe, expect, test } from 'vite-plus/test'
 
 import { childrenOf, expiredTrash, isTrashed, parentOf, pathOf, subtreeOf, trashRoots } from '../../src/domain/tree'
 import { TRASH_RETENTION_MS } from '../../src/domain/types'
+import { emptyView } from '../../src/domain/view'
 
 const folder = (id: string, parentId: string | null, trashedAt: number | null = null): FolderNode =>
   ({ id, parentId, name: id, createdAt: 0, starred: false, trashedAt, sharedAt: null })
@@ -12,7 +13,7 @@ const folder = (id: string, parentId: string | null, trashedAt: number | null = 
 const file = (id: string, parentId: string | null, trashedAt: number | null = null): FileNode =>
   ({ ...folder(id, parentId, trashedAt), contentId: 'c', modifiedAt: 0 })
 
-const viewOf = (nodes: Node[]) => ({ rev: 1, nodes: new Map(nodes.map(node => [node.id, node])), contents: new Map() })
+const viewOf = (nodes: Node[]) => ({ ...emptyView(), rev: 1, nodes: new Map(nodes.map(node => [node.id, node])) })
 
 const parents = (nodes: Node[]) => {
   const view = viewOf(nodes)

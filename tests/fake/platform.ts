@@ -84,6 +84,7 @@ export const createFakePlatform = (server: FakeServer, options: FakeDeviceOption
   }
   const listeners = new Set<(change: { switched: boolean }) => void>()
   const failures = new Map<Member, PlatformErrorCode>()
+  const relay = { calls: [] as { url: string, headers: Record<string, string> }[], refused: false }
   const holds = new Map<Member, Promise<void>>()
 
   const saveDevice = () => options.persist?.({ ...device }) ?? Promise.resolve()
@@ -345,6 +346,14 @@ export const createFakePlatform = (server: FakeServer, options: FakeDeviceOption
           await server.save()
         }),
     },
+    relay: {
+      fetch: (url, init = {}) =>
+        call('relay.fetch', false, () => {
+          relay.calls.push({ url, headers: { ...init.headers } })
+          if (relay.refused) throw fail('unavailable', 'relay refused')
+          return globalThis.fetch(url, { headers: init.headers, signal: init.signal })
+        }),
+    },
   }
 
   return {
@@ -356,6 +365,11 @@ export const createFakePlatform = (server: FakeServer, options: FakeDeviceOption
     setLocked: (locked: boolean) => {
       device.locked = locked
       return saveDevice()
+    },
+    /** Every request handed to the relay, in order. */
+    relayCalls: () => relay.calls,
+    refuseRelay: (refused: boolean) => {
+      relay.refused = refused
     },
     failNext: (member: Member, code: PlatformErrorCode) => {
       failures.set(member, code)

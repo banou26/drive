@@ -78,6 +78,7 @@ export type PutOptions = {
  * The whole of what Drive asks of FKN, one member per `@fkn/lib` call, with no behaviour of its own.
  * `files` is `cloud.fs`: path-addressed, sealed under the account key, last writer wins, no compare-and-set.
  * `objects` is `storage.*`: one sealed object per put, addressed by url, opened by key, readable with no account.
+ * `relay` is `cloud.fetch`.
  */
 export type Platform = {
   account: {
@@ -103,5 +104,12 @@ export type Platform = {
     list: (options?: { limit?: number, cursor?: string }) => Promise<{ objects: StoredObject[], cursor?: string }>
     /** Resolves for an object already gone. */
     delete: (url: string) => Promise<void>
+  }
+  /**
+   * `cloud.fetch`: a GET made by the FKN relay, for a public host the browser cannot read itself. The relay sees
+   * the whole request, so nothing that carries a lasting credential is ever sent through it.
+   */
+  relay: {
+    fetch: (url: string, init?: { headers?: Record<string, string>, signal?: AbortSignal }) => Promise<Response>
   }
 }

@@ -1,14 +1,15 @@
 import type { Registers } from './merge'
 import type { Entity, Op } from './ops'
-import type { Content, Id, LibraryView, Node, Replica } from './types'
+import type { BackendEntry, Content, Id, LibraryView, Node, Replica, StorageSettings } from './types'
 
 import { registersOf } from './merge'
-import { entityKey, registerKey } from './ops'
-import { FKN_BACKEND } from './types'
+import { entityKey, registerKey, SETTINGS_ID } from './ops'
+import { DEFAULT_STORAGE, FKN_BACKEND } from './types'
 
 type ValueOf<G extends Op['g']> = Extract<Op, { g: G }>['v']
 
-export const emptyView = (): LibraryView => ({ rev: 0, nodes: new Map(), contents: new Map() })
+export const emptyView = (): LibraryView =>
+  ({ rev: 0, nodes: new Map(), contents: new Map(), backends: new Map(), storage: DEFAULT_STORAGE })
 
 const read = <G extends Op['g']>(registers: Registers, e: Entity, id: Id, g: G): ValueOf<G> | undefined =>
   registers.live.get(registerKey({ e, id, g }))?.v as ValueOf<G> | undefined
@@ -49,27 +50,48 @@ const contentOf = (registers: Registers, id: Id): Content | undefined => {
   return { id, size, mime, key, ...(sha256 === undefined ? {} : { sha256 }), replicas }
 }
 
+const backendOf = (registers: Registers, id: Id): BackendEntry | undefined => {
+  const config = read(registers, 'backend', id, 'config')
+  return config && { ...config, id }
+}
+
+const storageOf = (registers: Registers, backends: ReadonlyMap<Id, BackendEntry>): StorageSettings => {
+  const settings = read(registers, 'settings', SETTINGS_ID, 'storage') ?? DEFAULT_STORAGE
+  return settings.primary === FKN_BACKEND || backends.has(settings.primary) ? settings : { ...settings, primary: FKN_BACKEND }
+}
+
+const sameStorage = (a: StorageSettings, b: StorageSettings) => a.primary === b.primary && a.fknMirror === b.fknMirror
+
+const update = <T>(previous: ReadonlyMap<Id, T>, current: Map<Id, T> | null, id: Id, next: T | undefined) => {
+  if (!next && !previous.has(id)) return current
+  const changed = current ?? new Map(previous)
+  if (next) changed.set(id, next)
+  else changed.delete(id)
+  return changed
+}
+
 /** Rebuilds the touched entities into a new view, or answers `previous` itself when nothing visible changed. */
 export const project = (previous: LibraryView, registers: Registers, touched: Iterable<string>): LibraryView => {
   let nodes: Map<Id, Node> | null = null
   let contents: Map<Id, Content> | null = null
+  let backends: Map<Id, BackendEntry> | null = null
+  let settings = false
   for (const key of touched) {
     const [e, id = ''] = key.split('\0')
-    if (e === 'content') {
-      const next = contentOf(registers, id)
-      if (!next && !previous.contents.has(id)) continue
-      contents ??= new Map(previous.contents)
-      if (next) contents.set(id, next)
-      else contents.delete(id)
-      continue
-    }
+    if (e === 'content') contents = update(previous.contents, contents, id, contentOf(registers, id))
+    else if (e === 'backend') backends = update(previous.backends, backends, id, backendOf(registers, id))
+    else if (e === 'settings') settings = true
     // A folder and a file sharing one id read as the folder, so every device draws the same node.
-    const next = nodeOf(registers, 'folder', id) ?? nodeOf(registers, 'file', id)
-    if (!next && !previous.nodes.has(id)) continue
-    nodes ??= new Map(previous.nodes)
-    if (next) nodes.set(id, next)
-    else nodes.delete(id)
+    else nodes = update(previous.nodes, nodes, id, nodeOf(registers, 'folder', id) ?? nodeOf(registers, 'file', id))
   }
-  if (!nodes && !contents) return previous
-  return { rev: previous.rev + 1, nodes: nodes ?? previous.nodes, contents: contents ?? previous.contents }
+  const storage = backends || settings ? storageOf(registers, backends ?? previous.backends) : previous.storage
+  const storageChanged = !sameStorage(storage, previous.storage)
+  if (!nodes && !contents && !backends && !storageChanged) return previous
+  return {
+    rev: previous.rev + 1,
+    nodes: nodes ?? previous.nodes,
+    contents: contents ?? previous.contents,
+    backends: backends ?? previous.backends,
+    storage: storageChanged ? storage : previous.storage,
+  }
 }

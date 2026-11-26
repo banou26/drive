@@ -5,6 +5,7 @@ import type { Sort } from '../../../src/ui/files/listing'
 
 import { describe, expect, test } from 'vite-plus/test'
 
+import { emptyView } from '../../../src/domain/view'
 import {
   folderRows, locationOf, RECENT_LIMIT, recentRows, searchRows, starredRows, trashRows, usageOf,
 } from '../../../src/ui/files/listing'
@@ -21,7 +22,7 @@ const viewOf = (nodes: Node[], sizes: Record<string, number> = {}): LibraryView 
     if (!('contentId' in node) || contents.has(node.contentId)) continue
     contents.set(node.contentId, { id: node.contentId, size: sizes[node.id] ?? 0, mime: 'text/plain', key: 'k', replicas: [] })
   }
-  return { rev: 1, nodes: new Map(nodes.map(node => [node.id, node])), contents }
+  return { ...emptyView(), rev: 1, nodes: new Map(nodes.map(node => [node.id, node])), contents }
 }
 
 const names = (rows: readonly { node: Node }[]) => rows.map(row => row.node.name)

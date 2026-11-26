@@ -24,6 +24,19 @@ const VALID: Op[] = [
   { s: S, e: 'content', id: 'c1', g: 'replica', k: 's3', v: { locator: 'u', encrypted: false, storedSize: 3, range: [0, 3] } },
   { s: S, e: 'content', id: 'c1', g: 'replica', k: 'dav', v: null },
   { s: S, e: 'content', id: 'c3', g: 'dead', v: true },
+  { s: S, e: 'content', id: 'c1', g: 'replica', k: 'fkn', v: { locator: 'u', encrypted: true, storedSize: 31, key: KEY } },
+  {
+    s: S, e: 'backend', id: 'b1', g: 'config', v: {
+      kind: 's3', name: 'Bucket', endpoint: 'https://s3.example.test:9000', region: 'eu-west-1', bucket: 'box',
+      accessKeyId: 'AKID', secretAccessKey: 'secret', prefix: 'drive/files', pathStyle: false, encrypted: true, mirror: false,
+    },
+  },
+  { s: S, e: 'backend', id: 'b2', g: 'config', v: { kind: 'webdav', name: 'Box', url: 'https://dav.example.test/f/', auth: { username: 'me', password: '' }, encrypted: false, mirror: true } },
+  { s: S, e: 'backend', id: 'b3', g: 'config', v: { kind: 'webdav', name: 'Box', url: 'http://localhost:8080/', auth: { token: 't' }, encrypted: true, mirror: false } },
+  { s: S, e: 'backend', id: 'b4', g: 'config', v: { kind: 'webdav', name: 'Box', url: 'https://dav.example.test/', auth: null, encrypted: true, mirror: false } },
+  { s: S, e: 'backend', id: 'b5', g: 'config', v: { kind: 'local', name: 'Disk', encrypted: false, mirror: false } },
+  { s: S, e: 'backend', id: 'b1', g: 'dead', v: true },
+  { s: S, e: 'settings', id: 'library', g: 'storage', v: { primary: 'b1', fknMirror: true } },
 ]
 
 const op = (fields: Record<string, unknown>) => fields as unknown as Op
@@ -49,6 +62,14 @@ describe('round trips', () => {
 
 const base = VALID[1] as Record<string, unknown>
 const replica = VALID[11] as Record<string, unknown>
+const s3 = VALID[16] as Record<string, unknown>
+const dav = VALID[17] as Record<string, unknown>
+const settings = VALID[22] as Record<string, unknown>
+const withConfig = (fields: Record<string, unknown>, from = s3) => op({ ...from, v: { ...(from.v as object), ...fields } })
+const withoutConfig = (field: string) => {
+  const { [field]: _, ...rest } = s3.v as Record<string, unknown>
+  return op({ ...s3, v: rest })
+}
 
 const badOps: [string, Op][] = [
   ['a stamp with a letter in its ms', op({ ...base, s: 'x000000000000010000writer01' })],
@@ -81,6 +102,40 @@ const badOps: [string, Op][] = [
   ['a replica with a bad range', op({ ...replica, v: { locator: 'u', encrypted: true, storedSize: 1, range: [1] } })],
   ['a replica with a backendId field', op({ ...replica, v: { backendId: 'fkn', locator: 'u', encrypted: true, storedSize: 1 } })],
   ['a dead that is false', op({ s: S, e: 'file', id: 'f1', g: 'dead', v: false })],
+  ['a replica with a short key', op({ ...replica, v: { locator: 'u', encrypted: true, storedSize: 1, key: 'abc' } })],
+  ['a config on a file', op({ ...s3, e: 'file' })],
+  ['a config with an unknown key', withConfig({ region2: 'x' })],
+  ['a config without its prefix', withoutConfig('prefix')],
+  ['a config of an unknown kind', withConfig({ kind: 'ftp' })],
+  ['a config with an empty name', withConfig({ name: '' })],
+  ['a config with a 101 character name', withConfig({ name: 'n'.repeat(101) })],
+  ['an endpoint with a path', withConfig({ endpoint: 'https://s3.example.test/bucket' })],
+  ['an endpoint with a trailing slash', withConfig({ endpoint: 'https://s3.example.test/' })],
+  ['an endpoint that is not http', withConfig({ endpoint: 'ftp://s3.example.test' })],
+  ['an endpoint that does not parse', withConfig({ endpoint: 'not a url' })],
+  ['an endpoint with credentials', withConfig({ endpoint: 'https://a:b@s3.example.test' })],
+  ['an empty bucket', withConfig({ bucket: '' })],
+  ['a 256 character region', withConfig({ region: 'r'.repeat(256) })],
+  ['an empty access key id', withConfig({ accessKeyId: '' })],
+  ['a 256 character secret', withConfig({ secretAccessKey: 's'.repeat(256) })],
+  ['a prefix with a leading slash', withConfig({ prefix: '/drive' })],
+  ['a prefix with a trailing slash', withConfig({ prefix: 'drive/' })],
+  ['a pathStyle that is not boolean', withConfig({ pathStyle: 'yes' })],
+  ['an encrypted that is not boolean', withConfig({ encrypted: 1 })],
+  ['a mirror missing', op({ ...s3, v: { ...(s3.v as object), mirror: undefined } })],
+  ['a WebDAV url without a trailing slash', withConfig({ url: 'https://dav.example.test/f' }, dav)],
+  ['a WebDAV url with a query', withConfig({ url: 'https://dav.example.test/f/?a=1' }, dav)],
+  ['a WebDAV auth with both shapes', withConfig({ auth: { username: 'me', password: 'p', token: 't' } }, dav)],
+  ['a WebDAV auth with an empty username', withConfig({ auth: { username: '', password: 'p' } }, dav)],
+  ['a WebDAV auth with an empty token', withConfig({ auth: { token: '' } }, dav)],
+  ['a WebDAV auth that is a string', withConfig({ auth: 'Basic abc' }, dav)],
+  ['an S3 field on a WebDAV config', withConfig({ bucket: 'b' }, dav)],
+  ['a local config with a url', op({ s: S, e: 'backend', id: 'b5', g: 'config', v: { kind: 'local', name: 'Disk', encrypted: false, mirror: false, url: 'https://x/' } })],
+  ['settings under another id', op({ ...settings, id: 'other' })],
+  ['settings with an unknown key', op({ ...settings, v: { primary: 'fkn', fknMirror: false, extra: 1 } })],
+  ['settings with a primary that is not an id', op({ ...settings, v: { primary: 'a/b', fknMirror: false } })],
+  ['storage on a backend', op({ ...settings, e: 'backend' })],
+  ['a dead settings', op({ s: S, e: 'settings', id: 'library', g: 'dead', v: true })],
 ]
 
 describe('decoding rejects', () => {

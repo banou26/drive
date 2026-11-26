@@ -6,7 +6,7 @@ import { expect, test } from 'vite-plus/test'
 
 import { createClock } from '../../src/domain/clock'
 import { apply, emptyRegisters, surviving } from '../../src/domain/merge'
-import { entityKey } from '../../src/domain/ops'
+import { entityKey, SETTINGS_ID } from '../../src/domain/ops'
 import { parentOf } from '../../src/domain/tree'
 import { emptyView, project } from '../../src/domain/view'
 
@@ -16,6 +16,7 @@ const OPS = 300
 const NODE_IDS = ['a', 'b', 'c', 'd', 'e']
 const CONTENT_IDS = ['c0', 'c1', 'c2']
 const BACKENDS = ['fkn', 's3', 'dav']
+const BACKEND_IDS = ['s3', 'dav']
 const WRITERS = ['writer0a', 'writer0b', 'writer0c', 'writer0d']
 const KEY = 'AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8'
 
@@ -50,8 +51,18 @@ const nodeDraft = (random: Random): Draft => {
 const contentDraft = (random: Random): Draft => {
   const id = pick(random, CONTENT_IDS)
   if (random() < 0.4) return { e: 'content', id, g: 'blob', v: { size: Math.floor(random() * 9), mime: 'a/b', key: KEY } }
-  const v = random() < 0.3 ? null : { locator: `l${Math.floor(random() * 4)}`, encrypted: random() < 0.5, storedSize: 1 }
+  const v = random() < 0.3 ? null : { locator: `l${Math.floor(random() * 4)}`, encrypted: random() < 0.5, storedSize: 1, ...(random() < 0.3 ? { key: KEY } : {}) }
   return { e: 'content', id, g: 'replica', k: pick(random, BACKENDS), v }
+}
+
+const storageDraft = (random: Random): Draft => {
+  if (random() < 0.4) {
+    return { e: 'settings', id: SETTINGS_ID, g: 'storage', v: { primary: pick(random, ['fkn', ...BACKEND_IDS, 'zz']), fknMirror: random() < 0.5 } }
+  }
+  const id = pick(random, BACKEND_IDS)
+  if (random() < 0.2) return { e: 'backend', id, g: 'dead', v: true }
+  const name = `b${Math.floor(random() * 4)}`
+  return { e: 'backend', id, g: 'config', v: { kind: 'local', name, encrypted: random() < 0.5, mirror: random() < 0.5 } }
 }
 
 const randomDraft = (random: Random): Draft => {
@@ -60,6 +71,7 @@ const randomDraft = (random: Random): Draft => {
     const e = pick(random, ['folder', 'file', 'content'] as const)
     return { e, id: pick(random, e === 'content' ? CONTENT_IDS : NODE_IDS), g: 'dead', v: true }
   }
+  if (roll < 0.14) return storageDraft(random)
   return roll < 0.3 ? contentDraft(random) : nodeDraft(random)
 }
 
@@ -104,7 +116,8 @@ const deliveries = (random: Random, ops: readonly Op[]): Op[][] => {
 }
 
 const byKey = <T>(map: ReadonlyMap<string, T>) => [...map.entries()].sort(([a], [b]) => (a < b ? -1 : 1))
-const plain = (view: LibraryView) => ({ nodes: byKey(view.nodes), contents: byKey(view.contents) })
+const plain = (view: LibraryView) =>
+  ({ nodes: byKey(view.nodes), contents: byKey(view.contents), backends: byKey(view.backends), storage: view.storage })
 const effective = (view: LibraryView) => [...view.nodes.keys()].sort().map(id => [id, parentOf(view, id)])
 
 const reachesRoot = (view: LibraryView) =>

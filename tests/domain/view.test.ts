@@ -1,10 +1,12 @@
 // The view is what the UI draws, so when a node or content becomes visible and how it reads must be exact.
 import type { Draft, Op } from '../../src/domain/ops'
-import type { LibraryView } from '../../src/domain/types'
+import type { BackendConfig, LibraryView, StorageSettings } from '../../src/domain/types'
 
 import { describe, expect, test } from 'vite-plus/test'
 
 import { apply, emptyRegisters } from '../../src/domain/merge'
+import { SETTINGS_ID } from '../../src/domain/ops'
+import { DEFAULT_STORAGE } from '../../src/domain/types'
 import { emptyView, project } from '../../src/domain/view'
 
 const KEY = 'AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8'
@@ -76,6 +78,11 @@ const contentRows: { rule: string, drafts: Draft[], content: unknown }[] = [
     content: { ...CONTENT, sha256: 'ab'.repeat(32) },
   },
   {
+    rule: 'a replica carries a key of its own when it has one',
+    drafts: [blob, { e: 'content', id: 'c1', g: 'replica', k: 'fkn', v: { locator: 'f', encrypted: true, storedSize: 31, key: KEY } }],
+    content: { ...CONTENT, replicas: [{ backendId: 'fkn', locator: 'f', encrypted: true, storedSize: 31, key: KEY }] },
+  },
+  {
     rule: 'replicas are the non-null registers, fkn first, then by backend id',
     drafts: [blob, replica('zeta', 'z'), replica('alpha', 'a'), replica('fkn', 'f'), replica('gone', null)],
     content: {
@@ -90,7 +97,48 @@ const contentRows: { rule: string, drafts: Draft[], content: unknown }[] = [
   { rule: 'dead removes the content', drafts: [blob, { e: 'content', id: 'c1', g: 'dead', v: true }], content: undefined },
 ]
 
+const S3: BackendConfig = {
+  kind: 's3', name: 'Bucket', endpoint: 'https://s3.example.test', region: 'r', bucket: 'b', accessKeyId: 'a',
+  secretAccessKey: 's', prefix: '', pathStyle: true, encrypted: true, mirror: false,
+}
+const config = (id: string, name = 'Bucket'): Draft => ({ e: 'backend', id, g: 'config', v: { ...S3, name } })
+const settings = (primary: string, fknMirror = false): Draft => ({ e: 'settings', id: SETTINGS_ID, g: 'storage', v: { primary, fknMirror } })
+
+const storageRows: { rule: string, drafts: Draft[], backends: string[], storage: StorageSettings }[] = [
+  { rule: 'no settings read as FKN storage', drafts: [], backends: [], storage: DEFAULT_STORAGE },
+  { rule: 'a backend exists once its config is set', drafts: [config('b1')], backends: ['b1'], storage: DEFAULT_STORAGE },
+  { rule: 'a primary that names a backend is kept', drafts: [config('b1'), settings('b1', true)], backends: ['b1'], storage: { primary: 'b1', fknMirror: true } },
+  { rule: 'a primary that names no backend reads as FKN', drafts: [settings('b1', true)], backends: [], storage: { primary: 'fkn', fknMirror: true } },
+  { rule: 'a primary whose backend is dead reads as FKN', drafts: [config('b1'), settings('b1'), { e: 'backend', id: 'b1', g: 'dead', v: true }], backends: [], storage: DEFAULT_STORAGE },
+  { rule: 'a dead backend stays dead', drafts: [{ e: 'backend', id: 'b1', g: 'dead', v: true }, config('b1')], backends: [], storage: DEFAULT_STORAGE },
+]
+
 describe('project', () => {
+  test.for(storageRows)('$rule', ({ drafts, backends, storage }) => {
+    const view = viewOf(drafts)
+    expect([...view.backends.keys()]).toEqual(backends)
+    expect(view.storage).toEqual(storage)
+  })
+
+  test('a backend reads as its config and its id, the last config winning', () => {
+    expect(viewOf([config('b1'), config('b1', 'Renamed')]).backends.get('b1')).toEqual({ ...S3, name: 'Renamed', id: 'b1' })
+  })
+
+  test('the settings take a backend that arrives after them, and drop it when it dies', () => {
+    const registers = emptyRegisters()
+    const step = (view: LibraryView, drafts: Draft[], at: number) =>
+      project(view, registers, apply(registers, drafts.map(draft => ({ ...draft, s: `${String(at).padStart(15, '0')}0000writer01` }) as Op)))
+    const first = step(emptyView(), [settings('b1')], 1)
+    expect(first.storage.primary).toBe('fkn')
+    const second = step(first, [config('b1')], 2)
+    expect(second.storage.primary).toBe('b1')
+    expect(second.nodes).toBe(first.nodes)
+    const third = step(second, [{ e: 'backend', id: 'b1', g: 'dead', v: true }], 3)
+    expect(third.storage.primary).toBe('fkn')
+    expect(third.backends.size).toBe(0)
+  })
+
+
   test.for(nodeRows)('$rule', ({ drafts, id, node }) => {
     expect(viewOf(drafts).nodes.get(id)).toEqual(node)
   })

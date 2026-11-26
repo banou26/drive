@@ -1,6 +1,8 @@
 import type { Id } from '../domain/types'
 import type { UploadJob } from './job'
 
+import { done, openDeviceDb, request } from '../backends/device-db'
+
 export type StoredJob = { job: UploadJob, handle?: FileSystemFileHandle }
 
 /** Unfinished uploads of one library on this device, so a reload can pick them up. */
@@ -25,33 +27,15 @@ export const createMemoryJobStore = (): JobStore => {
 
 const STORE = 'jobs'
 
-const request = <T>(req: IDBRequest<T>): Promise<T> =>
-  new Promise((resolve, reject) => {
-    req.onsuccess = () => resolve(req.result)
-    req.onerror = () => reject(req.error)
-  })
-
-const done = (transaction: IDBTransaction): Promise<void> =>
-  new Promise((resolve, reject) => {
-    transaction.oncomplete = () => resolve()
-    transaction.onerror = () => reject(transaction.error)
-    transaction.onabort = () => reject(transaction.error)
-  })
-
 /**
- * The IndexedDB database `drive:<libraryId>`, the only state Drive keeps on the device. It holds file names, which the
- * privacy page names. Falls back to memory when there is no IndexedDB or the database cannot be opened.
+ * Unfinished uploads in the device database, see `openDeviceDb`. They hold file names, which the privacy page names.
+ * Falls back to memory when the database cannot be opened.
  */
 export const createIdbJobStore = (libraryId: string, factory: IDBFactory | undefined = globalThis.indexedDB): JobStore => {
   let opened: Promise<IDBDatabase | null> | null = null
   const fallback = createMemoryJobStore()
   const db = () => {
-    opened ??= (async () => {
-      if (!factory) return null
-      const req = factory.open(`drive:${libraryId}`, 1)
-      req.onupgradeneeded = () => req.result.createObjectStore(STORE)
-      return request(req)
-    })().catch(() => null)
+    opened ??= openDeviceDb(libraryId, factory)
     return opened
   }
   const write = async (change: (store: IDBObjectStore) => void) => {

@@ -15,7 +15,8 @@
     "build:test": "VITE_DRIVE_MOCK=1 vp build --outDir build-test && node scripts/check-build.mjs build-test --fake",
     "typecheck": "tsc --noEmit && tsc --noEmit -p src/sw",
     "lint": "vp check --no-fmt",
-    "test": "vp test run",
+    "test": "vp test run --project unit",
+    "test:integration": "node scripts/integration.mjs",
     "test:e2e": "npm run build:test && playwright test"
   },
   "dependencies": {
