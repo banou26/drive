@@ -1,7 +1,9 @@
+import { decodeBackendsConfig, isBackendsCodecError } from './backends-codec'
 import { decodeIndex, INDEX_PATH, isIndexCodecError } from './index-codec'
 import { CDN_BASE, extractObjectId } from './share-codec'
 import type {
   AccountProfile,
+  BackendsReadResult,
   DriveBackend,
   IndexReadResult,
   PutObjectInput,
@@ -27,6 +29,7 @@ type PersistedMockState = {
   locked: boolean
   limitBytes: number
   index: { bytes: number[], updatedAt: string } | null
+  backends: number[] | null
   objects: Record<string, StoredRecord>
 }
 
@@ -36,6 +39,7 @@ export type MockBackendControls = {
   setRetired: (retired: boolean) => void
   setLocked: (locked: boolean) => void
   setQuotaLimit: (limitBytes: number) => void
+  setRelayFetch: (fn: ((input: string, init?: RequestInit) => Promise<Response>) | undefined) => void
   seedOrphan: (sizeBytes?: number, ageMs?: number) => Promise<StoredObjectInfo>
   getRawObjectBytes: (url: string) => Promise<Uint8Array | null>
   reset: () => Promise<void>
@@ -53,6 +57,7 @@ const makeDefaultState = (): PersistedMockState => ({
   locked: false,
   limitBytes: DEFAULT_LIMIT,
   index: null,
+  backends: null,
   objects: {},
 })
 
@@ -159,6 +164,7 @@ export const createMockBackendWithControls = (
   }
 
   let seq = 1
+  let customRelayFetch: ((input: string, init?: RequestInit) => Promise<Response>) | undefined
 
   const backend: DriveBackend = {
     accountInfo: async () => {
@@ -224,6 +230,44 @@ export const createMockBackendWithControls = (
       state.index = null
       state.retired = false
       await save()
+    },
+
+    readBackendsConfig: async (): Promise<BackendsReadResult> => {
+      await readyPromise
+      if (!state.signedIn) return { status: 'unreachable', message: 'Not signed in' }
+      if (state.locked) return { status: 'locked' }
+      if (state.retired) {
+        return {
+          status: 'retired',
+          message: 'fkn:e2e-stale-epoch: this file is encrypted under a previous key you reset',
+        }
+      }
+      if (!state.backends) return { status: 'missing' }
+      try {
+        return { status: 'ok', config: decodeBackendsConfig(new Uint8Array(state.backends)) }
+      } catch (error) {
+        if (isBackendsCodecError(error)) return { status: 'corrupt', message: error.message }
+        return { status: 'corrupt', message: 'Corrupt backends config' }
+      }
+    },
+
+    writeBackendsConfig: async (bytes) => {
+      await readyPromise
+      if (!state.signedIn) throw storageError('denied', 'Not signed in')
+      if (state.locked) throw storageError('locked', 'fkn:e2e-locked')
+      state.backends = Array.from(bytes)
+      await save()
+    },
+
+    removeBackendsConfig: async () => {
+      await readyPromise
+      state.backends = null
+      await save()
+    },
+
+    relayFetch: (input, init) => {
+      if (!customRelayFetch) return Promise.reject(new TypeError('Mock relayFetch not configured'))
+      return customRelayFetch(input, init)
     },
 
     quota: async (): Promise<QuotaInfo | null> => {
@@ -333,6 +377,9 @@ export const createMockBackendWithControls = (
     setQuotaLimit: (limitBytes) => {
       state.limitBytes = limitBytes
       void save()
+    },
+    setRelayFetch: (fn) => {
+      customRelayFetch = fn
     },
     seedOrphan: async (sizeBytes = 64, ageMs = 90_000_000) => {
       await readyPromise

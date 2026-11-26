@@ -1,4 +1,5 @@
-import type { DriveEntry, DriveFolderEntry, DriveIndex, DriveView, SortDir, SortKey } from './types'
+import { getFileReplicas } from './index-codec'
+import { FKN_BACKEND_ID, type DriveEntry, type DriveFolderEntry, type DriveIndex, type DriveView, type SortDir, type SortKey } from './types'
 
 export type VisibleItem = {
   entry: DriveEntry
@@ -307,7 +308,9 @@ export const countStoredObjects = (index: DriveIndex): number => {
   const urls = new Set<string>()
   for (const entry of Object.values(index.entries)) {
     if (entry.kind !== 'file') continue
-    urls.add(entry.url)
+    for (const replica of getFileReplicas(entry)) {
+      if (replica.backendId === FKN_BACKEND_ID && replica.locator) urls.add(replica.locator)
+    }
     if (entry.thumb) urls.add(entry.thumb.url)
   }
   return urls.size

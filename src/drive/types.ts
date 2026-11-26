@@ -1,3 +1,83 @@
+export const FKN_BACKEND_ID = 'fkn'
+
+export type StorageBackendKind = 'fkn' | 's3' | 'webdav' | 'local'
+
+export type ExternalBackendKind = Exclude<StorageBackendKind, 'fkn'>
+
+export type S3BackendConfig = {
+  id: string
+  kind: 's3'
+  name: string
+  endpoint: string
+  bucket: string
+  region: string
+  accessKeyId: string
+  secretAccessKey: string
+  prefix?: string
+  forcePathStyle?: boolean
+  encrypted: boolean
+  mirror: boolean
+  createdAt: number
+  updatedAt: number
+}
+
+export type WebDavBackendConfig = {
+  id: string
+  kind: 'webdav'
+  name: string
+  baseUrl: string
+  authType: 'none' | 'basic' | 'bearer'
+  username?: string
+  password?: string
+  token?: string
+  prefix?: string
+  encrypted: boolean
+  mirror: boolean
+  createdAt: number
+  updatedAt: number
+}
+
+export type LocalFolderBackendConfig = {
+  id: string
+  kind: 'local'
+  name: string
+  folderName?: string
+  encrypted: boolean
+  mirror: boolean
+  createdAt: number
+  updatedAt: number
+}
+
+export type ExternalBackendConfig = S3BackendConfig | WebDavBackendConfig | LocalFolderBackendConfig
+
+export type BackendsConfig = {
+  v: 1
+  defaultBackendId: string
+  fknMirror: boolean
+  backends: ExternalBackendConfig[]
+  updatedAt: number
+}
+
+export type BackendsReadResult =
+  | { status: 'ok', config: BackendsConfig }
+  | { status: 'missing' }
+  | { status: 'locked' }
+  | { status: 'retired', message: string }
+  | { status: 'corrupt', message: string }
+  | { status: 'unreachable', message: string }
+
+/** Location and encryption state of a single stored copy of a file on one backend. */
+export type StorageReplica = {
+  backendId: string
+  locator: string
+  key?: string
+  encrypted: boolean
+  storedSize?: number
+  status: 'ready' | 'error'
+  error?: string
+  updatedAt: number
+}
+
 export type DriveThumb = {
   url: string
   key: string
@@ -27,6 +107,9 @@ export type DriveFileEntry = {
   size: number
   url: string
   key: string
+  backendId?: string
+  encrypted?: boolean
+  replicas?: StorageReplica[]
   thumb?: DriveThumb
   shared?: true
   starred?: true
@@ -43,7 +126,7 @@ export type DriveIndex = {
   tombstones?: Record<string, number>
 }
 
-export type DriveView = 'my-drive' | 'recent' | 'starred' | 'trash'
+export type DriveView = 'my-drive' | 'recent' | 'starred' | 'trash' | 'storage'
 
 export type SortKey = 'name' | 'modified' | 'size'
 
@@ -98,6 +181,10 @@ export type DriveBackend = {
   readIndex: () => Promise<IndexReadResult>
   writeIndex: (bytes: Uint8Array, ifUpdatedAt?: string | null) => Promise<{ updatedAt: string | null }>
   removeIndex?: () => Promise<void>
+  readBackendsConfig: () => Promise<BackendsReadResult>
+  writeBackendsConfig: (bytes: Uint8Array) => Promise<void>
+  removeBackendsConfig?: () => Promise<void>
+  relayFetch?: (input: string, init?: RequestInit) => Promise<Response>
   quota: () => Promise<QuotaInfo | null>
   putObject: (
     data: PutObjectInput,

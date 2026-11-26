@@ -1,9 +1,65 @@
 import { describe, expect, test } from 'vite-plus/test'
 
+import { createMemoryLocalHandleStore, type LocalDirectoryHandle, type LocalFileHandle } from '../../src/drive/adapters'
 import { createMockBackendWithControls } from '../../src/drive/mock-backend'
 import { createDriveStore } from '../../src/drive/store'
 import { createUploadQueue } from '../../src/drive/upload-queue'
-import type { DriveBackend } from '../../src/drive/types'
+import type { DriveBackend, DriveFileEntry } from '../../src/drive/types'
+
+type MemDir = { name: string, dirs: Map<string, MemDir>, files: Map<string, Uint8Array> }
+
+const makeMemHandle = (node: MemDir, failWrite = false): LocalDirectoryHandle => ({
+  kind: 'directory',
+  name: node.name,
+  queryPermission: async () => 'granted',
+  requestPermission: async () => 'granted',
+  getDirectoryHandle: async (name, opts) => {
+    let sub = node.dirs.get(name)
+    if (!sub) {
+      if (!opts?.create) throw Object.assign(new Error('Not found'), { name: 'NotFoundError' })
+      sub = { name, dirs: new Map(), files: new Map() }
+      node.dirs.set(name, sub)
+    }
+    return makeMemHandle(sub, failWrite)
+  },
+  getFileHandle: async (name, opts): Promise<LocalFileHandle> => {
+    if (!node.files.has(name) && !opts?.create) throw Object.assign(new Error('Not found'), { name: 'NotFoundError' })
+    return {
+      kind: 'file',
+      name,
+      getFile: async () => {
+        const b = node.files.get(name)
+        if (!b) throw Object.assign(new Error('Not found'), { name: 'NotFoundError' })
+        return new File([new Uint8Array(b)], name)
+      },
+      createWritable: async () => {
+        if (failWrite) throw new Error('Mirror disk offline')
+        const chunks: Uint8Array[] = []
+        return {
+          write: async (c) => {
+            if (c instanceof Blob) chunks.push(new Uint8Array(await c.arrayBuffer()))
+            else chunks.push(new Uint8Array(c))
+          },
+          close: async () => {
+            const total = chunks.reduce((n, b) => n + b.byteLength, 0)
+            const out = new Uint8Array(total)
+            let off = 0
+            for (const b of chunks) {
+              out.set(b, off)
+              off += b.byteLength
+            }
+            node.files.set(name, out)
+          },
+          abort: async () => { chunks.length = 0 },
+        }
+      },
+    }
+  },
+  removeEntry: async (name) => {
+    node.files.delete(name)
+    node.dirs.delete(name)
+  },
+})
 
 const flushAsync = () => new Promise((resolve) => setTimeout(resolve, 30))
 
@@ -267,6 +323,69 @@ describe('upload-queue', () => {
     expect(deletedUrls).toEqual([])
     const objects = await controls.backend.listObjects()
     expect(objects).toHaveLength(1)
+    store.destroy()
+  })
+
+  test('deduplicates concurrent plaintext uploads, mirrors uploads, and records mirror errors without blocking primary commit', async () => {
+    const controls = createMockBackendWithControls()
+    const handleStore = createMemoryLocalHandleStore()
+    const primaryDir: MemDir = { name: 'Plain', dirs: new Map(), files: new Map() }
+    const brokenMirrorDir: MemDir = { name: 'BrokenMirror', dirs: new Map(), files: new Map() }
+    await handleStore.set('plain-ext', makeMemHandle(primaryDir))
+    await handleStore.set('broken-mirror', makeMemHandle(brokenMirrorDir, true))
+
+    const store = createDriveStore(controls.backend, { handleStore })
+    await store.init()
+
+    await store.addBackend({
+      id: 'plain-ext',
+      kind: 'local',
+      name: 'Plain Drive',
+      folderName: 'Plain',
+      encrypted: false,
+      mirror: false,
+      createdAt: 1,
+      updatedAt: 1,
+    }, { setAsPrimary: true })
+
+    await store.addBackend({
+      id: 'broken-mirror',
+      kind: 'local',
+      name: 'Broken Mirror',
+      folderName: 'BrokenMirror',
+      encrypted: true,
+      mirror: true,
+      createdAt: 2,
+      updatedAt: 2,
+    })
+
+    // Also mirror to FKN Storage to confirm healthy mirror commits alongside broken mirror error recording
+    await store.setBackendMirror('fkn', true)
+
+    const queue = createUploadQueue(controls.backend, store)
+    queue.enqueueFiles([
+      new File(['first-dup'], 'dup.txt', { type: 'text/plain' }),
+      new File(['second-dup'], 'dup.txt', { type: 'text/plain' }),
+    ], null)
+
+    await flushAsync()
+    await queue.flush()
+
+    expect(queue.getSnapshot().items.every((i) => i.status === 'done')).toBe(true)
+    const files = Object.values(store.getSnapshot().index.entries) as DriveFileEntry[]
+    expect(files).toHaveLength(2)
+
+    // Both duplicate filenames stored at distinct plaintext paths rather than overwriting each other
+    expect(Array.from(primaryDir.files.keys()).sort()).toEqual(['dup (1).txt', 'dup.txt'])
+    expect(new TextDecoder().decode(primaryDir.files.get('dup.txt'))).toBe('first-dup')
+    expect(new TextDecoder().decode(primaryDir.files.get('dup (1).txt'))).toBe('second-dup')
+
+    // Replicas record healthy FKN mirror and error status for broken mirror
+    const fknReplicaCount = files.filter((f) => f.replicas?.some((r) => r.backendId === 'fkn' && r.status === 'ready')).length
+    const brokenErrorCount = files.filter((f) => f.replicas?.some((r) => r.backendId === 'broken-mirror' && r.status === 'error')).length
+    expect(fknReplicaCount).toBe(2)
+    expect(brokenErrorCount).toBe(2)
+
     store.destroy()
   })
 })

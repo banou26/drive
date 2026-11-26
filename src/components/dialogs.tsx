@@ -3,6 +3,7 @@ import { Check, Copy, Folder, Link2Off, X } from 'lucide-react'
 import type { FormEvent, ReactNode } from 'react'
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 
+import { getFknReplica } from '../drive/index-codec'
 import { buildShareUrl } from '../drive/share-codec'
 import { canMove, formatBytes, formatTimestamp } from '../drive/tree'
 import type { DriveEntry, DriveFileEntry, DriveFolderEntry, StoredObjectInfo } from '../drive/types'
@@ -420,11 +421,13 @@ export const ShareDialog = ({
   file,
   onClose,
   onEnsureShared,
+  onCopyToFknAndShare,
   onStopSharing,
 }: {
   file: DriveFileEntry
   onClose: () => void
   onEnsureShared: (id: string) => Promise<DriveFileEntry | null>
+  onCopyToFknAndShare?: (id: string) => Promise<DriveFileEntry | null>
   onStopSharing: (id: string) => Promise<DriveFileEntry | null>
 }) => {
   const [current, setCurrent] = useState(file)
@@ -432,20 +435,37 @@ export const ShareDialog = ({
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
 
+  const fknReplica = useMemo(() => getFknReplica(current), [current])
+
   const shareUrl = useMemo(() => {
+    if (!fknReplica?.key) return ''
     try {
-      return buildShareUrl(window.location.origin, current.url, current.key, current.name)
+      return buildShareUrl(window.location.origin, fknReplica.locator, fknReplica.key, current.name)
     } catch {
       return ''
     }
-  }, [current])
+  }, [fknReplica, current.name])
 
   useEffect(() => {
-    if (current.shared) return
+    if (!fknReplica || current.shared) return
     void onEnsureShared(current.id).then((updated) => {
       if (updated) setCurrent(updated)
     }).catch(() => {})
-  }, [current.id, current.shared, onEnsureShared])
+  }, [current.id, current.shared, fknReplica, onEnsureShared])
+
+  const handleCopyToFkn = async () => {
+    if (!onCopyToFknAndShare) return
+    setBusy(true)
+    setError(null)
+    try {
+      const updated = await onCopyToFknAndShare(current.id)
+      if (updated) setCurrent(updated)
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Unable to copy file to FKN Storage')
+    } finally {
+      setBusy(false)
+    }
+  }
 
   const handleCopy = async () => {
     if (!shareUrl) return
@@ -481,20 +501,35 @@ export const ShareDialog = ({
 
   return (
     <Modal title={`Share "${current.name}"`} onClose={onClose}>
-      <div css={shareUrlBoxStyle}>
-        <input
-          className="field"
-          type="text"
-          readOnly
-          value={shareUrl}
-          aria-label="Share link"
-          onClick={(e) => (e.target as HTMLInputElement).select()}
-        />
-        <button className="btn primary" type="button" disabled={busy || !shareUrl} onClick={() => void handleCopy()}>
-          {copied ? <Check size={15} /> : <Copy size={15} />}
-          {copied ? 'Copied' : 'Copy'}
-        </button>
-      </div>
+      {!fknReplica ? (
+        <div style={{ display: 'grid', gap: 10 }}>
+          <div style={{ fontSize: '0.875rem', color: 'var(--muted)' }}>
+            This file is stored only on an external backend. Copy an encrypted replica to FKN Storage to generate a public link.
+          </div>
+          {onCopyToFknAndShare && (
+            <div>
+              <button className="btn primary" type="button" disabled={busy} onClick={() => void handleCopyToFkn()}>
+                {busy ? 'Copying to FKN...' : 'Copy to FKN & create link'}
+              </button>
+            </div>
+          )}
+        </div>
+      ) : (
+        <div css={shareUrlBoxStyle}>
+          <input
+            className="field"
+            type="text"
+            readOnly
+            value={shareUrl}
+            aria-label="Share link"
+            onClick={(e) => (e.target as HTMLInputElement).select()}
+          />
+          <button className="btn primary" type="button" disabled={busy || !shareUrl} onClick={() => void handleCopy()}>
+            {copied ? <Check size={15} /> : <Copy size={15} />}
+            {copied ? 'Copied' : 'Copy'}
+          </button>
+        </div>
+      )}
       {error && <div className="error-line">{error}</div>}
       <div className="actions">
         {current.shared && (

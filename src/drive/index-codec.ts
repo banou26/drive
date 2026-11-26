@@ -1,4 +1,12 @@
-import type { DriveEntry, DriveFileEntry, DriveFolderEntry, DriveIndex, DriveThumb } from './types'
+import {
+  FKN_BACKEND_ID,
+  type DriveEntry,
+  type DriveFileEntry,
+  type DriveFolderEntry,
+  type DriveIndex,
+  type DriveThumb,
+  type StorageReplica,
+} from './types'
 
 /** Extensionless cloud.fs path so server metadata reveals neither names nor file types. */
 export const INDEX_PATH = 'index'
@@ -51,6 +59,34 @@ const parseFolder = (id: string, raw: Record<string, unknown>): DriveFolderEntry
   return entry
 }
 
+const parseReplica = (value: unknown): StorageReplica | null => {
+  if (!isRecord(value)) return null
+  if (
+    typeof value.backendId !== 'string'
+    || value.backendId.length === 0
+    || typeof value.locator !== 'string'
+    || (value.status === 'ready' && value.locator.length === 0)
+    || typeof value.encrypted !== 'boolean'
+    || (value.status !== 'ready' && value.status !== 'error')
+    || !isFiniteNumber(value.updatedAt)
+  ) return null
+  if (value.key !== undefined && typeof value.key !== 'string') return null
+  if (value.storedSize !== undefined && !isFiniteNumber(value.storedSize)) return null
+  if (value.error !== undefined && typeof value.error !== 'string') return null
+
+  const replica: StorageReplica = {
+    backendId: value.backendId,
+    locator: value.locator,
+    encrypted: value.encrypted,
+    status: value.status,
+    updatedAt: value.updatedAt,
+  }
+  if (value.key !== undefined) replica.key = value.key
+  if (value.storedSize !== undefined) replica.storedSize = value.storedSize
+  if (value.error !== undefined) replica.error = value.error
+  return replica
+}
+
 const parseFile = (id: string, raw: Record<string, unknown>): DriveFileEntry | null => {
   if (
     typeof raw.name !== 'string'
@@ -63,6 +99,20 @@ const parseFile = (id: string, raw: Record<string, unknown>): DriveFileEntry | n
     || !isFiniteNumber(raw.updatedAt)
   ) return null
   if (raw.thumb !== undefined && !isThumb(raw.thumb)) return null
+  if (raw.backendId !== undefined && typeof raw.backendId !== 'string') return null
+  if (raw.encrypted !== undefined && typeof raw.encrypted !== 'boolean') return null
+
+  let replicas: StorageReplica[] | undefined
+  if (raw.replicas !== undefined) {
+    if (!Array.isArray(raw.replicas)) return null
+    replicas = []
+    for (const item of raw.replicas) {
+      const parsed = parseReplica(item)
+      if (!parsed) return null
+      replicas.push(parsed)
+    }
+  }
+
   const entry: DriveFileEntry = {
     id,
     kind: 'file',
@@ -75,12 +125,44 @@ const parseFile = (id: string, raw: Record<string, unknown>): DriveFileEntry | n
     createdAt: raw.createdAt,
     updatedAt: raw.updatedAt,
   }
+  if (raw.backendId !== undefined) entry.backendId = raw.backendId
+  if (raw.encrypted !== undefined) entry.encrypted = raw.encrypted
+  if (replicas !== undefined) entry.replicas = replicas
   if (raw.thumb) entry.thumb = raw.thumb
   if (raw.shared === true) entry.shared = true
   if (raw.starred === true) entry.starred = true
   if (isFiniteNumber(raw.trashedAt)) entry.trashedAt = raw.trashedAt
   return entry
 }
+
+/** Normalize a file entry's replicas, synthesizing a single primary replica for legacy v1 entries. */
+export const getFileReplicas = (entry: DriveFileEntry): StorageReplica[] => {
+  if (entry.replicas && entry.replicas.length > 0) return entry.replicas
+  return [
+    {
+      backendId: entry.backendId ?? FKN_BACKEND_ID,
+      locator: entry.url,
+      ...(entry.key ? { key: entry.key } : {}),
+      encrypted: entry.encrypted ?? true,
+      storedSize: entry.size,
+      status: 'ready',
+      updatedAt: entry.updatedAt,
+    },
+  ]
+}
+
+/** Return the ready FKN Storage replica for an entry, or null if stored only on external backends. */
+export const getFknReplica = (entry: DriveFileEntry): StorageReplica | null =>
+  getFileReplicas(entry).find((r) => r.backendId === FKN_BACKEND_ID && r.status === 'ready') ?? null
+
+export const isFilePrimaryEncrypted = (entry: DriveFileEntry): boolean =>
+  getFileReplicas(entry)[0]?.encrypted ?? entry.encrypted ?? true
+
+export const makeExternalEntryUrl = (backendId: string, locator: string): string =>
+  `backend://${backendId}/${locator}`
+
+export const replicaRefKey = (backendId: string, locator: string): string =>
+  `${backendId}\0${locator}`
 
 const parseEntry = (key: string, raw: unknown): DriveEntry | null => {
   if (!isRecord(raw) || raw.id !== key) return null

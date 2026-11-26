@@ -2,8 +2,9 @@ import { css } from '@emotion/react'
 import { ChevronLeft, ChevronRight, Download, Share2, X } from 'lucide-react'
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 
-import { downloadStoredObject, isDownloadCancelled } from '../drive/download'
+import { downloadDriveFile, isDownloadCancelled } from '../drive/download'
 import { useDrive } from '../drive/hooks'
+import { isFilePrimaryEncrypted } from '../drive/index-codec'
 import { classifyPreview, decodeTextPreview, MAX_IMAGE_PREVIEW_BYTES, sniffRasterMime } from '../drive/preview'
 import { formatBytes } from '../drive/tree'
 import type { DriveFileEntry } from '../drive/types'
@@ -200,7 +201,7 @@ export const PreviewModal = ({
   onClose: () => void
   onShare?: (file: DriveFileEntry) => void
 }) => {
-  const { backend } = useDrive()
+  const { router } = useDrive()
   const [loaded, setLoaded] = useState<{ id: string, view: LoadedPreview } | null>(null)
   const [dlError, setDlError] = useState<string | null>(null)
   const dialogRef = useRef<HTMLDivElement>(null)
@@ -257,7 +258,7 @@ export const PreviewModal = ({
           return
         }
 
-        const stored = await backend.getObject(file.url, file.key, { signal: controller.signal })
+        const { readable: stored } = await router.readFile(file, { signal: controller.signal })
         if (controller.signal.aborted) return
 
         const headerLen = Math.min(64, stored.size)
@@ -305,11 +306,11 @@ export const PreviewModal = ({
       controller.abort()
       if (createdUrl) URL.revokeObjectURL(createdUrl)
     }
-  }, [backend, file])
+  }, [router, file])
 
   const handleDownload = () => {
     setDlError(null)
-    void downloadStoredObject(backend, file).catch((err) => {
+    void downloadDriveFile((f, o) => router.readFile(f, o).then((r) => r.readable), file).catch((err) => {
       if (!isDownloadCancelled(err)) setDlError(err instanceof Error ? err.message : 'Download failed')
     })
   }
@@ -346,7 +347,9 @@ export const PreviewModal = ({
           </button>
         )}
 
-        {state.kind === 'loading' && <div className="fallback">Decrypting preview...</div>}
+        {state.kind === 'loading' && (
+          <div className="fallback">{isFilePrimaryEncrypted(file) ? 'Decrypting preview...' : 'Loading preview...'}</div>
+        )}
         {state.kind === 'error' && <div className="fallback">{state.message}</div>}
         {state.kind === 'image' && <img src={state.url} alt={file.name} />}
         {state.kind === 'video' && <video src={state.url} controls />}

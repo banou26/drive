@@ -1,9 +1,10 @@
 import { isHourlyRateLimitError, isStorageQuotaError, isStorageTooManyError } from './backend'
+import { collectBackendPlaintextLocators, buildEntryRelativePath, buildPlaintextLocator, type StorageRouter } from './storage-router'
 import type { DriveStore, UploadAttachment } from './store'
 import { countStoredObjects, guessMimeFromName } from './tree'
-import type { DriveBackend } from './types'
+import { FKN_BACKEND_ID, type DriveBackend, type StorageReplica } from './types'
 
-export type UploadItemStatus = 'queued' | 'uploading' | 'committing' | 'done' | 'error' | 'cancelled'
+export type UploadItemStatus = 'queued' | 'uploading' | 'committing' | 'mirroring' | 'done' | 'error' | 'cancelled'
 
 export type UploadItem = {
   id: string
@@ -12,6 +13,7 @@ export type UploadItem = {
   loaded: number
   mime: string
   parentId: string | null
+  backendId: string
   status: UploadItemStatus
   error?: string
 }
@@ -46,6 +48,7 @@ type PendingEntry = {
 
 type PendingCommit = {
   itemId: string
+  file: File
   attachment: UploadAttachment
 }
 
@@ -101,13 +104,16 @@ export const extractDroppedFiles = async (dataTransfer: DataTransfer): Promise<R
 }
 
 export const createUploadQueue = (
-  backend: DriveBackend,
+  _backend: DriveBackend,
   store: DriveStore,
-  options: { rateLimitRetryMs?: number } = {},
+  options: { rateLimitRetryMs?: number, router?: StorageRouter } = {},
 ) => {
   const rateLimitRetryMs = options.rateLimitRetryMs ?? DEFAULT_RATE_LIMIT_RETRY_MS
+  const router = options.router ?? store.getRouter()
   const records = new Map<string, PendingEntry>()
   const commitBuffer: PendingCommit[] = []
+  const reservedLocatorsByBackend = new Map<string, Set<string>>()
+  const inFlightUploads = new Set<Promise<void>>()
   let queuedIds: string[] = []
   let queueHead = 0
   let pausedReason: UploadPauseReason = null
@@ -119,10 +125,39 @@ export const createUploadQueue = (
   let snapshot: UploadQueueSnapshot = { items: [], pausedReason: null }
   const listeners = new Set<() => void>()
 
+  const getReservedSet = (backendId: string): Set<string> => {
+    let set = reservedLocatorsByBackend.get(backendId)
+    if (!set) {
+      set = new Set()
+      reservedLocatorsByBackend.set(backendId, set)
+    }
+    return set
+  }
+
+  const reserveExistingLocators = (backendId: string, relativePath: string): { existing: Set<string>, reservedKey: string | null } => {
+    const cfg = router.getConfig().backends.find((b) => b.id === backendId)
+    if (!cfg || cfg.encrypted) return { existing: new Set(), reservedKey: null }
+    const existing = collectBackendPlaintextLocators(store.getSnapshot().index, backendId)
+    const reserved = getReservedSet(backendId)
+    for (const loc of reserved) existing.add(loc)
+    const chosen = buildPlaintextLocator(relativePath, existing).toLowerCase()
+    reserved.add(chosen)
+    return { existing, reservedKey: chosen }
+  }
+
+  const releaseReservedLocator = (backendId: string, reservedKey: string | null) => {
+    if (!reservedKey) return
+    reservedLocatorsByBackend.get(backendId)?.delete(reservedKey)
+  }
+
   const updateBeforeUnload = () => {
     if (typeof window === 'undefined') return
     const active = Array.from(records.values()).some(
-      (r) => r.item.status === 'queued' || r.item.status === 'uploading' || r.item.status === 'committing',
+      (r) =>
+        r.item.status === 'queued'
+        || r.item.status === 'uploading'
+        || r.item.status === 'committing'
+        || r.item.status === 'mirroring',
     )
     window.onbeforeunload = active ? (e) => { e.preventDefault() } : null
   }
@@ -185,6 +220,61 @@ export const createUploadQueue = (
     }, rateLimitRetryMs)
   }
 
+  const mirrorBatchFiles = async (
+    items: readonly { rec: PendingEntry | undefined, committedId: string, relativePath: string }[],
+    expectedGen: number,
+  ) => {
+    for (const { rec, committedId, relativePath } of items) {
+      if (expectedGen !== store.getGeneration() || !rec) continue
+      const primaryId = rec.pendingAttachment?.backendId ?? rec.item.backendId ?? FKN_BACKEND_ID
+      const mirrorTargets = router.getMirrorTargets(primaryId)
+      if (mirrorTargets.length === 0) {
+        rec.pendingAttachment = undefined
+        if (rec.item.status === 'committing' || rec.item.status === 'mirroring') {
+          rec.item.status = 'done'
+        }
+        continue
+      }
+
+      rec.pendingAttachment = undefined
+      if (rec.item.status === 'committing') {
+        rec.item.status = 'mirroring'
+        emitNow()
+      }
+
+      for (const targetId of mirrorTargets) {
+        if (expectedGen !== store.getGeneration()) break
+        const targetCfg = router.getConfig().backends.find((b) => b.id === targetId)
+        const targetEncrypted = targetId === FKN_BACKEND_ID ? true : (targetCfg?.encrypted ?? true)
+        try {
+          const existing = collectBackendPlaintextLocators(store.getSnapshot().index, targetId, committedId)
+          const uploaded = await router.uploadToBackend(
+            targetId,
+            rec.file,
+            { relativePath, mime: rec.item.mime, existingLocators: existing },
+          )
+          if (expectedGen !== store.getGeneration()) break
+          await store.upsertFileReplica(committedId, uploaded.replica)
+        } catch (err) {
+          if (expectedGen !== store.getGeneration()) break
+          const failedReplica: StorageReplica = {
+            backendId: targetId,
+            locator: '',
+            encrypted: targetEncrypted,
+            status: 'error',
+            error: err instanceof Error ? err.message : 'Mirror upload failed',
+            updatedAt: Date.now(),
+          }
+          await store.upsertFileReplica(committedId, failedReplica).catch(() => {})
+        }
+      }
+
+      if (rec.item.status === 'mirroring') {
+        rec.item.status = 'done'
+      }
+    }
+  }
+
   const flushCommits = (): Promise<void> => {
     if (commitTimer) {
       clearTimeout(commitTimer)
@@ -197,15 +287,34 @@ export const createUploadQueue = (
     committing = committing.then(async () => {
       if (expectedGen !== store.getGeneration()) return
       try {
-        await store.attachUploadedFiles(batch.map((b) => b.attachment))
+        const committed = await store.attachUploadedFiles(batch.map((b) => b.attachment))
         if (expectedGen !== store.getGeneration()) return
-        for (const entry of batch) {
-          const rec = records.get(entry.itemId)
-          if (rec) {
+        const byLocator = new Map<string, { id: string, relativePath: string }>()
+        const currentEntries = store.getSnapshot().index.entries
+        for (const entry of committed) {
+          const rep = entry.replicas?.[0]
+          const key = `${rep?.backendId ?? entry.backendId ?? FKN_BACKEND_ID}\0${rep?.locator ?? entry.url}`
+          byLocator.set(key, {
+            id: entry.id,
+            relativePath: buildEntryRelativePath(currentEntries, entry.parentId, entry.name),
+          })
+        }
+
+        const toMirror: Array<{ rec: PendingEntry | undefined, committedId: string, relativePath: string }> = []
+        for (const b of batch) {
+          const rec = records.get(b.itemId)
+          const bid = b.attachment.backendId ?? FKN_BACKEND_ID
+          const loc = b.attachment.locator ?? b.attachment.url
+          const match = byLocator.get(`${bid}\0${loc}`)
+          if (match) {
+            toMirror.push({ rec, committedId: match.id, relativePath: match.relativePath })
+          } else if (rec) {
             rec.pendingAttachment = undefined
             if (rec.item.status === 'committing') rec.item.status = 'done'
           }
         }
+
+        await mirrorBatchFiles(toMirror, expectedGen)
       } catch (error) {
         const message = error instanceof Error ? error.message : 'Failed to save file metadata'
         for (const entry of batch) {
@@ -221,9 +330,9 @@ export const createUploadQueue = (
     return committing
   }
 
-  const scheduleCommit = (itemId: string, attachment: UploadAttachment) => {
+  const scheduleCommit = (itemId: string, file: File, attachment: UploadAttachment) => {
     if (commitBuffer.some((c) => c.itemId === itemId)) return
-    commitBuffer.push({ itemId, attachment })
+    commitBuffer.push({ itemId, file, attachment })
     if (commitBuffer.length >= BATCH_COMMIT_SIZE) {
       void flushCommits()
       return
@@ -239,7 +348,8 @@ export const createUploadQueue = (
       const next = dequeueWaiting()
       if (!next) break
       activeCount++
-      void runOne(next)
+      const task = runOne(next).finally(() => { inFlightUploads.delete(task) })
+      inFlightUploads.add(task)
     }
     if (activeCount === 0 && commitBuffer.length > 0) {
       void flushCommits()
@@ -250,27 +360,45 @@ export const createUploadQueue = (
     const startGen = store.getGeneration()
     const controller = new AbortController()
     entry.controller = controller
+    const primaryId = router.getPrimaryBackendId()
+    entry.item.backendId = primaryId
     entry.item.status = 'uploading'
     entry.item.error = undefined
     emitNow()
 
+    const relativePath = buildEntryRelativePath(
+      store.getSnapshot().index.entries,
+      entry.item.parentId,
+      entry.item.name,
+    )
+    const { existing, reservedKey } = reserveExistingLocators(primaryId, relativePath)
+
     try {
-      const putRes = await backend.putObject(entry.file, {
-        signal: controller.signal,
-        onProgress: ({ loaded }) => {
-          if (entry.item.status !== 'uploading') return
-          entry.item.loaded = loaded
-          emitProgress()
+      const uploaded = await router.uploadToBackend(
+        primaryId,
+        entry.file,
+        {
+          relativePath,
+          mime: entry.item.mime,
+          existingLocators: existing,
         },
-      })
+        {
+          signal: controller.signal,
+          onProgress: ({ loaded }) => {
+            if (entry.item.status !== 'uploading') return
+            entry.item.loaded = loaded
+            emitProgress()
+          },
+        },
+      )
 
       if (startGen !== store.getGeneration()) {
-        await backend.deleteObject(putRes.url).catch(() => {})
+        await router.deleteReplica(uploaded.replica).catch(() => {})
         return
       }
 
       if (controller.signal.aborted) {
-        await backend.deleteObject(putRes.url).catch(() => {})
+        await router.deleteReplica(uploaded.replica).catch(() => {})
         entry.item.status = 'cancelled'
         emitNow()
         return
@@ -280,10 +408,14 @@ export const createUploadQueue = (
         parentId: entry.item.parentId,
         name: entry.item.name,
         mime: entry.item.mime,
-        size: putRes.size,
-        url: putRes.url,
-        key: putRes.key,
-        createdAt: putRes.created,
+        size: uploaded.size,
+        url: uploaded.url,
+        key: uploaded.key,
+        createdAt: uploaded.replica.updatedAt,
+        backendId: uploaded.replica.backendId,
+        locator: uploaded.replica.locator,
+        encrypted: uploaded.replica.encrypted,
+        storedSize: uploaded.replica.storedSize,
       }
       entry.pendingAttachment = attachment
       await store.recordPendingUpload(attachment).catch(() => {})
@@ -291,7 +423,7 @@ export const createUploadQueue = (
       if (startGen !== store.getGeneration()) return
       if (controller.signal.aborted) {
         entry.pendingAttachment = undefined
-        await store.discardUnreferencedUpload(putRes.url).catch(() => {})
+        await store.discardUnreferencedUpload(attachment).catch(() => {})
         entry.item.status = 'cancelled'
         emitNow()
         return
@@ -301,17 +433,17 @@ export const createUploadQueue = (
       entry.item.status = 'committing'
       emitNow()
 
-      scheduleCommit(entry.item.id, attachment)
+      scheduleCommit(entry.item.id, entry.file, attachment)
     } catch (error) {
       if (startGen !== store.getGeneration()) return
       if (controller.signal.aborted) {
         entry.item.status = 'cancelled'
-      } else if (isStorageQuotaError(error)) {
+      } else if (primaryId === FKN_BACKEND_ID && isStorageQuotaError(error)) {
         entry.item.status = 'queued'
         entry.item.loaded = 0
         pausedReason = 'quota'
         enqueueWaiting(entry.item.id)
-      } else if (isStorageTooManyError(error)) {
+      } else if (primaryId === FKN_BACKEND_ID && isStorageTooManyError(error)) {
         const snap = store.getSnapshot()
         const count = countStoredObjects(snap.index)
         entry.item.status = 'queued'
@@ -329,6 +461,7 @@ export const createUploadQueue = (
       }
       emitNow()
     } finally {
+      releaseReservedLocator(primaryId, reservedKey)
       entry.controller = undefined
       activeCount--
       pump()
@@ -346,6 +479,7 @@ export const createUploadQueue = (
     }
     clearRateLimitTimer()
     commitBuffer.length = 0
+    reservedLocatorsByBackend.clear()
     queuedIds = []
     queueHead = 0
     for (const rec of records.values()) rec.controller?.abort()
@@ -355,6 +489,7 @@ export const createUploadQueue = (
   })
 
   const enqueueFiles = (files: readonly File[], parentId: string | null) => {
+    const primaryId = router.getPrimaryBackendId()
     for (const file of files) {
       if (isIgnoredFileName(file.name)) continue
       const id = crypto.randomUUID()
@@ -366,6 +501,7 @@ export const createUploadQueue = (
           loaded: 0,
           mime: guessMimeFromName(file.name, file.type),
           parentId,
+          backendId: primaryId,
           status: 'queued',
         },
         file,
@@ -400,6 +536,7 @@ export const createUploadQueue = (
       : new Map<string, string | null>()
     dirCache.set('', rootParentId)
 
+    const primaryId = router.getPrimaryBackendId()
     for (const { file, relativePath } of inputs) {
       if (isIgnoredFileName(file.name)) continue
       const { dirKey, fileName } = cleanDirKey(relativePath)
@@ -413,6 +550,7 @@ export const createUploadQueue = (
           loaded: 0,
           mime: guessMimeFromName(cleanFileName, file.type),
           parentId: dirCache.get(dirKey) ?? rootParentId,
+          backendId: primaryId,
           status: 'queued',
         },
         file,
@@ -444,7 +582,7 @@ export const createUploadQueue = (
       rec.item.status = 'committing'
       rec.item.loaded = rec.item.size
       emitNow()
-      scheduleCommit(rec.item.id, rec.pendingAttachment)
+      scheduleCommit(rec.item.id, rec.file, rec.pendingAttachment)
       if (activeCount === 0) void flushCommits()
       return
     }
@@ -466,8 +604,7 @@ export const createUploadQueue = (
     for (const [id, rec] of records.entries()) {
       if (rec.item.status === 'done' || rec.item.status === 'cancelled' || rec.item.status === 'error') {
         if ((rec.item.status === 'error' || rec.item.status === 'cancelled') && rec.pendingAttachment) {
-          const orphanUrl = rec.pendingAttachment.url
-          void store.discardUnreferencedUpload(orphanUrl).catch(() => {})
+          void store.discardUnreferencedUpload(rec.pendingAttachment).catch(() => {})
         }
         records.delete(id)
       }
@@ -475,7 +612,15 @@ export const createUploadQueue = (
     emitNow()
   }
 
-  const flush = () => flushCommits()
+  const flush = async (): Promise<void> => {
+    while (inFlightUploads.size > 0 || commitBuffer.length > 0) {
+      if (inFlightUploads.size > 0) {
+        await Promise.allSettled(Array.from(inFlightUploads))
+      }
+      await flushCommits()
+    }
+    await committing
+  }
 
   return {
     getSnapshot: () => snapshot,

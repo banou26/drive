@@ -1,11 +1,11 @@
 import { css } from '@emotion/react'
-import { Clock, FolderPlus, FolderUp, HardDrive, Plus, Star, Trash2, Upload } from 'lucide-react'
+import { Clock, Database, FolderPlus, FolderUp, HardDrive, Lock, LockOpen, Plus, Star, Trash2, Upload } from 'lucide-react'
 import { useLayoutEffect, useRef, useState } from 'react'
 import { Link } from 'wouter'
 
 import { useDriveSnapshot } from '../drive/hooks'
 import { countStoredObjects, formatBytes } from '../drive/tree'
-import type { DriveView } from '../drive/types'
+import { FKN_BACKEND_ID, type DriveView } from '../drive/types'
 import { pushLayer } from './layer-stack'
 
 const sidebarStyle = css`
@@ -208,6 +208,7 @@ const NAV_ITEMS: Array<{ view: DriveView, href: string, label: string, Icon: typ
   { view: 'recent', href: '/recent', label: 'Recent', Icon: Clock },
   { view: 'starred', href: '/starred', label: 'Starred', Icon: Star },
   { view: 'trash', href: '/trash', label: 'Trash', Icon: Trash2 },
+  { view: 'storage', href: '/storage', label: 'Storage', Icon: Database },
 ]
 
 export const Sidebar = ({
@@ -219,10 +220,15 @@ export const Sidebar = ({
   onPickFolder,
   onOpenOrphans,
 }: SidebarProps) => {
-  const { status, quota, index, orphans } = useDriveSnapshot()
+  const { status, quota, index, orphans, backendsConfig } = useDriveSnapshot()
   const [menuOpen, setMenuOpen] = useState(false)
   const menuRef = useRef<HTMLDivElement>(null)
   const ready = status === 'ready'
+  const activeExt = backendsConfig.defaultBackendId === FKN_BACKEND_ID
+    ? null
+    : backendsConfig.backends.find((b) => b.id === backendsConfig.defaultBackendId) ?? null
+  const activeName = activeExt ? activeExt.name : 'FKN Storage'
+  const activeEncrypted = activeExt ? activeExt.encrypted : true
 
   useLayoutEffect(() => {
     if (!menuOpen) return
@@ -298,22 +304,37 @@ export const Sidebar = ({
           ))}
         </nav>
 
-        {quota && (
-          <div css={quotaBoxStyle}>
-            <div>
-              <strong>{formatBytes(used)}</strong> of {formatBytes(limit)}
+        <div style={{ marginTop: 'auto', display: 'grid', gap: 10 }}>
+          {quota && (
+            <div css={quotaBoxStyle} style={{ marginTop: 0 }}>
+              <Link
+                href="/storage"
+                onClick={onCloseMobile}
+                style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: '0.75rem', fontWeight: 600 }}
+              >
+                {activeEncrypted ? <Lock size={12} color="var(--ok)" /> : <LockOpen size={12} color="var(--warn)" />}
+                <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                  Upload: {activeName}
+                </span>
+              </Link>
+              <div>
+                <strong>{formatBytes(used)}</strong> of {formatBytes(limit)}
+              </div>
+              <div className="track" role="progressbar" aria-valuenow={Math.round(pct)} aria-valuemin={0} aria-valuemax={100}>
+                <div className={fillClass} style={{ width: `${pct}%` }} />
+              </div>
+              <div className="meta">{objects.toLocaleString('en-US')} / 10,000 objects</div>
+              {ready && (
+                <button className="action-btn" type="button" onClick={onOpenOrphans}>
+                  {orphans.length > 0 ? `Clean up ${orphans.length} unused` : 'Check unused files'}
+                </button>
+              )}
             </div>
-            <div className="track" role="progressbar" aria-valuenow={Math.round(pct)} aria-valuemin={0} aria-valuemax={100}>
-              <div className={fillClass} style={{ width: `${pct}%` }} />
-            </div>
-            <div className="meta">{objects.toLocaleString('en-US')} / 10,000 objects</div>
-            {ready && (
-              <button className="action-btn" type="button" onClick={onOpenOrphans}>
-                {orphans.length > 0 ? `Clean up ${orphans.length} unused` : 'Check unused files'}
-              </button>
-            )}
-          </div>
-        )}
+          )}
+          <Link href="/privacy" onClick={onCloseMobile} style={{ padding: '0 12px', fontSize: '0.75rem', color: 'var(--muted)' }}>
+            Privacy &amp; storage
+          </Link>
+        </div>
       </aside>
     </>
   )

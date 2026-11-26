@@ -1,11 +1,21 @@
 // Note: @fkn/lib/node-fs externalizes Node `buffer` to an empty stub in Vite browser builds.
 // Always use cloudFs.readFileSealed and Uint8Array writes; never call readFile() or string writeFile().
 import * as account from '@fkn/lib/account'
+import { fetch as cloudFetch } from '@fkn/lib/cloud/fetch'
 import * as cloudFs from '@fkn/lib/cloud/fs'
 import * as storage from '@fkn/lib/storage'
 
+import { BACKENDS_PATH, decodeBackendsConfig, isBackendsCodecError } from './backends-codec'
 import { decodeIndex, INDEX_PATH, isIndexCodecError, isRetiredKeyError } from './index-codec'
-import type { AccountProfile, DriveBackend, IndexReadResult, QuotaInfo, StoredObjectInfo, StoredReadable } from './types'
+import type {
+  AccountProfile,
+  BackendsReadResult,
+  DriveBackend,
+  IndexReadResult,
+  QuotaInfo,
+  StoredObjectInfo,
+  StoredReadable,
+} from './types'
 
 const ACCOUNT_READ_TIMEOUT_MS = 4_000
 const DISCONNECT_TIMEOUT_MS = 8_000
@@ -25,9 +35,71 @@ const isLockedError = (error: unknown): boolean =>
   || (error instanceof Error && (error.message.includes('fkn:e2e-locked') || error.message.includes('storage locked')))
 
 export const createFknBackend = (): DriveBackend => {
-  const readIndexOnce = async (): Promise<{ bytes: Uint8Array, updatedAt: string | null }> => {
-    const sealed = await cloudFs.readFileSealed(INDEX_PATH)
-    return { bytes: sealed.data, updatedAt: null }
+  const readSealedWithUnlock = async <T>(
+    path: string,
+    decode: (bytes: Uint8Array) => T,
+    isCodecError: (err: unknown) => boolean,
+    corruptFallback: string,
+  ): Promise<
+    | { status: 'ok', value: T }
+    | { status: 'missing' }
+    | { status: 'locked' }
+    | { status: 'retired', message: string }
+    | { status: 'corrupt', message: string }
+    | { status: 'unreachable', message: string }
+  > => {
+    let attempt = 0
+    while (true) {
+      try {
+        const sealed = await cloudFs.readFileSealed(path)
+        return { status: 'ok', value: decode(sealed.data) }
+      } catch (error) {
+        if (cloudFs.isNotFound(error)) return { status: 'missing' }
+        if (isLockedError(error)) {
+          if (attempt === 0) {
+            attempt++
+            const unlocked = await cloudFs.unlock().catch(() => false)
+            if (unlocked) continue
+          }
+          return { status: 'locked' }
+        }
+        if (isRetiredKeyError(error)) {
+          return { status: 'retired', message: error instanceof Error ? error.message : 'Encryption key retired' }
+        }
+        if (isCodecError(error)) {
+          return { status: 'corrupt', message: error instanceof Error ? error.message : corruptFallback }
+        }
+        return {
+          status: 'unreachable',
+          message: error instanceof Error ? error.message : 'Unable to reach FKN storage',
+        }
+      }
+    }
+  }
+
+  const writeSealedWithUnlock = async (path: string, bytes: Uint8Array): Promise<void> => {
+    let attempt = 0
+    while (true) {
+      try {
+        await cloudFs.promises.writeFile(path, bytes, { contentType: 'application/octet-stream' })
+        return
+      } catch (error) {
+        if (isLockedError(error) && attempt === 0) {
+          attempt++
+          const unlocked = await cloudFs.unlock().catch(() => false)
+          if (unlocked) continue
+        }
+        throw error
+      }
+    }
+  }
+
+  const removeIfPresent = async (path: string): Promise<void> => {
+    try {
+      await cloudFs.promises.unlink(path)
+    } catch (error) {
+      if (!cloudFs.isNotFound(error)) throw error
+    }
   }
 
   return {
@@ -52,59 +124,34 @@ export const createFknBackend = (): DriveBackend => {
       account.onChange((change) => callback(change.switched)),
 
     readIndex: async (): Promise<IndexReadResult> => {
-      let attempt = 0
-      while (true) {
-        try {
-          const { bytes, updatedAt } = await readIndexOnce()
-          return { status: 'ok', index: decodeIndex(bytes), updatedAt }
-        } catch (error) {
-          if (cloudFs.isNotFound(error)) return { status: 'missing' }
-          if (isLockedError(error)) {
-            if (attempt === 0) {
-              attempt++
-              const unlocked = await cloudFs.unlock().catch(() => false)
-              if (unlocked) continue
-            }
-            return { status: 'locked' }
-          }
-          if (isRetiredKeyError(error)) {
-            return { status: 'retired', message: error instanceof Error ? error.message : 'Encryption key retired' }
-          }
-          if (isIndexCodecError(error)) {
-            return { status: 'corrupt', message: error.message }
-          }
-          return {
-            status: 'unreachable',
-            message: error instanceof Error ? error.message : 'Unable to reach FKN storage',
-          }
-        }
-      }
+      const res = await readSealedWithUnlock(INDEX_PATH, decodeIndex, isIndexCodecError, 'Drive index is invalid')
+      if (res.status === 'ok') return { status: 'ok', index: res.value, updatedAt: null }
+      return res
     },
 
     writeIndex: async (bytes: Uint8Array, _ifUpdatedAt?: string | null): Promise<{ updatedAt: string | null }> => {
-      let attempt = 0
-      while (true) {
-        try {
-          await cloudFs.promises.writeFile(INDEX_PATH, bytes, { contentType: 'application/octet-stream' })
-          return { updatedAt: null }
-        } catch (error) {
-          if (isLockedError(error) && attempt === 0) {
-            attempt++
-            const unlocked = await cloudFs.unlock().catch(() => false)
-            if (unlocked) continue
-          }
-          throw error
-        }
-      }
+      await writeSealedWithUnlock(INDEX_PATH, bytes)
+      return { updatedAt: null }
     },
 
-    removeIndex: async () => {
-      try {
-        await cloudFs.promises.unlink(INDEX_PATH)
-      } catch (error) {
-        if (!cloudFs.isNotFound(error)) throw error
-      }
+    removeIndex: () => removeIfPresent(INDEX_PATH),
+
+    readBackendsConfig: async (): Promise<BackendsReadResult> => {
+      const res = await readSealedWithUnlock(
+        BACKENDS_PATH,
+        decodeBackendsConfig,
+        isBackendsCodecError,
+        'Storage backends config is invalid',
+      )
+      if (res.status === 'ok') return { status: 'ok', config: res.value }
+      return res
     },
+
+    writeBackendsConfig: (bytes: Uint8Array) => writeSealedWithUnlock(BACKENDS_PATH, bytes),
+
+    removeBackendsConfig: () => removeIfPresent(BACKENDS_PATH),
+
+    relayFetch: (input, init) => cloudFetch(input, init),
 
     quota: async (): Promise<QuotaInfo | null> =>
       cloudFs.quota().catch(() => null),

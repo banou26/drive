@@ -1,6 +1,6 @@
 import { showSaveFilePicker } from '@banou/ponyfill'
 
-import type { DriveBackend, DriveEntry, DriveFileEntry } from './types'
+import type { DriveBackend, DriveEntry, DriveFileEntry, StoredReadable } from './types'
 import { openStreamSink, type Sink } from './stream-download'
 import { collectSubtree, deduplicateZipPaths, isEffectivelyTrashed } from './tree'
 import { writeZip, type ZipEntry } from './zip'
@@ -101,30 +101,43 @@ export const streamReadableToSink = async (
   }
 }
 
-export const downloadStoredObject = async (
-  backend: Pick<DriveBackend, 'getObject'>,
-  target: { url: string, key: string, name: string, size?: number },
-  options: { signal?: AbortSignal, onProgress?: (loaded: number, total: number) => void } = {},
+const streamOpenedDownload = async (
+  name: string,
+  expectedSize: number | undefined,
+  open: () => Promise<StoredReadable>,
+  onProgress?: (loaded: number, total: number) => void,
 ): Promise<void> => {
-  // Open sink synchronously inside click activation before awaiting storage.get().
-  const sinkPromise = openDownloadSink(target.name, {
-    contentLength: target.size ?? 0,
-    totalBytes: target.size ?? 0,
+  // Open sink synchronously inside click activation before awaiting storage read.
+  const sinkPromise = openDownloadSink(name, {
+    contentLength: expectedSize ?? 0,
+    totalBytes: expectedSize ?? 0,
   })
-  let stored: Awaited<ReturnType<DriveBackend['getObject']>>
+  let stored: StoredReadable
   try {
-    stored = await backend.getObject(target.url, target.key, { signal: options.signal })
+    stored = await open()
   } catch (error) {
     const sink = await sinkPromise.catch(() => null)
     await sink?.abort().catch(() => {})
     throw error
   }
   const sink = await sinkPromise
-  const total = target.size ?? stored.size
+  const total = expectedSize ?? stored.size
   await streamReadableToSink(stored.stream(), sink, (loaded) => {
-    options.onProgress?.(loaded, total)
+    onProgress?.(loaded, total)
   })
 }
+
+export const downloadDriveFile = (
+  openFile: (file: DriveFileEntry, options?: { signal?: AbortSignal }) => Promise<StoredReadable>,
+  file: DriveFileEntry,
+  options: { signal?: AbortSignal, onProgress?: (loaded: number, total: number) => void } = {},
+): Promise<void> =>
+  streamOpenedDownload(
+    file.name,
+    file.size,
+    () => openFile(file, { signal: options.signal }),
+    options.onProgress,
+  )
 
 const buildRelativePath = (
   entries: Record<string, DriveEntry>,
@@ -176,8 +189,20 @@ export const collectFilesForZip = (
   return deduplicateZipPaths(rawItems).map(({ file, archivePath }) => ({ file, archivePath }))
 }
 
-export const downloadSelectionAsZip = async (
+export const downloadStoredObject = (
   backend: Pick<DriveBackend, 'getObject'>,
+  target: { url: string, key: string, name: string, size?: number },
+  options: { signal?: AbortSignal, onProgress?: (loaded: number, total: number) => void } = {},
+): Promise<void> =>
+  streamOpenedDownload(
+    target.name,
+    target.size,
+    () => backend.getObject(target.url, target.key, { signal: options.signal }),
+    options.onProgress,
+  )
+
+export const downloadSelectionAsZip = async (
+  openFile: (file: DriveFileEntry, options?: { signal?: AbortSignal }) => Promise<StoredReadable>,
   entries: Record<string, DriveEntry>,
   selectedIds: readonly string[],
   archiveName: string,
@@ -190,12 +215,12 @@ export const downloadSelectionAsZip = async (
   const sink = await openDownloadSink(archiveName, { contentLength: 0, totalBytes })
 
   const zipEntries: ZipEntry[] = files.map(({ file, archivePath }) => {
-    let opened: ReturnType<DriveBackend['getObject']> | null = null
+    let opened: Promise<StoredReadable> | null = null
     return {
       path: archivePath,
       size: file.size,
       read: async (offset, len) => {
-        opened ??= backend.getObject(file.url, file.key, { signal: options.signal })
+        opened ??= openFile(file, { signal: options.signal })
         const stored = await opened
         const buf = await stored.slice(offset, offset + len).arrayBuffer()
         return new Uint8Array(buf)

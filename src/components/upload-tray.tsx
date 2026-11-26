@@ -158,7 +158,9 @@ export const UploadTray = () => {
 
   if (items.length === 0) return null
 
-  const active = items.filter((i) => i.status === 'queued' || i.status === 'uploading' || i.status === 'committing').length
+  const active = items.filter(
+    (i) => i.status === 'queued' || i.status === 'uploading' || i.status === 'committing' || i.status === 'mirroring',
+  ).length
   const done = items.filter((i) => i.status === 'done').length
   const title = active > 0
     ? `Uploading ${active} ${active === 1 ? 'item' : 'items'}`
@@ -215,6 +217,8 @@ export const UploadTray = () => {
                         </>
                       ) : item.status === 'committing' ? (
                         <span>Saving...</span>
+                      ) : item.status === 'mirroring' ? (
+                        <span>Mirroring...</span>
                       ) : (
                         <>
                           <span>{item.status === 'cancelled' ? 'Cancelled' : 'Failed'}</span>
@@ -225,7 +229,7 @@ export const UploadTray = () => {
                       )}
                     </span>
                   </div>
-                  {(item.status === 'uploading' || item.status === 'committing') && (
+                  {(item.status === 'uploading' || item.status === 'committing' || item.status === 'mirroring') && (
                     <div className="bar">
                       <div style={{ width: `${pct}%` }} />
                     </div>

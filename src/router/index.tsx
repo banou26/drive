@@ -3,6 +3,7 @@ import { Route, Switch } from 'wouter'
 
 import { applyTheme, getThemePref, setThemePref, type ThemePreference } from '../theme'
 import { DrivePage } from './drive-page'
+import { PrivacyPage } from './privacy-page'
 import { SharePage } from './share-page'
 
 const NEXT_THEME: Record<ThemePreference, ThemePreference> = {
@@ -45,6 +46,12 @@ export const Router = () => {
       </Route>
       <Route path="/trash">
         <DrivePage view="trash" folderId={null} themePref={themePref} onCycleTheme={cycleTheme} />
+      </Route>
+      <Route path="/storage">
+        <DrivePage view="storage" folderId={null} themePref={themePref} onCycleTheme={cycleTheme} />
+      </Route>
+      <Route path="/privacy">
+        <PrivacyPage themePref={themePref} onCycleTheme={cycleTheme} />
       </Route>
       <Route>
         <DrivePage view="my-drive" folderId={null} themePref={themePref} onCycleTheme={cycleTheme} />

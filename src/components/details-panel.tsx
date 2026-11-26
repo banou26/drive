@@ -1,8 +1,9 @@
 import { css } from '@emotion/react'
-import { Download, Share2, X } from 'lucide-react'
+import { Download, Lock, LockOpen, Share2, X } from 'lucide-react'
 
+import { getFileReplicas } from '../drive/index-codec'
 import { formatBytes, formatTimestamp, getLocationLabel } from '../drive/tree'
-import type { DriveEntry, DriveFileEntry } from '../drive/types'
+import { FKN_BACKEND_ID, type BackendsConfig, type DriveEntry, type DriveFileEntry } from '../drive/types'
 import { FileIcon } from './file-icon'
 
 const panelStyle = css`
@@ -109,16 +110,24 @@ const panelStyle = css`
 export const DetailsPanel = ({
   entry,
   entries,
+  backendsConfig,
   onClose,
   onDownload,
   onShare,
 }: {
   entry: DriveEntry | null
   entries: Record<string, DriveEntry>
+  backendsConfig: BackendsConfig
   onClose: () => void
   onDownload: (entry: DriveEntry) => void
   onShare: (file: DriveFileEntry) => void
 }) => {
+  const resolveBackendName = (backendId: string): string => {
+    if (backendId === FKN_BACKEND_ID) return 'FKN Storage'
+    return backendsConfig.backends.find((b) => b.id === backendId)?.name ?? `Removed (${backendId.slice(0, 8)})`
+  }
+
+  const replicas = entry?.kind === 'file' ? getFileReplicas(entry) : []
   return (
     <aside css={panelStyle} aria-label="Details">
       <div className="panel-head">
@@ -159,10 +168,36 @@ export const DetailsPanel = ({
               <dd>{formatTimestamp(entry.createdAt)}</dd>
             </div>
             {entry.kind === 'file' && (
-              <div>
-                <dt>Link sharing</dt>
-                <dd>{entry.shared ? 'Shared via link' : 'Private'}</dd>
-              </div>
+              <>
+                <div>
+                  <dt>Link sharing</dt>
+                  <dd>{entry.shared ? 'Shared via link' : 'Private'}</dd>
+                </div>
+                <div>
+                  <dt>Storage</dt>
+                  <dd style={{ display: 'grid', gap: 6 }}>
+                    {replicas.map((rep, idx) => (
+                      <div key={`${rep.backendId}:${idx}`} style={{ display: 'grid', gap: 2 }}>
+                        <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5, fontWeight: 600 }}>
+                          {rep.encrypted ? <Lock size={12} color="var(--ok)" /> : <LockOpen size={12} color="var(--warn)" />}
+                          {resolveBackendName(rep.backendId)}
+                          <span style={{ color: 'var(--muted)', fontWeight: 500 }}>
+                            ({idx === 0 ? 'Primary' : 'Mirror'}{rep.encrypted ? '' : ', Unencrypted'})
+                          </span>
+                        </span>
+                        {!rep.encrypted && rep.locator && (
+                          <span style={{ color: 'var(--muted)', fontSize: '0.75rem' }}>{rep.locator}</span>
+                        )}
+                        {rep.status === 'error' && (
+                          <span style={{ color: 'var(--danger)', fontSize: '0.75rem' }}>
+                            {rep.error || 'Mirror sync failed'}
+                          </span>
+                        )}
+                      </div>
+                    ))}
+                  </dd>
+                </div>
+              </>
             )}
           </dl>
 

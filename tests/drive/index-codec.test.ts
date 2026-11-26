@@ -4,12 +4,15 @@ import {
   createEmptyIndex,
   decodeIndex,
   encodeIndex,
+  getFileReplicas,
+  getFknReplica,
+  isFilePrimaryEncrypted,
   isIndexCodecError,
   isRetiredKeyError,
   mergeIndices,
   TOMBSTONE_MAX_AGE_MS,
 } from '../../src/drive/index-codec'
-import type { DriveIndex } from '../../src/drive/types'
+import { FKN_BACKEND_ID, type DriveFileEntry, type DriveIndex } from '../../src/drive/types'
 
 describe('index-codec', () => {
   test('round-trips empty and populated indices', () => {
@@ -142,5 +145,90 @@ describe('index-codec', () => {
     expect(isRetiredKeyError(new Error('fkn:e2e-stale-epoch: this file is encrypted under a previous key you reset'))).toBe(true)
     expect(isRetiredKeyError(new Error('fkn:e2e-retired-format: stored data is in a format this version no longer opens'))).toBe(true)
     expect(isRetiredKeyError(new Error('fkn:e2e-locked'))).toBe(false)
+  })
+
+  test('round-trips multi-backend replicas and synthesizes legacy FKN replicas cleanly', () => {
+    const legacyEntry: DriveFileEntry = {
+      id: 'legacy',
+      kind: 'file',
+      parentId: null,
+      name: 'old.bin',
+      mime: 'application/octet-stream',
+      size: 10,
+      url: 'https://cdn.fkn.app/00000000-0000-4000-8000-000000000001',
+      key: 'A'.repeat(43),
+      createdAt: 10,
+      updatedAt: 20,
+    }
+    expect(getFileReplicas(legacyEntry)).toEqual([
+      {
+        backendId: FKN_BACKEND_ID,
+        locator: legacyEntry.url,
+        key: legacyEntry.key,
+        encrypted: true,
+        storedSize: 10,
+        status: 'ready',
+        updatedAt: 20,
+      },
+    ])
+    expect(getFknReplica(legacyEntry)?.locator).toBe(legacyEntry.url)
+    expect(isFilePrimaryEncrypted(legacyEntry)).toBe(true)
+
+    const multiIndex: DriveIndex = {
+      v: 1,
+      entries: {
+        ext: {
+          id: 'ext',
+          kind: 'file',
+          parentId: null,
+          name: 'vacation.jpg',
+          mime: 'image/jpeg',
+          size: 512,
+          url: 'backend://dav-1/Trips/vacation.jpg',
+          key: '',
+          backendId: 'dav-1',
+          encrypted: false,
+          replicas: [
+            {
+              backendId: 'dav-1',
+              locator: 'Trips/vacation.jpg',
+              encrypted: false,
+              storedSize: 512,
+              status: 'ready',
+              updatedAt: 100,
+            },
+            {
+              backendId: FKN_BACKEND_ID,
+              locator: 'https://cdn.fkn.app/00000000-0000-4000-8000-000000000009',
+              key: 'K'.repeat(43),
+              encrypted: true,
+              storedSize: 512,
+              status: 'ready',
+              updatedAt: 105,
+            },
+          ],
+          createdAt: 100,
+          updatedAt: 105,
+        },
+      },
+      tombstones: {},
+    }
+    const decoded = decodeIndex(encodeIndex(multiIndex))
+    expect(decoded).toEqual(multiIndex)
+    const decodedEntry = decoded.entries.ext as DriveFileEntry
+    expect(isFilePrimaryEncrypted(decodedEntry)).toBe(false)
+    expect(getFknReplica(decodedEntry)?.locator).toBe('https://cdn.fkn.app/00000000-0000-4000-8000-000000000009')
+
+    const badReplica = new TextEncoder().encode(JSON.stringify({
+      v: 1,
+      entries: {
+        bad: {
+          ...multiIndex.entries.ext,
+          id: 'bad',
+          replicas: [{ backendId: '', locator: 'x', encrypted: false, status: 'ready', updatedAt: 1 }],
+        },
+      },
+    }))
+    expect(() => decodeIndex(badReplica)).toThrow()
   })
 })

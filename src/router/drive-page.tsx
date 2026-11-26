@@ -4,12 +4,14 @@ import {
   ArrowDown,
   ArrowUp,
   ChevronRight,
+  Copy,
   Download,
   Folder,
   FolderInput,
   Info,
   LayoutGrid,
   List as ListIcon,
+  LockOpen,
   Menu,
   Monitor,
   Moon,
@@ -39,9 +41,11 @@ import {
 import { FileIcon } from '../components/file-icon'
 import { PreviewModal } from '../components/preview-modal'
 import { Sidebar } from '../components/sidebar'
+import { StorageView } from '../components/storage-view'
 import { UploadTray } from '../components/upload-tray'
-import { downloadSelectionAsZip, downloadStoredObject, isDownloadCancelled } from '../drive/download'
+import { downloadDriveFile, downloadSelectionAsZip, isDownloadCancelled } from '../drive/download'
 import { useDrive, useDriveSnapshot } from '../drive/hooks'
+import { getFileReplicas, isFilePrimaryEncrypted } from '../drive/index-codec'
 import {
   canMove,
   formatBytes,
@@ -49,7 +53,7 @@ import {
   getBreadcrumbs,
   listVisibleEntries,
 } from '../drive/tree'
-import type { DriveEntry, DriveFileEntry, DriveView, LayoutMode, SortDir, SortKey } from '../drive/types'
+import { FKN_BACKEND_ID, type DriveEntry, type DriveFileEntry, type DriveView, type LayoutMode, type SortDir, type SortKey } from '../drive/types'
 import { extractDroppedFiles } from '../drive/upload-queue'
 import type { ThemePreference } from '../theme'
 
@@ -431,6 +435,16 @@ const rowStyle = css`
       color: var(--muted);
       flex: none;
     }
+
+    .ext-tag {
+      font-size: 0.6875rem;
+      padding: 1px 6px;
+      border-radius: 999px;
+      border: 1px solid var(--border);
+      background: var(--sunken);
+      color: var(--muted);
+      white-space: nowrap;
+    }
   }
 
   .num-cell {
@@ -635,7 +649,7 @@ export const DrivePage = ({
   themePref: ThemePreference
   onCycleTheme: () => void
 }) => {
-  const { backend, store, queue } = useDrive()
+  const { router, store, queue } = useDrive()
   const snap = useDriveSnapshot()
   const [, setLocation] = useLocation()
 
@@ -702,15 +716,23 @@ export const DrivePage = ({
     })
   }, [inScope, snap.index.entries])
 
+  const isStorageView = view === 'storage'
+
   const breadcrumbs = useMemo(
     () => (view === 'my-drive' ? getBreadcrumbs(snap.index.entries, folderId) : []),
     [snap.index.entries, view, folderId],
   )
 
   const visibleItems = useMemo(
-    () => listVisibleEntries(snap.index, { view, folderId, query: searchQuery, sortBy, sortDir }),
-    [snap.index, view, folderId, searchQuery, sortBy, sortDir],
+    () => (isStorageView ? [] : listVisibleEntries(snap.index, { view, folderId, query: searchQuery, sortBy, sortDir })),
+    [isStorageView, snap.index, view, folderId, searchQuery, sortBy, sortDir],
   )
+
+  const backendNames = useMemo(() => {
+    const map = new Map<string, string>([[FKN_BACKEND_ID, 'FKN']])
+    for (const b of snap.backendsConfig.backends) map.set(b.id, b.name)
+    return map
+  }, [snap.backendsConfig.backends])
 
   const previewableFiles = useMemo(
     () => visibleItems.map((i) => i.entry).filter((e): e is DriveFileEntry => e.kind === 'file'),
@@ -744,9 +766,11 @@ export const DrivePage = ({
   const triggerDownload = (entriesToDownload: DriveEntry[]) => {
     if (entriesToDownload.length === 0) return
     setActionError(null)
+    const openFile = (f: DriveFileEntry, opts?: { signal?: AbortSignal }) =>
+      router.readFile(f, opts).then((res) => res.readable)
     if (entriesToDownload.length === 1 && entriesToDownload[0]?.kind === 'file') {
       const file = entriesToDownload[0]
-      void downloadStoredObject(backend, file).catch((err) => {
+      void downloadDriveFile(openFile, file).catch((err) => {
         if (!isDownloadCancelled(err)) setActionError(err instanceof Error ? err.message : 'Download failed')
       })
       return
@@ -755,7 +779,7 @@ export const DrivePage = ({
       ? `${entriesToDownload[0]?.name ?? 'drive'}.zip`
       : 'drive-files.zip'
     void downloadSelectionAsZip(
-      backend,
+      openFile,
       snap.index.entries,
       entriesToDownload.map((e) => e.id),
       baseName,
@@ -1022,7 +1046,7 @@ export const DrivePage = ({
             </div>
           )}
 
-          {snap.status === 'ready' && (
+          {snap.status === 'ready' && !isStorageView && (
             <div css={toolbarStyle}>
               {selectedEntries.length > 0 ? (
                 <div css={selBarStyle}>
@@ -1157,7 +1181,9 @@ export const DrivePage = ({
               </div>
             )}
 
-            {snap.status === 'ready' && visibleItems.length === 0 && (
+            {snap.status === 'ready' && isStorageView && <StorageView />}
+
+            {snap.status === 'ready' && !isStorageView && visibleItems.length === 0 && (
               <div css={stateBoxStyle}>
                 <h2>{searchQuery.trim() ? 'No matching items' : view === 'trash' ? 'Trash is empty' : 'Nothing here yet'}</h2>
                 {view === 'my-drive' && !searchQuery.trim() && (
@@ -1173,7 +1199,7 @@ export const DrivePage = ({
               </div>
             )}
 
-            {snap.status === 'ready' && visibleItems.length > 0 && layout === 'list' && (
+            {snap.status === 'ready' && !isStorageView && visibleItems.length > 0 && layout === 'list' && (
               <>
                 <div css={tableHeadStyle}>
                   <span />
@@ -1238,6 +1264,27 @@ export const DrivePage = ({
                           <span className="badges">
                             {entry.starred && <Star size={13} fill="currentColor" aria-label="Starred" />}
                             {entry.kind === 'file' && entry.shared && <Share2 size={13} aria-label="Shared" />}
+                            {entry.kind === 'file' && !isFilePrimaryEncrypted(entry) && (
+                              <LockOpen size={13} color="var(--warn)" aria-label="Unencrypted" />
+                            )}
+                            {entry.kind === 'file' && (() => {
+                              const reps = getFileReplicas(entry)
+                              const primaryId = reps[0]?.backendId ?? FKN_BACKEND_ID
+                              const mirrorCount = reps.slice(1).filter((r) => r.status === 'ready').length
+                              return (
+                                <>
+                                  {primaryId !== FKN_BACKEND_ID && (
+                                    <span className="ext-tag">{backendNames.get(primaryId) ?? 'External'}</span>
+                                  )}
+                                  {mirrorCount > 0 && (
+                                    <span className="ext-tag" title={`${mirrorCount + 1} copies`}>
+                                      <Copy size={10} style={{ marginRight: 3, verticalAlign: 'middle' }} />
+                                      +{mirrorCount}
+                                    </span>
+                                  )}
+                                </>
+                              )
+                            })()}
                           </span>
                         </div>
                         <div className="num-cell col-mod">
@@ -1266,7 +1313,7 @@ export const DrivePage = ({
               </>
             )}
 
-            {snap.status === 'ready' && visibleItems.length > 0 && layout === 'grid' && (
+            {snap.status === 'ready' && !isStorageView && visibleItems.length > 0 && layout === 'grid' && (
               <div css={gridStyle} role="listbox" aria-label="Files and folders" aria-multiselectable="true">
                 {visibleItems.map(({ entry }) => {
                   const selected = selectedSet.has(entry.id)
@@ -1321,8 +1368,17 @@ export const DrivePage = ({
                         <FileIcon entry={entry} size={34} />
                       </div>
                       <div className="card-name" title={entry.name}>{entry.name}</div>
-                      <div className="card-meta">
-                        {entry.kind === 'file' ? formatBytes(entry.size) : 'Folder'}
+                      <div className="card-meta" style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                        <span>{entry.kind === 'file' ? formatBytes(entry.size) : 'Folder'}</span>
+                        {entry.kind === 'file' && !isFilePrimaryEncrypted(entry) && (
+                          <LockOpen size={12} color="var(--warn)" aria-label="Unencrypted" />
+                        )}
+                        {entry.kind === 'file' && (() => {
+                          const primaryId = getFileReplicas(entry)[0]?.backendId ?? FKN_BACKEND_ID
+                          return primaryId !== FKN_BACKEND_ID ? (
+                            <span>· {backendNames.get(primaryId) ?? 'External'}</span>
+                          ) : null
+                        })()}
                       </div>
                     </div>
                   )
@@ -1332,10 +1388,11 @@ export const DrivePage = ({
           </div>
         </main>
 
-        {showDetails && snap.status === 'ready' && (
+        {showDetails && snap.status === 'ready' && !isStorageView && (
           <DetailsPanel
             entry={inspectedEntry}
             entries={snap.index.entries}
+            backendsConfig={snap.backendsConfig}
             onClose={() => setShowDetails(false)}
             onDownload={(entry) => triggerDownload([entry])}
             onShare={(file) => setModal({ kind: 'share', file })}
@@ -1441,6 +1498,7 @@ export const DrivePage = ({
           file={modal.file}
           onClose={() => setModal(null)}
           onEnsureShared={store.markShared}
+          onCopyToFknAndShare={store.copyFileToFknAndShare}
           onStopSharing={store.stopSharing}
         />
       )}

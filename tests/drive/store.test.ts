@@ -1,9 +1,66 @@
 import { describe, expect, test } from 'vite-plus/test'
 
-import { decodeIndex, encodeIndex } from '../../src/drive/index-codec'
+import { createMemoryLocalHandleStore, type LocalDirectoryHandle, type LocalFileHandle } from '../../src/drive/adapters'
+import { decodeIndex, encodeIndex, getFileReplicas, getFknReplica } from '../../src/drive/index-codec'
 import { createMockBackendWithControls } from '../../src/drive/mock-backend'
 import { createDriveStore, type UploadAttachment } from '../../src/drive/store'
-import type { DriveBackend, DriveIndex } from '../../src/drive/types'
+import { FKN_BACKEND_ID, type DriveBackend, type DriveFileEntry, type DriveIndex } from '../../src/drive/types'
+
+type MemDir = { name: string, dirs: Map<string, MemDir>, files: Map<string, Uint8Array> }
+
+const wrapMemDir = (node: MemDir, opts: { failRead?: () => boolean } = {}): LocalDirectoryHandle => ({
+  kind: 'directory',
+  name: node.name,
+  queryPermission: async () => 'granted',
+  requestPermission: async () => 'granted',
+  getDirectoryHandle: async (name, o) => {
+    let sub = node.dirs.get(name)
+    if (!sub) {
+      if (!o?.create) throw Object.assign(new Error('Not found'), { name: 'NotFoundError' })
+      sub = { name, dirs: new Map(), files: new Map() }
+      node.dirs.set(name, sub)
+    }
+    return wrapMemDir(sub, opts)
+  },
+  getFileHandle: async (name, o): Promise<LocalFileHandle> => {
+    if (!node.files.has(name) && !o?.create) throw Object.assign(new Error('Not found'), { name: 'NotFoundError' })
+    return {
+      kind: 'file',
+      name,
+      getFile: async () => {
+        if (opts.failRead?.()) throw new Error('Simulated primary disk read failure')
+        const bytes = node.files.get(name)
+        if (!bytes) throw Object.assign(new Error('Not found'), { name: 'NotFoundError' })
+        return new File([new Uint8Array(bytes)], name)
+      },
+      createWritable: async () => {
+        const chunks: Uint8Array[] = []
+        return {
+          write: async (c) => {
+            if (c instanceof Blob) chunks.push(new Uint8Array(await c.arrayBuffer()))
+            else chunks.push(new Uint8Array(c))
+          },
+          close: async () => {
+            const total = chunks.reduce((n, b) => n + b.byteLength, 0)
+            const out = new Uint8Array(total)
+            let off = 0
+            for (const b of chunks) {
+              out.set(b, off)
+              off += b.byteLength
+            }
+            node.files.set(name, out)
+          },
+          abort: async () => { chunks.length = 0 },
+        }
+      },
+    }
+  },
+  removeEntry: async (name) => {
+    if (!node.files.delete(name) && !node.dirs.delete(name)) {
+      throw Object.assign(new Error('Not found'), { name: 'NotFoundError' })
+    }
+  },
+})
 
 describe('drive store', () => {
   test('deletes entries from index BEFORE deleting objects, preventing broken rows if object delete fails', async () => {
@@ -531,6 +588,115 @@ describe('drive store', () => {
     await expect(store.stopSharing(liveId)).rejects.toThrow()
     const remainingUrls = (await controls.backend.listObjects()).map((o) => o.url)
     expect(remainingUrls).toEqual([put.url])
+    store.destroy()
+  })
+
+  test('persists sealed backend configs, fails over reads to mirrors, syncs plaintext paths, shares to FKN, and deletes all replicas', async () => {
+    const controls = createMockBackendWithControls()
+    const handleStore = createMemoryLocalHandleStore()
+    let failPrimaryRead = false
+    const primaryDir: MemDir = { name: 'Primary', dirs: new Map(), files: new Map() }
+    const mirrorDir: MemDir = { name: 'Mirror', dirs: new Map(), files: new Map() }
+    await handleStore.set('loc-primary', wrapMemDir(primaryDir, { failRead: () => failPrimaryRead }))
+    await handleStore.set('loc-mirror', wrapMemDir(mirrorDir))
+
+    const store = createDriveStore(controls.backend, { handleStore })
+    await store.init()
+
+    await store.addBackend({
+      id: 'loc-primary',
+      kind: 'local',
+      name: 'Primary Encrypted',
+      folderName: 'Primary',
+      encrypted: true,
+      mirror: false,
+      createdAt: 1,
+      updatedAt: 1,
+    }, { setAsPrimary: true })
+
+    await store.addBackend({
+      id: 'loc-mirror',
+      kind: 'local',
+      name: 'Mirror Plaintext',
+      folderName: 'Mirror',
+      encrypted: false,
+      mirror: true,
+      createdAt: 2,
+      updatedAt: 2,
+    })
+
+    // Upload encrypted file to primary and mirror plaintext copy to mirror backend
+    const router = store.getRouter()
+    const folder = await store.createFolder(null, 'Trips')
+    const secret = new TextEncoder().encode('super secret travel note')
+    const primaryUp = await router.uploadToBackend('loc-primary', new Blob([secret]), {
+      relativePath: 'Trips/plan.txt',
+      mime: 'text/plain',
+    })
+    const [entry] = await store.attachUploadedFiles([{
+      parentId: folder.id,
+      name: 'plan.txt',
+      mime: 'text/plain',
+      size: primaryUp.size,
+      url: primaryUp.url,
+      key: primaryUp.key,
+      createdAt: primaryUp.replica.updatedAt,
+      backendId: primaryUp.replica.backendId,
+      locator: primaryUp.replica.locator,
+      encrypted: primaryUp.replica.encrypted,
+      storedSize: primaryUp.replica.storedSize,
+    }])
+
+    const syncRes = await store.syncMirrors()
+    expect(syncRes).toEqual({ synced: 1, failed: 0 })
+
+    // Primary stores DKC1 encrypted blob, NOT raw plaintext bytes
+    const encBlobNames = Array.from(primaryDir.dirs.get('.fkn-drive')?.dirs.get('blobs')?.files.keys() ?? [])
+    expect(encBlobNames).toHaveLength(1)
+    const encBytes = primaryDir.dirs.get('.fkn-drive')!.dirs.get('blobs')!.files.get(encBlobNames[0]!)!
+    expect(new TextDecoder().decode(encBytes)).not.toContain('super secret')
+
+    // Mirror stores human-readable plaintext path Trips/plan.txt
+    expect(mirrorDir.dirs.get('Trips')?.files.get('plan.txt')).toEqual(secret)
+
+    // Primary read fails -> seamlessly falls back to mirror replica!
+    failPrimaryRead = true
+    const latest = store.getSnapshot().index.entries[entry!.id] as DriveFileEntry
+    const opened = await router.readFile(latest)
+    expect(opened.replica.backendId).toBe('loc-mirror')
+    expect(new Uint8Array(await opened.readable.arrayBuffer())).toEqual(secret)
+    failPrimaryRead = false
+
+    // Plaintext rename + folder rename update remote plaintext path in mirror!
+    await store.renameEntry(entry!.id, 'itinerary.txt')
+    expect(mirrorDir.dirs.get('Trips')?.files.has('plan.txt')).toBe(false)
+    expect(mirrorDir.dirs.get('Trips')?.files.get('itinerary.txt')).toEqual(secret)
+
+    await store.renameEntry(folder.id, 'Japan')
+    expect(mirrorDir.dirs.get('Trips')?.files.has('itinerary.txt')).toBe(false)
+    expect(mirrorDir.dirs.get('Japan')?.files.get('itinerary.txt')).toEqual(secret)
+
+    // Copy external file to FKN Storage to generate public share replica, then revoke share
+    const sharedEntry = await store.copyFileToFknAndShare(entry!.id)
+    expect(sharedEntry?.shared).toBe(true)
+    const fknRep = getFknReplica(sharedEntry!)
+    expect(fknRep).not.toBeNull()
+    expect(getFileReplicas(sharedEntry!).map((r) => r.backendId)).toEqual(['loc-primary', 'loc-mirror', FKN_BACKEND_ID])
+
+    const rotated = await store.stopSharing(entry!.id)
+    expect(rotated?.shared).toBeUndefined()
+    expect(getFknReplica(rotated!)?.locator).not.toBe(fknRep!.locator)
+
+    // Permanent delete removes primary, mirror, AND FKN replicas
+    await store.deleteForever([entry!.id])
+    expect(primaryDir.dirs.get('.fkn-drive')?.dirs.get('blobs')?.files.size).toBe(0)
+    expect(mirrorDir.dirs.get('Japan')?.files.size).toBe(0)
+    expect(await controls.backend.listObjects()).toEqual([])
+
+    // Removing backend clears local handle and resets defaultBackendId back to FKN
+    await store.removeBackend('loc-primary')
+    expect(await handleStore.get('loc-primary')).toBeNull()
+    expect(store.getSnapshot().backendsConfig.defaultBackendId).toBe(FKN_BACKEND_ID)
     store.destroy()
   })
 })

@@ -1,4 +1,6 @@
+import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
 import { readFile } from 'node:fs/promises'
+import type { AddressInfo } from 'node:net'
 import { expect, test, type Page } from '@playwright/test'
 
 const PNG_1X1 = Buffer.from(
@@ -55,6 +57,192 @@ const parseStoredZip = (zip: Uint8Array): Map<string, Uint8Array> => {
     cdOffset += 46 + nameLen + extraLen + commentLen
   }
   return files
+}
+
+const startMockStorageServer = async () => {
+  const s3Objects = new Map<string, Buffer>()
+  const davObjects = new Map<string, Buffer>()
+  const davDirs = new Set<string>([''])
+  let s3FailGets = false
+
+  const readReqBody = async (req: IncomingMessage): Promise<Buffer> => {
+    const chunks: Buffer[] = []
+    for await (const c of req) chunks.push(Buffer.isBuffer(c) ? c : Buffer.from(c))
+    return Buffer.concat(chunks)
+  }
+
+  const sendCors = (res: ServerResponse) => {
+    res.setHeader('access-control-allow-origin', '*')
+    res.setHeader('access-control-allow-methods', 'GET, PUT, POST, DELETE, HEAD, MKCOL, MOVE, PROPFIND, OPTIONS')
+    res.setHeader('access-control-allow-headers', '*')
+    res.setHeader('access-control-expose-headers', 'ETag, Content-Range, Content-Length')
+  }
+
+  const handleRangeGet = (req: IncomingMessage, res: ServerResponse, buf: Buffer) => {
+    const range = req.headers.range
+    if (range) {
+      if (buf.length === 0) {
+        res.writeHead(416, { 'content-range': 'bytes */0' })
+        res.end()
+        return
+      }
+      const m = /^bytes=(\d+)-(\d+)$/.exec(range)
+      if (m) {
+        const s = Number(m[1])
+        const e = Math.min(buf.length - 1, Number(m[2]))
+        const slice = buf.subarray(s, e + 1)
+        res.writeHead(206, {
+          'content-range': `bytes ${s}-${e}/${buf.length}`,
+          'content-length': String(slice.length),
+        })
+        res.end(slice)
+        return
+      }
+    }
+    res.writeHead(200, { 'content-length': String(buf.length) })
+    res.end(buf)
+  }
+
+  const server = createServer((req, res) => {
+    void (async () => {
+      sendCors(res)
+      if (req.method === 'OPTIONS') {
+        res.writeHead(204)
+        res.end()
+        return
+      }
+      const url = new URL(req.url ?? '/', 'http://127.0.0.1')
+      const method = (req.method ?? 'GET').toUpperCase()
+
+      if (url.pathname.startsWith('/s3')) {
+        const key = decodeURIComponent(url.pathname.replace(/^\/s3\/[^/]+\/?/, ''))
+        if (method === 'GET' && url.searchParams.get('list-type') === '2') {
+          res.writeHead(200, { 'content-type': 'application/xml' })
+          res.end('<ListBucketResult></ListBucketResult>')
+          return
+        }
+        if (method === 'PUT') {
+          const copySrc = req.headers['x-amz-copy-source']
+          if (typeof copySrc === 'string') {
+            const srcKey = decodeURIComponent(copySrc.replace(/^\/[^/]+\//, ''))
+            const existing = s3Objects.get(srcKey)
+            if (!existing) {
+              res.writeHead(404)
+              res.end()
+              return
+            }
+            s3Objects.set(key, Buffer.from(existing))
+            res.writeHead(200)
+            res.end('<CopyObjectResult/>')
+            return
+          }
+          const body = await readReqBody(req)
+          s3Objects.set(key, body)
+          res.writeHead(200, { etag: '"ok"' })
+          res.end()
+          return
+        }
+        if (method === 'GET') {
+          if (s3FailGets) {
+            res.writeHead(500)
+            res.end('Simulated S3 failure')
+            return
+          }
+          const buf = s3Objects.get(key)
+          if (!buf) {
+            res.writeHead(404)
+            res.end()
+            return
+          }
+          handleRangeGet(req, res, buf)
+          return
+        }
+        if (method === 'DELETE') {
+          s3Objects.delete(key)
+          res.writeHead(204)
+          res.end()
+          return
+        }
+      }
+
+      if (url.pathname.startsWith('/dav')) {
+        const rel = decodeURIComponent(url.pathname.replace(/^\/dav\/?/, '').replace(/\/+$/, ''))
+        if (method === 'PROPFIND') {
+          res.writeHead(207, { 'content-type': 'application/xml' })
+          res.end('<multistatus/>')
+          return
+        }
+        if (method === 'MKCOL') {
+          davDirs.add(rel)
+          res.writeHead(201)
+          res.end()
+          return
+        }
+        if (method === 'PUT') {
+          const parent = rel.split('/').slice(0, -1).join('/')
+          if (parent && !davDirs.has(parent)) {
+            res.writeHead(409)
+            res.end()
+            return
+          }
+          const body = await readReqBody(req)
+          davObjects.set(rel, body)
+          res.writeHead(201)
+          res.end()
+          return
+        }
+        if (method === 'GET') {
+          const buf = davObjects.get(rel)
+          if (!buf) {
+            res.writeHead(404)
+            res.end()
+            return
+          }
+          handleRangeGet(req, res, buf)
+          return
+        }
+        if (method === 'MOVE') {
+          const destHeader = req.headers.destination
+          if (typeof destHeader !== 'string') {
+            res.writeHead(400)
+            res.end()
+            return
+          }
+          const destPath = decodeURIComponent(new URL(destHeader).pathname.replace(/^\/dav\/?/, '').replace(/\/+$/, ''))
+          const existing = davObjects.get(rel)
+          if (!existing) {
+            res.writeHead(404)
+            res.end()
+            return
+          }
+          davObjects.set(destPath, existing)
+          davObjects.delete(rel)
+          res.writeHead(204)
+          res.end()
+          return
+        }
+        if (method === 'DELETE') {
+          davObjects.delete(rel)
+          res.writeHead(204)
+          res.end()
+          return
+        }
+      }
+
+      res.writeHead(404)
+      res.end()
+    })()
+  })
+
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
+  const port = (server.address() as AddressInfo).port
+  return {
+    baseUrl: `http://127.0.0.1:${port}`,
+    s3Objects,
+    davObjects,
+    setS3FailGets: (v: boolean) => { s3FailGets = v },
+    close: () => new Promise<void>((resolve) => server.close(() => resolve())),
+  }
 }
 
 test.describe('FKN Drive', () => {
@@ -400,5 +588,144 @@ test.describe('FKN Drive', () => {
     await page.getByRole('option', { name: /photo\.png/ }).click()
     await page.getByRole('button', { name: 'Star', exact: true }).click()
     await expect(page.getByRole('alert')).toContainText('Unlock your encrypted FKN storage')
+  })
+
+  test('multi-backend storage: S3 encrypted primary, WebDAV unencrypted mirror, failover, rename sync, delete, and /privacy', async ({ page }) => {
+    const errors: string[] = []
+    page.on('pageerror', (err) => errors.push(err.message))
+    const srv = await startMockStorageServer()
+
+    try {
+      await page.goto('/')
+      await waitReady(page)
+
+      // Open Storage view and add encrypted S3 primary backend
+      await page.getByRole('link', { name: 'Storage', exact: true }).click()
+      await expect(page.getByRole('heading', { name: 'Storage backends' })).toBeVisible()
+
+      await page.getByRole('button', { name: 'Add backend' }).click()
+      const s3Dialog = page.getByRole('dialog', { name: 'Add storage backend' })
+      await s3Dialog.getByLabel('Display name').fill('Test S3')
+      await s3Dialog.getByLabel('Endpoint URL').fill(`${srv.baseUrl}/s3`)
+      await s3Dialog.getByLabel('Bucket').fill('drive-test')
+      await s3Dialog.getByLabel('Region').fill('auto')
+      await s3Dialog.getByLabel('Access key ID').fill('AKIA_E2E')
+      await s3Dialog.getByLabel('Secret access key').fill('SECRET_E2E')
+      await s3Dialog.getByLabel('Set as default upload destination').check()
+
+      await s3Dialog.getByRole('button', { name: 'Test connection' }).click()
+      await expect(s3Dialog.getByText('Connected (read & write verified)')).toBeVisible()
+      await s3Dialog.getByRole('button', { name: 'Save' }).click()
+      await expect(page.locator('.card', { hasText: 'Test S3' })).toBeVisible()
+
+      // Add unencrypted WebDAV mirror backend
+      await page.getByRole('button', { name: 'Add backend' }).click()
+      const davDialog = page.getByRole('dialog', { name: 'Add storage backend' })
+      await davDialog.getByRole('button', { name: 'WebDAV' }).click()
+      await davDialog.getByLabel('Display name').fill('Home WebDAV')
+      await davDialog.getByLabel('WebDAV URL').fill(`${srv.baseUrl}/dav`)
+      await davDialog.getByLabel('Authentication').selectOption('basic')
+      await davDialog.getByLabel('Username').fill('banou')
+      await davDialog.getByLabel('Password', { exact: true }).fill('secret-pw')
+      await davDialog.getByLabel('Encrypt files client-side (default)').uncheck()
+      await expect(davDialog.getByRole('note')).toContainText('Unencrypted mode')
+      await davDialog.getByLabel('Mirror uploads from other backends here').check()
+
+      await davDialog.getByRole('button', { name: 'Test connection' }).click()
+      await expect(davDialog.getByText('Connected (read & write verified)')).toBeVisible()
+      await davDialog.getByRole('button', { name: 'Save' }).click()
+      await expect(page.locator('.card', { hasText: 'Home WebDAV' })).toBeVisible()
+
+      // Reload page to prove sealed backend configs persist
+      await page.reload()
+      await expect(page.locator('.card', { hasText: 'Test S3' })).toBeVisible()
+      await expect(page.locator('.card', { hasText: 'Home WebDAV' })).toBeVisible()
+
+      // Create Trips folder and upload file with S3 primary (encrypted) + WebDAV mirror (plaintext)
+      await page.getByRole('link', { name: 'My Drive' }).first().click()
+      await page.getByRole('button', { name: 'New', exact: true }).click()
+      await page.getByRole('menuitem', { name: 'New folder' }).click()
+      await page.getByRole('dialog').locator('input[type="text"]').fill('Trips')
+      await page.getByRole('button', { name: 'Create' }).click()
+      await page.getByRole('option', { name: /Trips/ }).dblclick()
+
+      const secretText = 'private multi-backend payload 2026'
+      await page.getByTestId('upload-files-input').setInputFiles({
+        name: 'secret.txt',
+        mimeType: 'text/plain',
+        buffer: Buffer.from(secretText),
+      })
+
+      await expect(page.getByRole('option', { name: /secret\.txt/ })).toBeVisible()
+      await expect(page.getByRole('option', { name: /secret\.txt/ }).getByText('Test S3')).toBeVisible()
+      // Wait for mirror copy to complete (+1 badge)
+      await expect(page.getByRole('option', { name: /secret\.txt/ }).getByText('+1')).toBeVisible()
+
+      // S3 has opaque encrypted .fkn-drive/blobs/*.enc bytes without plaintext; WebDAV mirror has plaintext Trips/secret.txt
+      const s3Keys = Array.from(srv.s3Objects.keys())
+      expect(s3Keys).toHaveLength(1)
+      expect(s3Keys[0]).toMatch(/^\.fkn-drive\/blobs\/.+\.enc$/)
+      expect(srv.s3Objects.get(s3Keys[0]!)!.toString('utf8')).not.toContain(secretText)
+      expect(srv.davObjects.get('Trips/secret.txt')?.toString('utf8')).toBe(secretText)
+
+      // Simulate S3 outage -> Preview transparently falls back to WebDAV mirror replica
+      srv.setS3FailGets(true)
+      await page.getByRole('option', { name: /secret\.txt/ }).dblclick()
+      await expect(page.getByRole('dialog').locator('pre')).toContainText(secretText)
+      await page.getByRole('button', { name: 'Close preview' }).click()
+      srv.setS3FailGets(false)
+
+      // Copy external-only file to FKN Storage when sharing
+      await page.getByRole('button', { name: 'Actions for secret.txt' }).click()
+      await page.getByRole('menuitem', { name: 'Share' }).click()
+      await page.getByRole('button', { name: 'Copy to FKN & create link' }).click()
+      await expect(page.getByRole('textbox', { name: 'Share link' })).toHaveValue(/\/s\//)
+      await page.getByRole('button', { name: 'Done' }).click()
+
+      // Switch primary backend to WebDAV (Unencrypted), upload root file, verify Unencrypted badge & rename sync
+      await page.getByRole('link', { name: 'Storage', exact: true }).click()
+      const davCard = page.locator('.card', { hasText: 'Home WebDAV' })
+      await davCard.getByRole('button', { name: 'Set as primary' }).click()
+
+      await page.getByRole('link', { name: 'My Drive' }).first().click()
+      await page.getByTestId('upload-files-input').setInputFiles({
+        name: 'gallery.txt',
+        mimeType: 'text/plain',
+        buffer: Buffer.from('plain browser photo list'),
+      })
+      const galleryRow = page.getByRole('option', { name: /gallery\.txt/ })
+      await expect(galleryRow).toBeVisible()
+      await expect(galleryRow.getByLabel('Unencrypted')).toBeVisible()
+      expect(srv.davObjects.get('gallery.txt')?.toString('utf8')).toBe('plain browser photo list')
+
+      // Rename gallery.txt -> album.txt syncs WebDAV plaintext path
+      await page.getByRole('button', { name: 'Actions for gallery.txt' }).click()
+      await page.getByRole('menuitem', { name: 'Rename' }).click()
+      await page.getByRole('dialog').locator('input[type="text"]').fill('album.txt')
+      await page.getByRole('button', { name: 'Save' }).click()
+      await expect(page.getByRole('option', { name: /album\.txt/ })).toBeVisible()
+      expect(srv.davObjects.has('gallery.txt')).toBe(false)
+      expect(srv.davObjects.get('album.txt')?.toString('utf8')).toBe('plain browser photo list')
+
+      // Delete both entries permanently -> clears both S3 and WebDAV remote objects
+      await page.getByRole('button', { name: 'Actions for album.txt' }).click()
+      await page.getByRole('menuitem', { name: 'Move to trash' }).click()
+      await page.getByRole('button', { name: 'Actions for Trips' }).click()
+      await page.getByRole('menuitem', { name: 'Move to trash' }).click()
+
+      await page.getByRole('link', { name: 'Trash' }).click()
+      await page.getByRole('button', { name: 'Empty trash' }).click()
+      await page.getByRole('dialog').getByRole('button', { name: 'Empty trash' }).click()
+      await expect(page.getByText('Trash is empty')).toBeVisible()
+      await expect.poll(() => srv.s3Objects.size).toBe(0)
+      await expect.poll(() => srv.davObjects.size).toBe(0)
+
+      // Privacy disclosure route
+      await page.getByRole('link', { name: 'Privacy & storage' }).click()
+      await expect(page.getByRole('heading', { name: 'Drive Privacy & Storage' })).toBeVisible()
+      expect(errors).toEqual([])
+    } finally {
+      await srv.close()
+    }
   })
 })
