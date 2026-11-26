@@ -32,6 +32,9 @@ test('the scan sees the imports it checks', () => {
   expect(show(edges)).toContain('src/sw/sw.ts -> ./protocol')
   expect(show(edges)).toContain('src/domain/ops.ts -> ./types')
   expect(show(edges)).toContain('src/library/sync.ts -> ../platform/port')
+  expect(show(edges)).toContain('src/transfer/streams.ts -> ../sw/protocol')
+  expect(show(edges)).toContain('src/app/session.ts -> ../transfer/uploads')
+  expect(show(edges)).toContain('src/backends/fkn.ts -> ../domain/types')
 })
 
 test('@fkn/lib is imported only by src/platform/fkn.ts', () => {
@@ -59,11 +62,39 @@ test('src/ui never imports src/platform/fkn or src/platform/errors', () => {
   expect(show(reaching)).toEqual([])
 })
 
+const isFile = (target: string, path: string) => target === path || target === `${path}.ts`
+
+/** The edges out of `dir` that reach neither a listed directory nor a listed file. */
+const leaving = (dir: string, dirs: string[], files: string[]) =>
+  show(edges.filter(edge =>
+    within(edge.file, dir)
+    && !dirs.some(allowed => within(edge.target, allowed))
+    && !files.some(allowed => isFile(edge.target, allowed))))
+
 test('src/library imports only src/library, src/domain and src/platform/port', () => {
-  const outside = edges.filter(edge =>
-    within(edge.file, 'src/library')
-    && !within(edge.target, 'src/library')
-    && !within(edge.target, 'src/domain')
-    && !/^src\/platform\/port(\.ts)?$/.test(edge.target))
-  expect(show(outside)).toEqual([])
+  expect(leaving('src/library', ['src/library', 'src/domain'], ['src/platform/port'])).toEqual([])
+})
+
+test('src/site.ts imports nothing', () => {
+  expect(show(edges.filter(edge => edge.file === 'src/site.ts'))).toEqual([])
+})
+
+test('src/backends imports only src/backends, src/domain, src/crypto and src/platform/port', () => {
+  expect(leaving('src/backends', ['src/backends', 'src/domain', 'src/crypto'], ['src/platform/port'])).toEqual([])
+})
+
+test('src/transfer imports only src/transfer, src/backends, src/library, src/domain, src/platform/port and src/sw/protocol', () => {
+  expect(leaving(
+    'src/transfer',
+    ['src/transfer', 'src/backends', 'src/library', 'src/domain'],
+    ['src/platform/port', 'src/sw/protocol'],
+  )).toEqual([])
+})
+
+test('src/app imports only src/app, src/transfer, src/backends, src/library, src/domain, src/platform/port and src/site', () => {
+  expect(leaving(
+    'src/app',
+    ['src/app', 'src/transfer', 'src/backends', 'src/library', 'src/domain'],
+    ['src/platform/port', 'src/site'],
+  )).toEqual([])
 })

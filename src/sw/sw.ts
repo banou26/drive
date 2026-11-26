@@ -1,6 +1,10 @@
-import { DOWNLOAD_PREFIX, MEDIA_PREFIX } from './protocol'
+import type { ToWorker } from './protocol'
+
+import { createStreams } from './streams'
 
 declare const self: ServiceWorkerGlobalScope
+
+const streams = createStreams()
 
 self.addEventListener('install', event => {
   event.waitUntil(self.skipWaiting())
@@ -10,10 +14,19 @@ self.addEventListener('activate', event => {
   event.waitUntil(self.clients.claim())
 })
 
+self.addEventListener('message', event => {
+  const source = event.source
+  streams.handle(event.data as ToWorker, event.ports[0], source && 'id' in source ? source.id : undefined)
+})
+
 self.addEventListener('fetch', event => {
-  const url = new URL(event.request.url)
-  if (url.origin !== self.location.origin) return
-  if (url.pathname.startsWith(DOWNLOAD_PREFIX) || url.pathname.startsWith(MEDIA_PREFIX)) {
-    event.respondWith(new Response(null, { status: 404 }))
-  }
+  const { request } = event
+  if (new URL(request.url).origin !== self.location.origin) return
+  const response = streams.respond({
+    url: request.url,
+    range: request.headers.get('range'),
+    clientId: event.clientId || event.resultingClientId,
+    destination: request.destination,
+  })
+  if (response) event.respondWith(response)
 })

@@ -1,7 +1,7 @@
-import type { AccountInfo, Platform } from '../platform/port'
+import type { App as AppModel } from '../app/app'
 
 import { css } from '@emotion/react'
-import { useEffect, useState } from 'react'
+import { useSyncExternalStore } from 'react'
 
 const barStyle = css`
   display: flex;
@@ -38,38 +38,20 @@ const buttonStyle = css`
   }
 `
 
-const App = ({ platform }: { platform: Platform }) => {
-  const [account, setAccount] = useState<AccountInfo | null | undefined>(undefined)
-
-  useEffect(() => {
-    let live = true
-    let stop = () => {}
-    const refresh = () =>
-      platform.account.info().then(
-        info => live && setAccount(info),
-        () => live && setAccount(null),
-      )
-    void refresh()
-    void platform.account.onChange(() => void refresh()).then(unsubscribe => {
-      if (live) stop = unsubscribe
-      else unsubscribe()
-    })
-    return () => {
-      live = false
-      stop()
-    }
-  }, [platform])
+const App = ({ app }: { app: AppModel }) => {
+  const state = useSyncExternalStore(app.subscribe, app.state)
+  const account = state.session?.account
 
   return (
     <header css={barStyle}>
       <span css={nameStyle}>Drive</span>
-      {account === undefined ? null : account ? (
+      {state.phase === 'loading' ? null : account ? (
         <div css={accountStyle}>
           <span>{account.name}</span>
-          <button type="button" css={buttonStyle} onClick={() => void platform.account.logout()}>Sign out</button>
+          <button type="button" css={buttonStyle} onClick={() => void app.signOut().catch(() => {})}>Sign out</button>
         </div>
       ) : (
-        <button type="button" css={buttonStyle} onClick={() => void platform.account.login()}>Sign in</button>
+        <button type="button" css={buttonStyle} onClick={() => void app.signIn().catch(() => {})}>Sign in</button>
       )}
     </header>
   )

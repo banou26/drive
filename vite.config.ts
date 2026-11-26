@@ -47,7 +47,7 @@ const csp = (scriptHash: string | null) =>
     'img-src \'self\' data:',
     'media-src \'self\'',
     'connect-src \'self\'',
-    'frame-src https://fkn.app',
+    'frame-src \'self\' https://fkn.app',
     'worker-src \'self\'',
     'manifest-src \'self\'',
     'object-src \'none\'',
@@ -140,6 +140,43 @@ export default defineConfig(() => {
               {
                 group: ['*', '!./**', '!../domain/**', '!../platform/port'],
                 message: 'src/library imports only src/library, src/domain and src/platform/port.',
+              },
+            ]),
+          },
+        },
+        {
+          files: ['src/site.ts'],
+          rules: { 'no-restricted-imports': restrictedImports([{ group: ['*'], message: 'src/site.ts imports nothing.' }]) },
+        },
+        {
+          files: ['src/backends/**'],
+          rules: {
+            'no-restricted-imports': restrictedImports([
+              {
+                group: ['*', '!./**', '!../domain/**', '!../crypto/**', '!../platform/port'],
+                message: 'src/backends imports only src/backends, src/domain, src/crypto and src/platform/port.',
+              },
+            ]),
+          },
+        },
+        {
+          files: ['src/transfer/**'],
+          rules: {
+            'no-restricted-imports': restrictedImports([
+              {
+                group: ['*', '!./**', '!../backends/**', '!../library/**', '!../domain/**', '!../platform/port', '!../sw/protocol'],
+                message: 'src/transfer imports only src/transfer, src/backends, src/library, src/domain, src/platform/port and src/sw/protocol.',
+              },
+            ]),
+          },
+        },
+        {
+          files: ['src/app/**'],
+          rules: {
+            'no-restricted-imports': restrictedImports([
+              {
+                group: ['*', '!./**', '!../transfer/**', '!../backends/**', '!../library/**', '!../domain/**', '!../platform/port', '!../site'],
+                message: 'src/app imports only src/app, src/transfer, src/backends, src/library, src/domain, src/platform/port and src/site.',
               },
             ]),
           },
