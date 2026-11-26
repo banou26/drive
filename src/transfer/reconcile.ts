@@ -6,6 +6,7 @@ import type { MisplacedCopy } from './policy'
 import type { Parts } from './purge'
 
 import { openContent } from '../backends/open'
+import { isPack } from '../domain/photos'
 import { FKN_BACKEND } from '../domain/types'
 import { pool } from '../library/sync'
 import { errorCode, platformError } from '../platform/port'
@@ -199,7 +200,8 @@ export const createReconciler = (options: {
     view: () => {
       const view = library.view()
       if (cached?.view === view && cached.version === version) return cached.result
-      const live = liveContents(view)
+      // Packs are copied like any content but are not files, so the counts a person reads leave them out.
+      const live = liveContents(view).filter(content => !isPack(content))
       const misplaced = misplacedCopies(view, parts.backends())
       const result: ReconcileView = {
         running: current !== null,

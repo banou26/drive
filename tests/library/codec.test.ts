@@ -37,6 +37,28 @@ const VALID: Op[] = [
   { s: S, e: 'backend', id: 'b5', g: 'config', v: { kind: 'local', name: 'Disk', encrypted: false, mirror: false } },
   { s: S, e: 'backend', id: 'b1', g: 'dead', v: true },
   { s: S, e: 'settings', id: 'library', g: 'storage', v: { primary: 'b1', fknMirror: true } },
+  {
+    s: S, e: 'content', id: 'c1', g: 'media', v: {
+      kind: 'image', takenAt: 1_700_000_000_000, zone: -840, width: 4_000, height: 3_000, durationMs: 0,
+      camera: 'c'.repeat(100), place: [-90, 180],
+    },
+  },
+  { s: S, e: 'content', id: 'c1', g: 'media', v: { kind: 'video', takenAt: 0, width: 0, height: 0, zone: 840 } },
+  { s: S, e: 'content', id: 'c1', g: 'thumbs', v: { grid: { pack: 'p1', offset: 0, length: 9 }, tint: '#0a0b0c' } },
+  {
+    s: S, e: 'content', id: 'c1', g: 'thumbs', v: {
+      grid: { pack: 'p1', offset: 9, length: 9 }, tint: '#ffffff',
+      seek: { every: 1_000, frames: Array.from({ length: 500 }, (_, index) => ({ pack: 'p2', offset: index, length: 1 })) },
+    },
+  },
+  { s: S, e: 'content', id: 'c1', g: 'thumbs', v: null },
+  { s: S, e: 'album', id: 'a1', g: 'info', v: { name: 'Trip to the sea', createdAt: 5 } },
+  { s: S, e: 'album', id: 'a1', g: 'cover', v: 'f1' },
+  { s: S, e: 'album', id: 'a1', g: 'cover', v: null },
+  { s: S, e: 'album', id: 'a1', g: 'item', k: 'f1', v: 7 },
+  { s: S, e: 'album', id: 'a1', g: 'item', k: 'f2', v: null },
+  { s: S, e: 'album', id: 'a2', g: 'dead', v: true },
+  { s: S, e: 'content', id: 'c1', g: 'media', v: { kind: 'image', takenAt: -3_600_000, width: 1, height: 1 } },
 ]
 
 const op = (fields: Record<string, unknown>) => fields as unknown as Op
@@ -65,6 +87,11 @@ const replica = VALID[11] as Record<string, unknown>
 const s3 = VALID[16] as Record<string, unknown>
 const dav = VALID[17] as Record<string, unknown>
 const settings = VALID[22] as Record<string, unknown>
+const media = VALID[23] as Record<string, unknown>
+const thumbs = VALID[25] as Record<string, unknown>
+const album = VALID[28] as Record<string, unknown>
+const withValue = (from: Record<string, unknown>, fields: Record<string, unknown>) => op({ ...from, v: { ...(from.v as object), ...fields } })
+const grid = (fields: Record<string, unknown>) => withValue(thumbs, { grid: { pack: 'p1', offset: 0, length: 9, ...fields } })
 const withConfig = (fields: Record<string, unknown>, from = s3) => op({ ...from, v: { ...(from.v as object), ...fields } })
 const withoutConfig = (field: string) => {
   const { [field]: _, ...rest } = s3.v as Record<string, unknown>
@@ -136,6 +163,46 @@ const badOps: [string, Op][] = [
   ['settings with a primary that is not an id', op({ ...settings, v: { primary: 'a/b', fknMirror: false } })],
   ['storage on a backend', op({ ...settings, e: 'backend' })],
   ['a dead settings', op({ s: S, e: 'settings', id: 'library', g: 'dead', v: true })],
+  ['media on a file', op({ ...media, e: 'file' })],
+  ['media of an unknown kind', withValue(media, { kind: 'audio' })],
+  ['media without a width', op({ ...media, v: { kind: 'image', takenAt: 1, height: 1 } })],
+  ['media with an unknown key', withValue(media, { rating: 5 })],
+  ['media taken at a fraction', withValue(media, { takenAt: 1.5 })],
+  ['media taken at infinity', withValue(media, { takenAt: Infinity })],
+  ['media with a negative height', withValue(media, { height: -1 })],
+  ['media with a fractional duration', withValue(media, { durationMs: 0.5 })],
+  ['media with a zone past 840', withValue(media, { zone: 841 })],
+  ['media with a zone below -840', withValue(media, { zone: -841 })],
+  ['media with a fractional zone', withValue(media, { zone: 1.5 })],
+  ['media with a 101 character camera', withValue(media, { camera: 'c'.repeat(101) })],
+  ['media with an empty camera', withValue(media, { camera: '' })],
+  ['media with a latitude past 90', withValue(media, { place: [90.5, 0] })],
+  ['media with a longitude past 180', withValue(media, { place: [0, -180.5] })],
+  ['media with a place of one number', withValue(media, { place: [1] })],
+  ['media with a place that is not finite', withValue(media, { place: [Number.NaN, 0] })],
+  ['thumbs with an upper case tint', withValue(thumbs, { tint: '#0A0B0C' })],
+  ['thumbs with a short tint', withValue(thumbs, { tint: '#abc' })],
+  ['thumbs with a tint without its #', withValue(thumbs, { tint: '0a0b0c0' })],
+  ['thumbs without a grid', op({ ...thumbs, v: { tint: '#000000' } })],
+  ['a slice with a bad pack id', grid({ pack: 'a/b' })],
+  ['a slice with a negative offset', grid({ offset: -1 })],
+  ['a slice with a fractional length', grid({ length: 1.5 })],
+  ['a slice past the safe integers', grid({ offset: 2 ** 53 })],
+  ['a slice with an extra field', grid({ extra: 1 })],
+  ['seek with 501 frames', withValue(thumbs, { seek: { every: 1, frames: Array.from({ length: 501 }, () => ({ pack: 'p', offset: 0, length: 1 })) } })],
+  ['seek without every', withValue(thumbs, { seek: { frames: [] } })],
+  ['an album info with an empty name', withValue(album, { name: '' })],
+  ['an album info with a name around spaces', withValue(album, { name: ' Trip ' })],
+  ['an album info with a slash in its name', withValue(album, { name: 'a/b' })],
+  ['an album info with a 256 character name', withValue(album, { name: 'n'.repeat(256) })],
+  ['an album info with a control character', withValue(album, { name: 'a\u0007b' })],
+  ['an album info without createdAt', op({ ...album, v: { name: 'Trip' } })],
+  ['an item without k', op({ s: S, e: 'album', id: 'a1', g: 'item', v: 7 })],
+  ['an item with a bad k', op({ s: S, e: 'album', id: 'a1', g: 'item', k: 'a/b', v: 7 })],
+  ['an item at a negative time', op({ s: S, e: 'album', id: 'a1', g: 'item', k: 'f1', v: -1 })],
+  ['a cover that is not an id', op({ s: S, e: 'album', id: 'a1', g: 'cover', v: 'a/b' })],
+  ['info on a content', op({ ...album, e: 'content' })],
+  ['thumbs on an album', op({ ...thumbs, e: 'album' })],
 ]
 
 describe('decoding rejects', () => {

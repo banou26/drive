@@ -43,6 +43,33 @@ export type Replica = {
   key?: string
 }
 
+/** A run of bytes inside a pack: a content with no file of its own that holds many small images end to end. */
+export type PackSlice = { pack: Id, offset: number, length: number }
+
+/** The declared type of a pack content. */
+export const PACK_MIME = 'application/x-drive-pack'
+
+/** What a photo or video says about itself, read from the file when it is uploaded. */
+export type Media = {
+  kind: 'image' | 'video'
+  /** When it was taken, in ms: from the file where it says, else the file's own modified time. */
+  takenAt: number
+  /** Minutes east of UTC where it was taken, when the file says. A day in the timeline is a day there. */
+  zone?: number
+  /** As displayed, after the file's own rotation. 0 when the file could not say. */
+  width: number
+  height: number
+  durationMs?: number
+  camera?: string
+  place?: [latitude: number, longitude: number]
+}
+
+/**
+ * Small pictures made from a photo or video, kept in packs. `grid` is the timeline tile, `tint` its average colour
+ * as `#rrggbb` shown while it loads, and `seek` the frames a video's seek bar previews, one every `every` ms.
+ */
+export type Thumbs = { grid: PackSlice, tint: string, seek?: { every: number, frames: PackSlice[] } }
+
 /** The bytes behind one or more file nodes. `key` opens every encrypted replica that carries none of its own. */
 export type Content = {
   id: Id
@@ -52,7 +79,12 @@ export type Content = {
   key: string
   sha256?: string
   replicas: Replica[]
+  media?: Media
+  thumbs?: Thumbs
 }
+
+/** A named set of files. `items` maps a file's id to when it was added; a file that is gone or trashed is skipped on reading. */
+export type Album = { id: Id, name: string, createdAt: number, cover: Id | null, items: ReadonlyMap<Id, number> }
 
 export type S3Config = {
   kind: 's3'
@@ -100,6 +132,7 @@ export type LibraryView = {
   nodes: ReadonlyMap<Id, Node>
   contents: ReadonlyMap<Id, Content>
   backends: ReadonlyMap<Id, BackendEntry>
+  albums: ReadonlyMap<Id, Album>
   /** A `primary` that names no existing backend reads as `FKN_BACKEND`. */
   storage: StorageSettings
 }

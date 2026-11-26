@@ -12,6 +12,7 @@ import { createUploads } from '../../src/transfer/uploads'
 import { ACCOUNT, folder } from '../library/helpers'
 import { file, nobody, phases, picked, until } from './helpers'
 import { dav, pathsOf, replicaOn, storageWorld } from './storage-rig'
+import { fakeMedia } from '../media/fake'
 
 const closers: Array<() => void> = []
 
@@ -30,6 +31,7 @@ const start = (device: Device, quota: Quota | null = null) => {
     presence: nobody,
     quota: () => quota,
     refreshQuota: async () => {},
+    media: fakeMedia(),
   }
   const uploads = createUploads(options)
   closers.push(uploads.close)

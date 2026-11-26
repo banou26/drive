@@ -12,6 +12,7 @@ import { FKN_BACKEND, isFile } from '../../src/domain/types'
 import { createMemoryJobStore } from '../../src/transfer/journal'
 import { createUploads } from '../../src/transfer/uploads'
 import { world } from '../library/helpers'
+import { fakeMedia } from '../media/fake'
 
 const runners: Uploads[] = []
 
@@ -108,6 +109,7 @@ export const rig = async (options: {
         quota = await platform.files.quota()
       },
       now: shared.server.time,
+      media: fakeMedia(),
       schedule: (run, ms) => {
         const timer = { run, ms, live: true }
         timers.push(timer)

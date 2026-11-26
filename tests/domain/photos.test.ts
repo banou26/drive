@@ -1,0 +1,218 @@
+// The photos screens draw from these projections alone, so what is in the timeline, on which day, and in an album must be exact.
+import type { Album, Content, LibraryView, Media, Node } from '../../src/domain/types'
+
+import { describe, expect, test } from 'vite-plus/test'
+
+import { albumCover, albumItems, dayKey, groupByDay, isPack, packsInUse, searchPhotos, timeline } from '../../src/domain/photos'
+import { PACK_MIME } from '../../src/domain/types'
+import { emptyView } from '../../src/domain/view'
+import { file, folder } from '../ui/view'
+
+const DAY = 86_400_000
+const AT = Date.UTC(2024, 4, 6, 12)
+
+const media = (takenAt: number, extra: Partial<Media> = {}): Media => ({ kind: 'image', takenAt, width: 4, height: 3, ...extra })
+
+const content = (id: string, extra: Partial<Content> = {}): Content =>
+  ({ id, size: 1, mime: 'image/jpeg', key: 'k', replicas: [], ...extra })
+
+const viewOf = (nodes: Node[], contents: Content[], albums: Album[] = []): LibraryView => ({
+  ...emptyView(),
+  rev: 1,
+  nodes: new Map(nodes.map(node => [node.id, node])),
+  contents: new Map(contents.map(each => [each.id, each])),
+  albums: new Map(albums.map(album => [album.id, album])),
+})
+
+const ids = (items: readonly { node: { id: string } }[]) => items.map(item => item.node.id)
+
+describe('isPack', () => {
+  test.for([
+    ['a pack', PACK_MIME, true],
+    ['a photo', 'image/jpeg', false],
+    ['a file with no type', 'application/octet-stream', false],
+  ] as const)('%s', ([, mime, expected]) => {
+    expect(isPack(content('c', { mime }))).toBe(expected)
+  })
+})
+
+describe('timeline', () => {
+  const library = viewOf(
+    [
+      file('new', 'new.jpg'),
+      file('old', 'old.jpg'),
+      file('tie-b', 'b.jpg', null, { contentId: 'c-tie' }),
+      file('tie-a', 'a.jpg', null, { contentId: 'c-tie' }),
+      file('text', 'notes.txt'),
+      file('binned', 'binned.jpg', null, { trashedAt: 5 }),
+      folder('box', 'Box', null, { trashedAt: 5 }),
+      file('inside', 'inside.jpg', 'box'),
+      file('orphan', 'orphan.jpg'),
+    ],
+    [
+      content('c-new', { media: media(AT + DAY) }),
+      content('c-old', { media: media(AT - DAY) }),
+      content('c-tie', { media: media(AT) }),
+      content('c-text', { mime: 'text/plain' }),
+      content('c-binned', { media: media(AT) }),
+      content('c-inside', { media: media(AT) }),
+    ],
+  )
+
+  test('every untrashed file with media, newest first, ties by node id, two files on one content twice', () => {
+    expect(ids(timeline(library))).toEqual(['new', 'tie-a', 'tie-b', 'old'])
+  })
+
+  test('each item carries its content and media', () => {
+    const [first] = timeline(library)
+    expect(first?.content.id).toBe('c-new')
+    expect(first?.media.takenAt).toBe(AT + DAY)
+  })
+
+  test('the same view answers the same list', () => {
+    expect(timeline(library)).toBe(timeline(library))
+  })
+})
+
+describe('dayKey', () => {
+  const lateUtc = Date.UTC(2024, 4, 6, 22, 30)
+  test.for([
+    ['the capture zone when the file says', media(lateUtc, { zone: 540 }), 0, '2024-05-07'],
+    ['the capture zone over the device zone', media(lateUtc, { zone: 0 }), 540, '2024-05-06'],
+    ['the device zone when the file says nothing', media(lateUtc), 540, '2024-05-07'],
+    ['UTC when neither moves it', media(lateUtc), 0, '2024-05-06'],
+    ['a zone west of UTC', media(Date.UTC(2024, 4, 6, 3), { zone: -300 }), 0, '2024-05-05'],
+    ['midnight exactly in the zone', media(Date.UTC(2024, 4, 6, 15), { zone: 540 }), 0, '2024-05-07'],
+    ['a minute before it', media(Date.UTC(2024, 4, 6, 14, 59), { zone: 540 }), 0, '2024-05-06'],
+  ] as const)('%s', ([, value, zone, expected]) => {
+    expect(dayKey(value, zone)).toBe(expected)
+  })
+})
+
+describe('groupByDay', () => {
+  test('across zones each falls on the day where it was taken, and a day keeps its first place', () => {
+    const library = viewOf(
+      [file('honolulu', 'honolulu.jpg'), file('tokyo', 'tokyo.jpg'), file('london', 'london.jpg')],
+      [
+        content('c-honolulu', { media: media(Date.UTC(2024, 4, 6, 16, 30), { zone: -600 }) }),
+        content('c-tokyo', { media: media(Date.UTC(2024, 4, 6, 16), { zone: 540 }) }),
+        content('c-london', { media: media(Date.UTC(2024, 4, 6, 15), { zone: 60 }) }),
+      ],
+    )
+    expect(groupByDay(timeline(library), 0).map(day => [day.day, ids(day.items)])).toEqual([
+      ['2024-05-06', ['honolulu', 'london']],
+      ['2024-05-07', ['tokyo']],
+    ])
+  })
+
+  test('a photo with no zone follows the device zone', () => {
+    const library = viewOf([file('a', 'a.jpg')], [content('c-a', { media: media(Date.UTC(2024, 4, 6, 23)) })])
+    expect(groupByDay(timeline(library), 0).map(day => day.day)).toEqual(['2024-05-06'])
+    expect(groupByDay(timeline(library), 60).map(day => day.day)).toEqual(['2024-05-07'])
+  })
+})
+
+describe('albums', () => {
+  const album = (cover: string | null, items: string[]): Album =>
+    ({ id: 'a1', name: 'Trip', createdAt: 1, cover, items: new Map(items.map((id, index) => [id, index])) })
+  const nodes = [
+    file('late', 'late.jpg'),
+    file('early', 'early.jpg'),
+    file('tie-b', 'tie-b.jpg', null, { contentId: 'c-tie' }),
+    file('tie-a', 'tie-a.jpg', null, { contentId: 'c-tie' }),
+    file('plain', 'plain.txt', null, { createdAt: AT - 2 * DAY }),
+    file('binned', 'binned.jpg', null, { trashedAt: 3 }),
+    folder('box', 'Box', null, { trashedAt: 3 }),
+    file('inside', 'inside.jpg', 'box'),
+    folder('dir', 'Dir'),
+  ]
+  const contents = [
+    content('c-late', { media: media(AT + DAY) }),
+    content('c-early', { media: media(AT - DAY) }),
+    content('c-tie', { media: media(AT) }),
+    content('c-plain', { mime: 'text/plain' }),
+    content('c-binned', { media: media(AT) }),
+    content('c-inside', { media: media(AT) }),
+  ]
+  const every = ['late', 'early', 'tie-b', 'tie-a', 'plain', 'binned', 'inside', 'gone', 'dir']
+
+  test('the live untrashed files, by takenAt then id, a file without media by createdAt', () => {
+    const library = viewOf(nodes, contents, [album(null, every)])
+    expect(albumItems(library, 'a1').map(node => node.id)).toEqual(['plain', 'early', 'tie-a', 'tie-b', 'late'])
+  })
+
+  test('a missing album has no items', () => {
+    expect(albumItems(viewOf(nodes, contents), 'a1')).toEqual([])
+  })
+
+  test.for([
+    ['the chosen cover while it is an item', 'late', every, 'late'],
+    ['the first item when the cover is trashed', 'binned', every, 'plain'],
+    ['the first item when the cover is gone', 'gone', every, 'plain'],
+    ['the first item when the cover is no longer in the album', 'late', ['early', 'tie-a'], 'early'],
+    ['the first item with no cover', null, every, 'plain'],
+    ['nothing for an album with no live item', 'binned', ['binned', 'gone'], null],
+  ] as const)('the cover: %s', ([, cover, items, expected]) => {
+    const value = album(cover, [...items])
+    expect(albumCover(viewOf(nodes, contents, [value]), value)?.id ?? null).toBe(expected)
+  })
+})
+
+describe('searchPhotos', () => {
+  const library = viewOf(
+    [file('beach', 'Beach Day.JPG'), file('city', 'city.jpg'), file('night', 'night.png')],
+    [
+      content('c-beach', { media: media(Date.UTC(2023, 7, 14, 10), { zone: 0, camera: 'FUJIFILM X100V' }) }),
+      content('c-city', { media: media(Date.UTC(2024, 4, 6, 10), { zone: 0, camera: 'Apple iPhone 15' }) }),
+      content('c-night', { media: media(Date.UTC(2024, 4, 31, 23, 30)) }),
+    ],
+  )
+  const items = timeline(library)
+
+  test.for([
+    ['an empty query keeps all', '', ['night', 'city', 'beach']],
+    ['spaces alone keep all', '   ', ['night', 'city', 'beach']],
+    ['a name, in any case', 'beach', ['beach']],
+    ['part of a name', 'IT', ['city']],
+    ['a camera, in any case', 'iphone', ['city']],
+    ['part of a camera', 'fuji', ['beach']],
+    ['a year', '2024', ['night', 'city']],
+    ['a month of a year', '2023-08', ['beach']],
+    ['a day', '2024-05-06', ['city']],
+    ['a day nothing was taken on', '2024-05-07', []],
+    ['a month name', 'august', ['beach']],
+    ['a short month name', 'MAY', ['night', 'city']],
+    ['every token must match', 'may iphone', ['city']],
+    ['a token nothing matches', 'may canon', []],
+    ['a day in the device zone for a photo with no zone', '2024-06-01', []],
+  ] as const)('%s', ([, query, expected]) => {
+    expect(ids(searchPhotos(items, query, 0))).toEqual(expected)
+  })
+
+  test('the device zone moves the day of a photo with no zone', () => {
+    expect(ids(searchPhotos(items, '2024-06-01', 60))).toEqual(['night'])
+    expect(ids(searchPhotos(items, 'june', 60))).toEqual(['night'])
+  })
+})
+
+describe('packsInUse', () => {
+  const thumbs = (pack: string, frames: string[] = []) => ({
+    grid: { pack, offset: 0, length: 1 },
+    tint: '#000000',
+    ...(frames.length > 0 ? { seek: { every: 1_000, frames: frames.map(each => ({ pack: each, offset: 0, length: 1 })) } } : {}),
+  })
+
+  test('the packs named by the thumbs of a content some file references, trashed or not', () => {
+    const library = viewOf(
+      [file('live', 'a.jpg'), file('binned', 'b.jpg', null, { trashedAt: 1 }), file('video', 'c.mp4')],
+      [
+        content('c-live', { thumbs: thumbs('p1') }),
+        content('c-binned', { thumbs: thumbs('p2') }),
+        content('c-video', { thumbs: thumbs('p1', ['p3', 'p4']) }),
+        content('c-orphan', { thumbs: thumbs('p5') }),
+        content('p1', { mime: PACK_MIME }),
+      ],
+    )
+    expect([...packsInUse(library)].sort()).toEqual(['p1', 'p2', 'p3', 'p4'])
+  })
+})

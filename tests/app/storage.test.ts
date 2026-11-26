@@ -7,7 +7,7 @@ import { describe, expect, test } from 'vite-plus/test'
 
 import { createStorage } from '../../src/app/storage'
 import { createMemoryLocalHandles } from '../../src/backends/local-handles'
-import { FKN_BACKEND } from '../../src/domain/types'
+import { FKN_BACKEND, PACK_MIME } from '../../src/domain/types'
 import { ACCOUNT, KEY } from '../library/helpers'
 import { dav, pathsOf, replicaOn, storageWorld } from '../transfer/storage-rig'
 
@@ -53,6 +53,19 @@ describe('remove', () => {
     await d.library.commit([{ e: 'file', id: 'f4', g: 'trash', v: 5 }])
     await expect(d.storage.remove(id)).rejects.toMatchObject({ count: 2 })
     expect(d.library.view().backends.has(id)).toBe(true)
+  })
+
+  test('a pack that exists only there does not hold the storage back', async () => {
+    const { d } = await setup()
+    const id = await d.storage.add(dav('Box', true))
+    await d.addFile('f1', 'a.png', 'one', [id, FKN_BACKEND])
+    await d.library.commit([
+      { e: 'content', id: 'pack1', g: 'blob', v: { size: 2, mime: PACK_MIME, key: KEY } },
+      { e: 'content', id: 'pack1', g: 'replica', k: id, v: { locator: 'objects/p', encrypted: true, storedSize: 2 } },
+      { e: 'content', id: 'c-f1', g: 'thumbs', v: { grid: { pack: 'pack1', offset: 0, length: 2 }, tint: '#000000' } },
+    ])
+    await d.storage.remove(id)
+    expect(d.library.view().backends.has(id)).toBe(false)
   })
 
   test('forgets the storage and its copies in one commit and leaves the remote objects', async () => {

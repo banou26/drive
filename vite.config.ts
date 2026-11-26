@@ -206,8 +206,8 @@ export default defineConfig(() => {
           rules: {
             'no-restricted-imports': restrictedImports([
               {
-                group: ['*', '!./**', '!../backends/**', '!../library/**', '!../domain/**', '!../platform/port', '!../sw/protocol'],
-                message: 'src/transfer imports only src/transfer, src/backends, src/library, src/domain, src/platform/port and src/sw/protocol.',
+                group: ['*', '!./**', '!../backends/**', '!../library/**', '!../domain/**', '!../media/**', '!../platform/port', '!../sw/protocol'],
+                message: 'src/transfer imports only src/transfer, src/backends, src/library, src/domain, src/media, src/platform/port and src/sw/protocol.',
               },
             ]),
           },
@@ -217,8 +217,8 @@ export default defineConfig(() => {
           rules: {
             'no-restricted-imports': restrictedImports([
               {
-                group: ['*', '!./**', '!../transfer/**', '!../backends/**', '!../library/**', '!../domain/**', '!../platform/port', '!../site'],
-                message: 'src/app imports only src/app, src/transfer, src/backends, src/library, src/domain, src/platform/port and src/site.',
+                group: ['*', '!./**', '!../transfer/**', '!../backends/**', '!../library/**', '!../domain/**', '!../media/**', '!../platform/port', '!../site'],
+                message: 'src/app imports only src/app, src/transfer, src/backends, src/library, src/domain, src/media, src/platform/port and src/site.',
               },
             ]),
           },
@@ -228,6 +228,14 @@ export default defineConfig(() => {
           rules: {
             'no-restricted-imports': restrictedImports([
               { group: ['*', '!./**'], message: 'src/crypto imports only src/crypto.' },
+            ]),
+          },
+        },
+        {
+          files: ['src/media/**'],
+          rules: {
+            'no-restricted-imports': restrictedImports([
+              { group: ['*', '!./**', '!../domain/**'], message: 'src/media imports only src/media and src/domain.' },
             ]),
           },
         },

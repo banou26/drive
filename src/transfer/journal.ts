@@ -2,6 +2,7 @@ import type { Id } from '../domain/types'
 import type { UploadJob } from './job'
 
 import { done, openDeviceDb, request } from '../backends/device-db'
+import { transition } from './job'
 
 export type StoredJob = { job: UploadJob, handle?: FileSystemFileHandle }
 
@@ -78,4 +79,25 @@ export const fileOf = async (handle: FileSystemFileHandle, job: UploadJob): Prom
   } catch {
     return null
   }
+}
+
+/**
+ * The journal's jobs this tab takes over, adopted: its own and those of tabs that are gone, but none `skip` names. A
+ * queued one comes with its file when its handle still gives that file, else it needs its file again.
+ */
+export const takeOver = async (
+  journal: JobStore,
+  tabId: string,
+  alive: (tabId: string) => Promise<boolean>,
+  skip: (id: Id) => boolean,
+): Promise<Array<StoredJob & { file?: File }>> => {
+  const taken: Array<StoredJob & { file?: File }> = []
+  for (const { job, handle } of await journal.all()) {
+    if (skip(job.id) || (job.owner !== tabId && await alive(job.owner))) continue
+    const adopted = transition(job, { type: 'adopt', owner: tabId })
+    const file = adopted.phase === 'queued' && handle ? await fileOf(handle, adopted) : null
+    const next = adopted.phase === 'queued' && !file ? transition(adopted, { type: 'lost' }) : adopted
+    taken.push({ job: next, ...(handle ? { handle } : {}), ...(file ? { file } : {}) })
+  }
+  return taken
 }

@@ -1,13 +1,15 @@
 import type { LocalHandles } from '../backends/local-handles'
 import type { Backend, ByteSource } from '../backends/port'
-import type { Id } from '../domain/types'
+import type { Id, PackSlice } from '../domain/types'
 import type { Channel, Library, Locks } from '../library/library'
+import type { MediaTools } from '../media/tools'
 import type { AccountInfo, Platform, Quota } from '../platform/port'
 import type { DownloadParts, Save } from '../transfer/download'
 import type { JobStore } from '../transfer/journal'
 import type { Reconciler } from '../transfer/reconcile'
 import type { Presence, Uploads } from '../transfer/uploads'
 import type { Actions } from './actions'
+import type { Albums } from './albums'
 import type { StorageCommands } from './storage'
 
 import { createMemoryLocalHandles } from '../backends/local-handles'
@@ -17,13 +19,16 @@ import { trashRoots } from '../domain/tree'
 import { isFile } from '../domain/types'
 import { createLibrary } from '../library/library'
 import { platformError } from '../platform/port'
+import { createBackfill } from '../transfer/backfill'
 import { collect } from '../transfer/collect'
 import { downloadFile, downloadSelection } from '../transfer/download'
+import { createPackReader, createPackWriter } from '../transfer/packs'
 import { purge, sweepTrash } from '../transfer/purge'
 import { createReconciler } from '../transfer/reconcile'
 import { prepareShare, stopSharing } from '../transfer/reshare'
 import { createUploads } from '../transfer/uploads'
 import { createActions } from './actions'
+import { createAlbums } from './albums'
 import { createStorage } from './storage'
 
 export type QuotaStore = { subscribe: (listener: () => void) => () => void, get: () => Quota | null, refresh: () => Promise<void> }
@@ -39,6 +44,9 @@ export type Session = {
   storage: StorageCommands
   quota: QuotaStore
   actions: Actions
+  albums: Albums
+  /** The bytes of one small picture. */
+  thumb: (slice: PackSlice, signal?: AbortSignal) => Promise<Uint8Array>
   download: { file: (id: Id) => Promise<void>, selection: (ids: readonly Id[]) => Promise<void> }
   /** Ranged reads of a file's content. */
   open: (id: Id) => Promise<ByteSource>
@@ -59,6 +67,8 @@ export type SessionOptions = {
   locks?: Locks
   presence: Presence
   jobs: (libraryId: string) => JobStore
+  /** Hashing, media and pictures, off the page. The session closes them. */
+  media: MediaTools
   /** The local folders chosen on this device, in memory by default. */
   handles?: (libraryId: string) => LocalHandles
   /** Milliseconds from the first ready sync to the first collection, 60 s by default. */
@@ -130,6 +140,7 @@ export const createSession = (options: SessionOptions): Session => {
   const quota = createQuota(platform.files)
   const journal = deferredJournal(whenKnown(library, options.jobs))
   const refresh = () => quota.refresh().catch(() => {})
+  const packs = createPackWriter({ parts: { library, backends } })
   const uploads = createUploads({
     library,
     backends,
@@ -138,12 +149,23 @@ export const createSession = (options: SessionOptions): Session => {
     presence: options.presence,
     quota: quota.get,
     refreshQuota: refresh,
+    media: options.media,
+    packs,
     now,
   })
   const parts: DownloadParts = { library, backends, save: options.save, health }
   const reconciler = createReconciler({ parts, locks: options.locks, now, health })
   const storage = createStorage(parts, { relay: platform.relay, handles, changed: reconciler.kick })
   const actions = createActions(library, { now })
+  const albums = createAlbums(library, { now })
+  const thumbs = createPackReader({ parts, health })
+  const backfill = createBackfill({ parts, media: options.media, packs, locks: options.locks, health })
+  let uploading = false
+  const stopUploads = uploads.subscribe(() => {
+    const busy = uploads.busy()
+    if (uploading && !busy) backfill.kick()
+    uploading = busy
+  })
   let collecting: ReturnType<typeof setTimeout> | undefined
   let started = false
   let seen = library.view()
@@ -156,6 +178,7 @@ export const createSession = (options: SessionOptions): Session => {
     if (started || library.status() !== 'ready') return
     started = true
     reconciler.kick()
+    backfill.kick()
     void uploads.recover()
     void sweepTrash(parts, now()).catch(() => {})
     void refresh()
@@ -171,6 +194,8 @@ export const createSession = (options: SessionOptions): Session => {
     storage,
     quota,
     actions,
+    albums,
+    thumb: thumbs.read,
     download: { file: id => downloadFile(parts, id), selection: ids => downloadSelection(parts, ids) },
     open: id => {
       const view = library.view()
@@ -185,7 +210,11 @@ export const createSession = (options: SessionOptions): Session => {
     close: () => {
       clearTimeout(collecting)
       stop()
+      stopUploads()
       uploads.close()
+      backfill.close()
+      packs.close()
+      options.media.close()
       reconciler.close()
       library.close()
     },

@@ -21,6 +21,8 @@ export type UploadJob = {
   attempts: number
   error: PlatformErrorCode | null
   stored: Stored | null
+  /** Set when it ended without adding anything: the same bytes under the same name were already in its folder. */
+  duplicate?: true
 }
 
 export type JobEvent =
@@ -28,6 +30,7 @@ export type JobEvent =
   | { type: 'progress', loaded: number }
   | { type: 'stored', stored: Stored }
   | { type: 'committed' }
+  | { type: 'linked', duplicate: boolean }
   | { type: 'failed', code: PlatformErrorCode }
   | { type: 'held' }
   | { type: 'cancel' }
@@ -52,6 +55,9 @@ const next = (job: UploadJob, event: JobEvent): Partial<UploadJob> | null => {
       return phase === 'uploading' ? { phase: 'stored', stored: event.stored, loaded: job.size } : null
     case 'committed':
       return phase === 'stored' ? { phase: 'done' } : null
+    case 'linked':
+      if (phase !== 'queued' && phase !== 'uploading') return null
+      return event.duplicate ? { phase: 'done', loaded: job.size, duplicate: true } : { phase: 'done', loaded: job.size }
     case 'failed':
       if (phase !== 'uploading') return null
       return job.attempts < MAX_ATTEMPTS

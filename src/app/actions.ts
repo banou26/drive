@@ -2,8 +2,11 @@ import type { Draft } from '../domain/ops'
 import type { Id, LibraryView, Node } from '../domain/types'
 import type { Library } from '../library/library'
 
+import { validName } from '../domain/name'
 import { isTrashed, parentOf, subtreeOf } from '../domain/tree'
 import { FKN_BACKEND, isFile } from '../domain/types'
+
+export { validName }
 
 export type Actions = {
   createFolder: (parentId: Id | null, name: string) => Promise<Id>
@@ -14,20 +17,6 @@ export type Actions = {
   restore: (ids: readonly Id[]) => Promise<void>
   /** Marks a file shared, once. Refused for a folder or a file with no FKN copy, the only copy a link can reach. */
   share: (id: Id) => Promise<void>
-}
-
-const MAX_NAME = 255
-
-const isControl = (char: string) => {
-  const code = char.charCodeAt(0)
-  return code < 0x20 || (code >= 0x7F && code <= 0x9F)
-}
-
-/** The trimmed name when it can name a node: 1 to 255 characters, no `/` and no control character. Else `null`. */
-export const validName = (name: string): string | null => {
-  const trimmed = name.trim()
-  if (trimmed.length === 0 || trimmed.length > MAX_NAME || trimmed.includes('/')) return null
-  return Array.from(trimmed).some(isControl) ? null : trimmed
 }
 
 const entity = (node: Node) => (isFile(node) ? 'file' : 'folder')

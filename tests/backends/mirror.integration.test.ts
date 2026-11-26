@@ -18,6 +18,7 @@ import { createReconciler } from '../../src/transfer/reconcile'
 import { createUploads } from '../../src/transfer/uploads'
 import { world } from '../library/helpers'
 import { file, nobody, phases, picked, until } from '../transfer/helpers'
+import { fakeMedia } from '../media/fake'
 
 const required = (name: string) => {
   const value = process.env[name]
@@ -70,6 +71,7 @@ const setup = async ({ entry, raw }: { entry: BackendEntry, raw: RawStore }) => 
   } })
   const uploads = createUploads({
     library, backends, journal: createMemoryJobStore(), tabId: 'tab-a', presence: nobody, quota: () => null, refreshQuota: async () => {},
+    media: fakeMedia(),
   })
   closers.push(reconciler.close, uploads.close)
   const pass = async () => {

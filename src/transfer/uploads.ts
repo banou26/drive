@@ -1,61 +1,19 @@
 import type { Backend, Stored } from '../backends/port'
 import type { Id } from '../domain/types'
-import type { Library } from '../library/library'
-import type { Quota } from '../platform/port'
 import type { JobEvent, UploadJob } from './job'
-import type { JobStore } from './journal'
-import type { Committable, Picked } from './plan'
+import type { Committable } from './plan'
+import type { Pause, Uploads, UploadsOptions, UploadsView } from './upload-types'
 
 import { sealedSize } from '../backends/fkn'
 import { FKN_BACKEND } from '../domain/types'
 import { errorCode } from '../platform/port'
+import { createFactFinder } from './facts'
 import { transition } from './job'
-import { fileOf } from './journal'
-import { creation, placeOfJob, planAdd } from './plan'
+import { takeOver } from './journal'
+import { creation, linking, mayRepeat, placeOfJob, planAdd, repeatOf } from './plan'
 import { targetsOf } from './policy'
 
-export type { Picked } from './plan'
-
-export type Pause = 'quota' | 'rate' | 'object-cap' | null
-
-export type UploadsView = { jobs: readonly UploadJob[], pause: Pause }
-
-/** Which tabs are open: `hold` marks this one alive until it closes. */
-export type Presence = { hold: (tabId: string) => void, alive: (tabId: string) => Promise<boolean> }
-
-export type Uploads = {
-  subscribe: (listener: () => void) => () => void
-  /** The same object until something changes. */
-  view: () => UploadsView
-  add: (picked: readonly Picked[], parentId: Id | null) => Promise<void>
-  cancel: (id: Id) => void
-  retry: (id: Id) => void
-  /** Clears a pause. */
-  resume: () => void
-  /** Gives sources to `needs-file` jobs, matched by name, size and modification time. */
-  provide: (picked: readonly Picked[]) => void
-  clearFinished: () => void
-  /** Whether this tab has queued, uploading or stored jobs. */
-  busy: () => boolean
-  /** Takes over the journal's jobs of tabs that are gone. Called once, when the library is ready. */
-  recover: () => Promise<void>
-  close: () => void
-}
-
-export type UploadsOptions = {
-  library: Library
-  /** The backends the library's current view names. Uploads go to its primary. */
-  backends: () => ReadonlyMap<string, Backend>
-  journal: JobStore
-  tabId: string
-  presence: Presence
-  /** The last known quota, `null` before the first read. */
-  quota: () => Quota | null
-  refreshQuota: () => Promise<void>
-  now?: () => number
-  newId?: () => Id
-  schedule?: (run: () => void, ms: number) => () => void
-}
+export type { Pause, Picked, Presence, Uploads, UploadsOptions, UploadsView } from './upload-types'
 
 const PARALLEL = 3
 // Room kept free for the small writes that record deletions.
@@ -75,6 +33,11 @@ export const createUploads = (options: UploadsOptions): Uploads => {
   const now = options.now ?? Date.now
   const newId = options.newId ?? (() => crypto.randomUUID())
   const schedule = options.schedule ?? timeout
+  const facts = createFactFinder({
+    media: options.media,
+    packs: options.packs,
+    deviceZone: options.deviceZone ?? (() => -new Date(now()).getTimezoneOffset()),
+  })
   const listeners = new Set<() => void>()
   const sources = new Map<Id, Blob>()
   const handles = new Map<Id, FileSystemFileHandle>()
@@ -135,15 +98,21 @@ export const createUploads = (options: UploadsOptions): Uploads => {
   }
 
   const commit = async (job: Committable) => {
+    const known = await facts.known(job.id)
+    if (closed || find(job.id)?.phase !== 'stored') return
     committing.add(job.id)
     try {
-      await library.commit(creation(job, library.view()))
+      await library.commit(creation(job, library.view(), known))
     } catch {
       return
     } finally {
       committing.delete(job.id)
     }
-    if (apply(job.id, { type: 'committed' })) void options.refreshQuota().catch(() => {})
+    facts.forget(job.id)
+    if (!apply(job.id, { type: 'committed' })) return
+    void options.refreshQuota().catch(() => {})
+    const source = sources.get(job.id)
+    if (known.media?.kind === 'image' && source) facts.thumbnail(job.contentId, source)
   }
 
   const uploaded = async (id: Id, stored: Stored) => {
@@ -161,10 +130,15 @@ export const createUploads = (options: UploadsOptions): Uploads => {
     setPause(code as Exclude<Pause, null>)
   }
 
-  const start = (job: UploadJob, source: Blob, backend: Backend) => {
-    const abort = new AbortController()
-    flights.set(job.id, { abort, backendId: backend.id })
-    apply(job.id, { type: 'start' })
+  const link = async (job: UploadJob, contentId: Id, duplicate: boolean) => {
+    if (!duplicate) await library.commit(linking(job, library.view(), contentId)).catch(() => {})
+    flights.delete(job.id)
+    facts.forget(job.id)
+    if (!closed) apply(job.id, { type: 'linked', duplicate })
+    pump()
+  }
+
+  const put = (job: UploadJob, source: Blob, backend: Backend, abort: AbortController) => {
     const onProgress = (loaded: number) => {
       const before = find(job.id)
       const next = before && transition(before, { type: 'progress', loaded })
@@ -185,6 +159,24 @@ export const createUploads = (options: UploadsOptions): Uploads => {
         pump()
       },
     )
+  }
+
+  // The same bytes may be stored already: then the hash decides, before anything is stored, whether to store at all.
+  const start = (job: UploadJob, source: Blob, backend: Backend) => {
+    const abort = new AbortController()
+    flights.set(job.id, { abort, backendId: backend.id })
+    apply(job.id, { type: 'start' })
+    const known = facts.of(job, source)
+    if (!mayRepeat(library.view(), job.size)) return put(job, source, backend, abort)
+    void known.then(({ sha256 }) => {
+      if (abort.signal.aborted || closed) {
+        flights.delete(job.id)
+        return pump()
+      }
+      const repeat = sha256 ? repeatOf(library.view(), job, sha256) : null
+      if (repeat) void link(job, repeat.contentId, repeat.duplicate)
+      else put(job, source, backend, abort)
+    })
   }
 
   const pump = () => {
@@ -215,6 +207,7 @@ export const createUploads = (options: UploadsOptions): Uploads => {
     const job = find(id)
     if (!job || !apply(id, { type: 'cancel' })) return
     flights.get(id)?.abort.abort()
+    facts.forget(id)
     sources.delete(id)
     handles.delete(id)
     const stored = job.phase === 'stored' ? job.stored : null
@@ -234,25 +227,17 @@ export const createUploads = (options: UploadsOptions): Uploads => {
   }
 
   const recover = async () => {
-    const recovered: UploadJob[] = []
-    for (const { job, handle } of await journal.all()) {
-      if (closed || find(job.id)) continue
-      if (job.owner !== tabId && await options.presence.alive(job.owner)) continue
-      let adopted = transition(job, { type: 'adopt', owner: tabId })
-      if (adopted.phase === 'done' || adopted.phase === 'cancelled') {
-        void save(adopted)
-        continue
-      }
-      if (handle) handles.set(job.id, handle)
-      if (adopted.phase === 'queued') {
-        const file = handle ? await fileOf(handle, adopted) : null
-        if (file) sources.set(job.id, file)
-        else adopted = transition(adopted, { type: 'lost' })
-      }
-      void save(adopted)
-      recovered.push(adopted)
-    }
+    const taken = await takeOver(journal, tabId, options.presence.alive, id => closed || find(id) !== undefined)
     if (closed) return
+    const recovered: UploadJob[] = []
+    for (const { job, handle, file } of taken) {
+      if (job.phase !== 'done' && job.phase !== 'cancelled') {
+        if (handle) handles.set(job.id, handle)
+        if (file) sources.set(job.id, file)
+        recovered.push(job)
+      }
+      void save(job)
+    }
     insert(recovered)
     for (const job of recovered) {
       if (job.phase === 'stored' && job.stored) void commit({ ...job, stored: job.stored })
@@ -305,6 +290,7 @@ export const createUploads = (options: UploadsOptions): Uploads => {
     close: () => {
       closed = true
       for (const flight of flights.values()) flight.abort.abort()
+      facts.close()
       rateTimer?.()
       progressTimer?.()
       listeners.clear()

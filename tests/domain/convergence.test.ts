@@ -48,8 +48,29 @@ const nodeDraft = (random: Random): Draft => {
   return { e, id, g: g as 'trash', v: random() < 0.3 ? null : small }
 }
 
+const ALBUM_IDS = ['a0', 'a1']
+
+const photoDraft = (random: Random, id: string): Draft => {
+  const small = Math.floor(random() * 4)
+  if (random() < 0.5) {
+    return { e: 'content', id, g: 'media', v: { kind: pick(random, ['image', 'video'] as const), takenAt: small, width: small, height: 1, ...(random() < 0.5 ? { zone: small * 60 } : {}) } }
+  }
+  const slice = { pack: pick(random, CONTENT_IDS), offset: small, length: 1 }
+  return { e: 'content', id, g: 'thumbs', v: random() < 0.3 ? null : { grid: slice, tint: `#00000${small}` } }
+}
+
+const albumDraft = (random: Random): Draft => {
+  const id = pick(random, ALBUM_IDS)
+  const roll = random()
+  if (roll < 0.1) return { e: 'album', id, g: 'dead', v: true }
+  if (roll < 0.35) return { e: 'album', id, g: 'info', v: { name: `album${Math.floor(random() * 3)}`, createdAt: Math.floor(random() * 4) } }
+  if (roll < 0.5) return { e: 'album', id, g: 'cover', v: random() < 0.3 ? null : pick(random, NODE_IDS) }
+  return { e: 'album', id, g: 'item', k: pick(random, NODE_IDS), v: random() < 0.3 ? null : Math.floor(random() * 4) }
+}
+
 const contentDraft = (random: Random): Draft => {
   const id = pick(random, CONTENT_IDS)
+  if (random() < 0.25) return photoDraft(random, id)
   if (random() < 0.4) return { e: 'content', id, g: 'blob', v: { size: Math.floor(random() * 9), mime: 'a/b', key: KEY } }
   const v = random() < 0.3 ? null : { locator: `l${Math.floor(random() * 4)}`, encrypted: random() < 0.5, storedSize: 1, ...(random() < 0.3 ? { key: KEY } : {}) }
   return { e: 'content', id, g: 'replica', k: pick(random, BACKENDS), v }
@@ -72,6 +93,7 @@ const randomDraft = (random: Random): Draft => {
     return { e, id: pick(random, e === 'content' ? CONTENT_IDS : NODE_IDS), g: 'dead', v: true }
   }
   if (roll < 0.14) return storageDraft(random)
+  if (roll < 0.2) return albumDraft(random)
   return roll < 0.3 ? contentDraft(random) : nodeDraft(random)
 }
 
@@ -117,7 +139,7 @@ const deliveries = (random: Random, ops: readonly Op[]): Op[][] => {
 
 const byKey = <T>(map: ReadonlyMap<string, T>) => [...map.entries()].sort(([a], [b]) => (a < b ? -1 : 1))
 const plain = (view: LibraryView) =>
-  ({ nodes: byKey(view.nodes), contents: byKey(view.contents), backends: byKey(view.backends), storage: view.storage })
+  ({ nodes: byKey(view.nodes), contents: byKey(view.contents), backends: byKey(view.backends), albums: byKey(view.albums), storage: view.storage })
 const effective = (view: LibraryView) => [...view.nodes.keys()].sort().map(id => [id, parentOf(view, id)])
 
 const reachesRoot = (view: LibraryView) =>

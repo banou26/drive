@@ -9,6 +9,7 @@ import { FKN_BACKEND, isFile } from '../domain/types'
 import { createMemoryLocalHandles } from '../backends/local-handles'
 import { testBackend } from '../backends/registry'
 import { pool } from '../library/sync'
+import { isPack } from '../domain/photos'
 import { liveContents, targetsOf } from '../transfer/policy'
 
 export type { TestResult }
@@ -85,8 +86,9 @@ export const createStorage = (parts: Parts, deps: {
       const view = library.view()
       if (!view.backends.has(id)) return refuse('That storage is gone.')
       if (view.storage.primary === id) return refuse('The default storage cannot be removed.')
+      // A pack that exists only there does not hold the storage back: its pictures are made again from the photos.
       const sole = liveContents(view).filter(content =>
-        content.replicas.length > 0 && content.replicas.every(replica => replica.backendId === id)).length
+        !isPack(content) && content.replicas.length > 0 && content.replicas.every(replica => replica.backendId === id)).length
       if (sole > 0) return refuse(`${sole} ${sole === 1 ? 'file exists' : 'files exist'} only on this storage.`, { count: sole })
       return library.commit([
         { e: 'backend', id, g: 'dead', v: true },

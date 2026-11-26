@@ -40,6 +40,8 @@ test('the scan sees the imports it checks', () => {
   expect(show(edges)).toContain('src/transfer/journal.ts -> ../backends/device-db')
   expect(show(edges)).toContain('src/ui/files/files-page.tsx -> ../../domain/types')
   expect(show(edges)).toContain('src/ui/files/pick.ts -> @banou/ponyfill')
+  expect(show(edges)).toContain('src/media/describe.ts -> ../domain/sniff')
+  expect(show(edges)).toContain('src/media/media-worker.ts -> ./describe')
 })
 
 test('@fkn/lib is imported only by src/platform/fkn.ts', () => {
@@ -75,6 +77,10 @@ test('src/library imports only src/library, src/domain and src/platform/port', (
   expect(leaving('src/library', ['src/library', 'src/domain'], ['src/platform/port'])).toEqual([])
 })
 
+test('src/media imports only src/media and src/domain', () => {
+  expect(leaving('src/media', ['src/media', 'src/domain'], [])).toEqual([])
+})
+
 test('src/site.ts imports nothing', () => {
   expect(show(edges.filter(edge => edge.file === 'src/site.ts'))).toEqual([])
 })
@@ -90,18 +96,18 @@ test('outside src/platform, only src/backends/relay-read.ts calls the relay, and
   expect(calls).toEqual(['src/backends/raw/http.ts: globalThis.fetch(', 'src/backends/relay-read.ts: allowed.fetch('])
 })
 
-test('src/transfer imports only src/transfer, src/backends, src/library, src/domain, src/platform/port and src/sw/protocol', () => {
+test('src/transfer imports only src/transfer, src/backends, src/library, src/domain, src/media, src/platform/port and src/sw/protocol', () => {
   expect(leaving(
     'src/transfer',
-    ['src/transfer', 'src/backends', 'src/library', 'src/domain'],
+    ['src/transfer', 'src/backends', 'src/library', 'src/domain', 'src/media'],
     ['src/platform/port', 'src/sw/protocol'],
   )).toEqual([])
 })
 
-test('src/app imports only src/app, src/transfer, src/backends, src/library, src/domain, src/platform/port and src/site', () => {
+test('src/app imports only src/app, src/transfer, src/backends, src/library, src/domain, src/media, src/platform/port and src/site', () => {
   expect(leaving(
     'src/app',
-    ['src/app', 'src/transfer', 'src/backends', 'src/library', 'src/domain'],
+    ['src/app', 'src/transfer', 'src/backends', 'src/library', 'src/domain', 'src/media'],
     ['src/platform/port', 'src/site'],
   )).toEqual([])
 })

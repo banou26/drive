@@ -1,6 +1,6 @@
 import type { Registers } from './merge'
 import type { Entity, Op } from './ops'
-import type { BackendEntry, Content, Id, LibraryView, Node, Replica, StorageSettings } from './types'
+import type { Album, BackendEntry, Content, Id, LibraryView, Node, Replica, StorageSettings } from './types'
 
 import { registersOf } from './merge'
 import { entityKey, registerKey, SETTINGS_ID } from './ops'
@@ -9,7 +9,7 @@ import { DEFAULT_STORAGE, FKN_BACKEND } from './types'
 type ValueOf<G extends Op['g']> = Extract<Op, { g: G }>['v']
 
 export const emptyView = (): LibraryView =>
-  ({ rev: 0, nodes: new Map(), contents: new Map(), backends: new Map(), storage: DEFAULT_STORAGE })
+  ({ rev: 0, nodes: new Map(), contents: new Map(), backends: new Map(), albums: new Map(), storage: DEFAULT_STORAGE })
 
 const read = <G extends Op['g']>(registers: Registers, e: Entity, id: Id, g: G): ValueOf<G> | undefined =>
   registers.live.get(registerKey({ e, id, g }))?.v as ValueOf<G> | undefined
@@ -47,7 +47,20 @@ const contentOf = (registers: Registers, id: Id): Content | undefined => {
     .flatMap(op => (op.g === 'replica' && op.v ? [{ backendId: op.k, ...op.v }] : []))
     .sort(byBackend)
   const { size, mime, key, sha256 } = blob
-  return { id, size, mime, key, ...(sha256 === undefined ? {} : { sha256 }), replicas }
+  const media = read(registers, 'content', id, 'media')
+  const thumbs = read(registers, 'content', id, 'thumbs')
+  return {
+    id, size, mime, key, ...(sha256 === undefined ? {} : { sha256 }), replicas, ...(media ? { media } : {}), ...(thumbs ? { thumbs } : {}),
+  }
+}
+
+const albumOf = (registers: Registers, id: Id): Album | undefined => {
+  const info = read(registers, 'album', id, 'info')
+  if (!info) return undefined
+  const items = new Map(registersOf(registers, entityKey({ e: 'album', id }))
+    .flatMap(op => (op.g === 'item' && op.v !== null ? [[op.k, op.v] as const] : []))
+    .sort(([a], [b]) => (a < b ? -1 : 1)))
+  return { id, name: info.name, createdAt: info.createdAt, cover: read(registers, 'album', id, 'cover') ?? null, items }
 }
 
 const backendOf = (registers: Registers, id: Id): BackendEntry | undefined => {
@@ -75,23 +88,26 @@ export const project = (previous: LibraryView, registers: Registers, touched: It
   let nodes: Map<Id, Node> | null = null
   let contents: Map<Id, Content> | null = null
   let backends: Map<Id, BackendEntry> | null = null
+  let albums: Map<Id, Album> | null = null
   let settings = false
   for (const key of touched) {
     const [e, id = ''] = key.split('\0')
     if (e === 'content') contents = update(previous.contents, contents, id, contentOf(registers, id))
     else if (e === 'backend') backends = update(previous.backends, backends, id, backendOf(registers, id))
+    else if (e === 'album') albums = update(previous.albums, albums, id, albumOf(registers, id))
     else if (e === 'settings') settings = true
     // A folder and a file sharing one id read as the folder, so every device draws the same node.
     else nodes = update(previous.nodes, nodes, id, nodeOf(registers, 'folder', id) ?? nodeOf(registers, 'file', id))
   }
   const storage = backends || settings ? storageOf(registers, backends ?? previous.backends) : previous.storage
   const storageChanged = !sameStorage(storage, previous.storage)
-  if (!nodes && !contents && !backends && !storageChanged) return previous
+  if (!nodes && !contents && !backends && !albums && !storageChanged) return previous
   return {
     rev: previous.rev + 1,
     nodes: nodes ?? previous.nodes,
     contents: contents ?? previous.contents,
     backends: backends ?? previous.backends,
+    albums: albums ?? previous.albums,
     storage: storageChanged ? storage : previous.storage,
   }
 }

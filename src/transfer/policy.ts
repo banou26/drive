@@ -1,6 +1,7 @@
 import type { Backend, Place } from '../backends/port'
 import type { Content, FileNode, Id, LibraryView, Replica } from '../domain/types'
 
+import { isPack, packsOf } from '../domain/photos'
 import { isTrashed, pathOf } from '../domain/tree'
 import { FKN_BACKEND, isFile } from '../domain/types'
 
@@ -37,15 +38,44 @@ const placingFiles = (view: LibraryView): Map<Id, FileNode> => {
 const placeOfFile = (view: LibraryView, file: FileNode): Place =>
   ({ path: pathOf(view, file.id).map(node => node.name).join('/'), tag: file.id.slice(0, 8) })
 
-/** Where a readable copy of the content belongs, `null` when no untrashed file references it. */
-export const placeOf = (view: LibraryView, contentId: Id): Place | null => {
-  const file = placingFiles(view).get(contentId)
-  return file ? placeOfFile(view, file) : null
+/** Where a readable copy of a pack belongs. */
+export const placeOfPack = (packId: Id): Place => ({ path: `.drive/thumbs/${packId}`, tag: packId.slice(0, 8) })
+
+const referenced = new WeakMap<LibraryView, Set<Id>>()
+
+const referencedContents = (view: LibraryView): Set<Id> => {
+  const cached = referenced.get(view)
+  if (cached) return cached
+  const ids = new Set<Id>()
+  for (const node of view.nodes.values()) if (isFile(node)) ids.add(node.contentId)
+  referenced.set(view, ids)
+  return ids
 }
 
-/** The contents an untrashed file references. Only these get new copies or are moved. */
-export const liveContents = (view: LibraryView): Content[] =>
-  [...placingFiles(view).keys()].flatMap(id => view.contents.get(id) ?? [])
+const packOf = (view: LibraryView, id: Id): Content | undefined => {
+  const content = view.contents.get(id)
+  return content && isPack(content) && !referencedContents(view).has(id) ? content : undefined
+}
+
+/** Where a readable copy of the content belongs, `null` when no untrashed file references it and it is no pack. */
+export const placeOf = (view: LibraryView, contentId: Id): Place | null => {
+  const file = placingFiles(view).get(contentId)
+  if (file) return placeOfFile(view, file)
+  return packOf(view, contentId) ? placeOfPack(contentId) : null
+}
+
+const lives = new WeakMap<LibraryView, Content[]>()
+
+/** The contents an untrashed file references, and the packs their thumbs use. Only these get new copies or are moved. */
+export const liveContents = (view: LibraryView): Content[] => {
+  const cached = lives.get(view)
+  if (cached) return cached
+  const contents = [...placingFiles(view).keys()].flatMap(id => view.contents.get(id) ?? [])
+  const packs = new Set(contents.flatMap(packsOf))
+  const live = [...contents, ...[...packs].sort().flatMap(id => packOf(view, id) ?? [])]
+  lives.set(view, live)
+  return live
+}
 
 export const missingCopies = (view: LibraryView): MissingCopy[] => {
   const targets = targetsOf(view)
@@ -54,14 +84,11 @@ export const missingCopies = (view: LibraryView): MissingCopy[] => {
     .map(target => ({ content, target })))
 }
 
-export const misplacedCopies = (view: LibraryView, backends: ReadonlyMap<string, Backend>): MisplacedCopy[] => {
-  const files = placingFiles(view)
-  return liveContents(view).flatMap(content => {
-    const file = files.get(content.id)
-    if (!file) return []
-    const place = placeOfFile(view, file)
+export const misplacedCopies = (view: LibraryView, backends: ReadonlyMap<string, Backend>): MisplacedCopy[] =>
+  liveContents(view).flatMap(content => {
+    const place = placeOf(view, content.id)
+    if (!place) return []
     return content.replicas
       .filter(replica => backends.get(replica.backendId)?.inPlace?.(replica, place) === false)
       .map(replica => ({ content, replica, place }))
   })
-}

@@ -1,10 +1,11 @@
 import type { Place, Stored } from '../backends/port'
 import type { Draft } from '../domain/ops'
-import type { Id, LibraryView } from '../domain/types'
+import type { Id, LibraryView, Media, Replica } from '../domain/types'
 import type { UploadJob } from './job'
 
+import { isPack } from '../domain/photos'
 import { childrenOf, isTrashed, pathOf } from '../domain/tree'
-import { isFile } from '../domain/types'
+import { FKN_BACKEND, isFile } from '../domain/types'
 
 /** A file the person picked or dropped. `path` names the folders under the target that hold it, outermost first. */
 export type Picked = { file: File, handle?: FileSystemFileHandle, path: string[] }
@@ -82,16 +83,51 @@ export const placeOfJob = (view: LibraryView, job: UploadJob): Place => {
   return { path: [...folders, job.name].join('/'), tag: job.nodeId.slice(0, 8) }
 }
 
+const folderOf = (view: LibraryView, job: UploadJob) =>
+  (job.parentId !== null && liveFolder(view, job.parentId) ? job.parentId : null)
+
+const fileDrafts = (job: UploadJob, view: LibraryView, contentId: Id): Draft[] => [
+  { e: 'file', id: job.nodeId, g: 'born', v: job.addedAt },
+  { e: 'file', id: job.nodeId, g: 'name', v: job.name },
+  { e: 'file', id: job.nodeId, g: 'parent', v: folderOf(view, job) },
+  { e: 'file', id: job.nodeId, g: 'body', v: { contentId, modifiedAt: job.modifiedAt } },
+]
+
+/** What the upload learned about its file. Either may be missing. */
+export type Facts = { sha256: string | null, media: Media | null }
+
 /** The batch that makes an uploaded file visible. Its ids were fixed at add, so committing it again changes nothing. */
-export const creation = (job: Committable, view: LibraryView): Draft[] => {
+export const creation = (job: Committable, view: LibraryView, facts: Facts = { sha256: null, media: null }): Draft[] => {
   const { backendId, ...replica } = job.stored.replica
-  const parent = job.parentId !== null && liveFolder(view, job.parentId) ? job.parentId : null
+  const blob = { size: job.size, mime: job.mime, key: job.stored.key, ...(facts.sha256 ? { sha256: facts.sha256 } : {}) }
   return [
-    { e: 'content', id: job.contentId, g: 'blob', v: { size: job.size, mime: job.mime, key: job.stored.key } },
+    { e: 'content', id: job.contentId, g: 'blob', v: blob },
     { e: 'content', id: job.contentId, g: 'replica', k: backendId, v: replica },
-    { e: 'file', id: job.nodeId, g: 'born', v: job.addedAt },
-    { e: 'file', id: job.nodeId, g: 'name', v: job.name },
-    { e: 'file', id: job.nodeId, g: 'parent', v: parent },
-    { e: 'file', id: job.nodeId, g: 'body', v: { contentId: job.contentId, modifiedAt: job.modifiedAt } },
+    ...(facts.media ? [{ e: 'content', id: job.contentId, g: 'media', v: facts.media } as Draft] : []),
+    ...fileDrafts(job, view, job.contentId),
   ]
 }
+
+/** Whether some content could hold the same bytes as a file of `size`, so its hash is worth waiting for before storing. */
+export const mayRepeat = (view: LibraryView, size: number): boolean =>
+  [...view.contents.values()].some(content => !isPack(content) && content.size === size && content.sha256 !== undefined)
+
+/**
+ * The stored content with the same bytes, if any. `duplicate` when an untrashed file of the same name in the job's
+ * folder already references it, so the upload adds nothing.
+ */
+export const repeatOf = (view: LibraryView, job: UploadJob, sha256: string): { contentId: Id, duplicate: boolean } | null => {
+  // A copy in a folder on one device cannot be read from another, so it alone does not stand in for an upload.
+  const reachable = (replica: Replica) => replica.backendId === FKN_BACKEND || view.backends.get(replica.backendId)?.kind !== 'local'
+  const same = [...view.contents.values()]
+    .filter(content => !isPack(content) && content.size === job.size && content.sha256 === sha256 && content.replicas.some(reachable))
+    .map(content => content.id)
+    .sort()
+  if (same.length === 0) return null
+  const existing = childrenOf(view, folderOf(view, job))
+    .find(node => isFile(node) && node.name === job.name && same.includes(node.contentId) && node.trashedAt === null)
+  return existing && isFile(existing) ? { contentId: existing.contentId, duplicate: true } : { contentId: same[0] as Id, duplicate: false }
+}
+
+/** The batch that makes the job's file over a content already stored. */
+export const linking = (job: UploadJob, view: LibraryView, contentId: Id): Draft[] => fileDrafts(job, view, contentId)

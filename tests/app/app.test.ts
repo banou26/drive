@@ -9,6 +9,7 @@ import { createMemoryJobStore } from '../../src/transfer/journal'
 import { createFakePlatform } from '../fake/platform'
 import { createFakeServer } from '../fake/server'
 import { folder, until } from '../library/helpers'
+import { fakeMedia } from '../media/fake'
 
 const untilApp = (app: App, check: () => boolean) =>
   new Promise<void>(resolve => {
@@ -62,6 +63,7 @@ const setup = (account: string | null = 'alice') => {
     },
     collectDelay: 0,
     save: async () => {},
+    media: fakeMedia(),
   })
   const ready = async (previous: unknown = null) => {
     await untilApp(app, () => app.state().session !== null && app.state().session !== previous)

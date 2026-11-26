@@ -17,10 +17,11 @@ export const prepareShare = async (parts: Parts, fileId: Id, health?: Health): P
 }
 
 /**
- * Ends a file's share link. When FKN is not a target and another copy exists, the FKN copy is dropped with the link in
- * one commit. Otherwise, since a key cannot be taken back, the FKN copy is stored again under a fresh key of its own,
- * and the new copy and the unshared file are one commit, leaving the content's key for every other copy. Either way the
- * old copy is removed only once that commit is stored.
+ * Ends a file's share link. While another file of the same content is still shared, only the link ends: the copy and
+ * its key stay, since that other link uses them. Otherwise, when FKN is not a target and another copy exists, the FKN
+ * copy is dropped with the link in one commit. Otherwise, since a key cannot be taken back, the FKN copy is stored again
+ * under a fresh key of its own, and the new copy and the unshared file are one commit, leaving the content's key for
+ * every other copy. Either way the old copy is removed only once that commit is stored.
  */
 export const stopSharing = async ({ library, backends }: Parts, fileId: Id): Promise<void> => {
   const view = library.view()
@@ -30,6 +31,9 @@ export const stopSharing = async ({ library, backends }: Parts, fileId: Id): Pro
   const old = content?.replicas.find(replica => replica.backendId === FKN_BACKEND)
   if (!node || !content || !backend || !old) throw platformError('not-found', 'This file has no shared copy.')
   if (node.sharedAt === null) return
+  const linked = [...view.nodes.values()]
+    .some(other => other.id !== fileId && isFile(other) && other.contentId === content.id && other.sharedAt !== null)
+  if (linked) return library.commit([{ e: 'file', id: fileId, g: 'share', v: null }])
   if (!targetsOf(view).includes(FKN_BACKEND) && content.replicas.some(replica => replica.backendId !== FKN_BACKEND)) {
     await library.commit([
       { e: 'content', id: content.id, g: 'replica', k: FKN_BACKEND, v: null },

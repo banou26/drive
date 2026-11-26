@@ -1,0 +1,257 @@
+// An upload learns its file's hash and media on the way in: the same bytes are never stored twice, and a photo gets its picture.
+import type { MediaTools } from '../../src/media/tools'
+import type { PackWriter } from '../../src/transfer/packs'
+
+import { createHash } from 'node:crypto'
+
+import { describe, expect, test } from 'vite-plus/test'
+
+import { createFknBackend } from '../../src/backends/fkn'
+import { FKN_BACKEND, isFile } from '../../src/domain/types'
+import { createMemoryJobStore } from '../../src/transfer/journal'
+import { createPackReader, createPackWriter } from '../../src/transfer/packs'
+import { ACCOUNT, folder, gate, world } from '../library/helpers'
+import { png } from '../media/bytes'
+import { fakeMedia, PICTURE } from '../media/fake'
+import { named, phases, picked, rig, until } from './helpers'
+
+const MODIFIED = 1_700_000_000_000
+const photo = (name: string, bytes: Uint8Array<ArrayBuffer> = png(640, 480, 32)) => new File([bytes], name, { type: 'image/png', lastModified: MODIFIED })
+const text = (name: string, body: string) => new File([body], name, { type: 'text/plain', lastModified: MODIFIED })
+const sha256 = (body: string | Uint8Array) => createHash('sha256').update(body).digest('hex')
+
+const done = (uploads: Parameters<typeof phases>[0]) => until(uploads, () => phases(uploads).every(phase => phase === 'done'))
+
+const contentOf = (setup: Awaited<ReturnType<typeof rig>>, name: string, index = 0) => {
+  const node = named(setup.library, name)[index]
+  return node && isFile(node) ? setup.library.view().contents.get(node.contentId) : undefined
+}
+
+describe('what an upload commits', () => {
+  test('the creation batch carries the sha256 and the media', async () => {
+    const setup = await rig()
+    const uploads = setup.start()
+    const bytes = png(640, 480, 32)
+    await uploads.add(picked([photo('photo.png', bytes), text('notes.txt', 'hello')]), null)
+    await done(uploads)
+    expect(contentOf(setup, 'photo.png')).toMatchObject({
+      sha256: sha256(bytes),
+      media: { kind: 'image', takenAt: MODIFIED, width: 640, height: 480 },
+    })
+    expect(contentOf(setup, 'notes.txt')?.sha256).toBe(sha256('hello'))
+    expect(contentOf(setup, 'notes.txt')?.media).toBeUndefined()
+    const other = await setup.look()
+    expect([...other.view().contents.values()].filter(content => content.media).length).toBe(1)
+  })
+
+  test('a failed hash and a failed describe still upload, with neither', async () => {
+    const setup = await rig()
+    const failing: MediaTools = fakeMedia({
+      hash: () => Promise.reject(new Error('no hash')),
+      describe: () => Promise.reject(new Error('no media')),
+    })
+    const uploads = setup.start({ media: failing })
+    await uploads.add(picked([photo('photo.png')]), null)
+    await done(uploads)
+    const content = contentOf(setup, 'photo.png')
+    expect(content?.sha256).toBeUndefined()
+    expect(content?.media).toBeUndefined()
+  })
+
+  test('the commit waits for the hash and the media', async () => {
+    const setup = await rig()
+    let finish = () => {}
+    const held = new Promise<void>(resolve => {
+      finish = resolve
+    })
+    const media = fakeMedia()
+    const slow = fakeMedia({ hash: async (file, signal) => {
+      await held
+      return media.hash(file, signal)
+    } })
+    const uploads = setup.start({ media: slow })
+    await uploads.add(picked([text('a.txt', 'abc')]), null)
+    await setup.put.settled()
+    expect(named(setup.library, 'a.txt')).toEqual([])
+    finish()
+    await done(uploads)
+    expect(contentOf(setup, 'a.txt')?.sha256).toBe(sha256('abc'))
+  })
+})
+
+describe('the same bytes again', () => {
+  test('into another folder: a file on the same content, and nothing stored', async () => {
+    const setup = await rig()
+    await setup.library.commit(folder('other', 'Other'))
+    const uploads = setup.start()
+    await uploads.add(picked([text('a.txt', 'same bytes')]), null)
+    await done(uploads)
+    await uploads.add(picked([text('b.txt', 'same bytes')]), 'other')
+    await done(uploads)
+    expect(setup.put.calls()).toBe(1)
+    expect(setup.server.objectUrls(ACCOUNT)).toHaveLength(1)
+    const [a] = named(setup.library, 'a.txt')
+    const [b] = named(setup.library, 'b.txt')
+    expect(b && isFile(b) && b.parentId).toBe('other')
+    expect(a && isFile(a) && b && isFile(b) && a.contentId === b.contentId).toBe(true)
+    expect(setup.library.view().contents.size).toBe(1)
+    expect(uploads.view().jobs.map(job => job.duplicate)).toEqual([undefined, undefined])
+  })
+
+  test('with the same name into the same folder: done as a duplicate, nothing added', async () => {
+    const setup = await rig()
+    const uploads = setup.start()
+    await uploads.add(picked([text('a.txt', 'same bytes')]), null)
+    await done(uploads)
+    const before = setup.library.view()
+    await uploads.add(picked([text('a.txt', 'same bytes')]), null)
+    await done(uploads)
+    expect(uploads.view().jobs.map(job => job.duplicate)).toEqual([undefined, true])
+    expect(setup.put.calls()).toBe(1)
+    expect(named(setup.library, 'a.txt')).toHaveLength(1)
+    expect(setup.library.view()).toBe(before)
+    expect(await setup.journal.all()).toEqual([])
+  })
+
+  test('with the same name over a trashed copy: a new file on the same content', async () => {
+    const setup = await rig()
+    const uploads = setup.start()
+    await uploads.add(picked([text('a.txt', 'same bytes')]), null)
+    await done(uploads)
+    await setup.library.commit([{ e: 'file', id: named(setup.library, 'a.txt')[0]!.id, g: 'trash', v: 1 }])
+    await uploads.add(picked([text('a.txt', 'same bytes')]), null)
+    await done(uploads)
+    expect(uploads.view().jobs.map(job => job.duplicate)).toEqual([undefined, undefined])
+    expect(named(setup.library, 'a.txt')).toHaveLength(2)
+    expect(setup.put.calls()).toBe(1)
+  })
+
+  test('the same size with other bytes uploads normally', async () => {
+    const setup = await rig()
+    const uploads = setup.start()
+    await uploads.add(picked([text('a.txt', 'aaaa')]), null)
+    await done(uploads)
+    await uploads.add(picked([text('a.txt', 'bbbb')]), null)
+    await done(uploads)
+    expect(setup.put.calls()).toBe(2)
+    expect(named(setup.library, 'a.txt')).toHaveLength(2)
+    expect(setup.library.view().contents.size).toBe(2)
+  })
+
+  test('a content without a sha256 never matches', async () => {
+    const setup = await rig()
+    const backend = createFknBackend(setup.platform.objects)
+    const { replica: { backendId, ...replica }, key } = await backend.put(new Blob(['same bytes']))
+    await setup.library.commit([
+      { e: 'content', id: 'old', g: 'blob', v: { size: 10, mime: 'text/plain', key } },
+      { e: 'content', id: 'old', g: 'replica', k: backendId, v: replica },
+      { e: 'file', id: 'f-old', g: 'born', v: 1 },
+      { e: 'file', id: 'f-old', g: 'name', v: 'a.txt' },
+      { e: 'file', id: 'f-old', g: 'parent', v: null },
+      { e: 'file', id: 'f-old', g: 'body', v: { contentId: 'old', modifiedAt: 1 } },
+    ])
+    const uploads = setup.start()
+    await uploads.add(picked([text('a.txt', 'same bytes')]), null)
+    await done(uploads)
+    expect(setup.put.calls()).toBe(1)
+    expect(setup.library.view().contents.size).toBe(2)
+    expect(uploads.view().jobs[0]?.duplicate).toBeUndefined()
+  })
+
+  test('a file of a size no content has starts storing before its hash is known', async () => {
+    const setup = await rig()
+    const first = setup.start()
+    await first.add(picked([text('a.txt', 'abc')]), null)
+    await done(first)
+    const release = setup.platform.hold('objects.put')
+    const never = fakeMedia({ hash: () => new Promise(() => {}) })
+    const uploads = setup.start({ media: never })
+    await uploads.add(picked([text('b.txt', 'abcd'), text('c.txt', 'xyz')]), null)
+    expect(setup.put.flying()).toBe(1)
+    expect(phases(uploads)).toEqual(['uploading', 'uploading'])
+    release()
+  })
+})
+
+describe('pictures', () => {
+  const packWriter = (setup: Awaited<ReturnType<typeof rig>>) => {
+    const writer = createPackWriter({ parts: { library: setup.library, backends: () => setup.backends }, schedule: () => () => {} })
+    let added = () => {}
+    const arrived = new Promise<void>(resolve => {
+      added = resolve
+    })
+    const packs: PackWriter = {
+      ...writer,
+      add: (...args) => {
+        writer.add(...args)
+        added()
+      },
+    }
+    return { packs, arrived, flush: writer.flush }
+  }
+
+  test('a photo gets its picture after its commit, and the content gets thumbs', async () => {
+    const setup = await rig()
+    const media = fakeMedia()
+    const writer = packWriter(setup)
+    const uploads = setup.start({ media, packs: writer.packs })
+    await uploads.add(picked([photo('photo.png'), text('notes.txt', 'hello')]), null)
+    await done(uploads)
+    await writer.arrived
+    expect(media.calls.thumb).toBe(1)
+    await writer.flush()
+    const thumbs = contentOf(setup, 'photo.png')?.thumbs
+    expect(thumbs?.tint).toBe('#102030')
+    expect(await createPackReader({ parts: { library: setup.library, backends: () => setup.backends } }).read(thumbs!.grid)).toEqual(PICTURE)
+    expect(contentOf(setup, 'notes.txt')?.thumbs).toBeUndefined()
+  })
+
+  test('no picture is asked for before the commit', async () => {
+    const shared = world()
+    let writes: ReturnType<typeof gate> | null = null
+    const setup = await rig({
+      shared,
+      files: files => {
+        writes = gate(files, 'write', path => path.startsWith('v2/log/'))
+        return writes.files
+      },
+    })
+    const media = fakeMedia()
+    const writer = packWriter(setup)
+    const uploads = setup.start({ media, packs: writer.packs })
+    await uploads.add(picked([photo('photo.png')]), null)
+    await writes!.arrived
+    expect(media.calls.thumb).toBe(0)
+    writes!.release()
+    await writer.arrived
+    expect(media.calls.thumb).toBe(1)
+  })
+
+  test('a recovered stored job with no source still commits, without media', async () => {
+    const shared = world()
+    const journal = createMemoryJobStore()
+    let writes: ReturnType<typeof gate> | null = null
+    const first = await rig({
+      shared,
+      journal,
+      files: files => {
+        writes = gate(files, 'write', path => path.startsWith('v2/log/'))
+        return writes.files
+      },
+    })
+    const a = first.start()
+    await a.add(picked([photo('photo.png')]), null)
+    await until(a, () => phases(a)[0] === 'stored')
+    await writes!.arrived
+    a.close()
+    const second = await rig({ shared, journal, tabId: 'tab-b' })
+    const b = second.start()
+    await b.recover()
+    await done(b)
+    expect(second.put.calls()).toBe(0)
+    const content = contentOf(second, 'photo.png')
+    expect(content?.replicas.map(replica => replica.backendId)).toEqual([FKN_BACKEND])
+    expect(content?.media).toBeUndefined()
+    expect(content?.sha256).toBeUndefined()
+  })
+})

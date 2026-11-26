@@ -1,6 +1,6 @@
 // The view is what the UI draws, so when a node or content becomes visible and how it reads must be exact.
 import type { Draft, Op } from '../../src/domain/ops'
-import type { BackendConfig, LibraryView, StorageSettings } from '../../src/domain/types'
+import type { BackendConfig, LibraryView, Media, StorageSettings, Thumbs } from '../../src/domain/types'
 
 import { describe, expect, test } from 'vite-plus/test'
 
@@ -39,6 +39,8 @@ const replica = (k: string, locator: string | null): Draft =>
 const FOLDER = { id: 'd1', parentId: null, name: 'name-d1', createdAt: 10, starred: false, trashedAt: null, sharedAt: null }
 const FILE = { id: 'f1', parentId: null, name: 'name-f1', createdAt: 20, starred: false, trashedAt: null, sharedAt: null, contentId: 'c1', modifiedAt: 7 }
 const CONTENT = { id: 'c1', size: 3, mime: 'text/plain', key: KEY, replicas: [] }
+const MEDIA: Media = { kind: 'image', takenAt: 1_700_000_000_000, zone: 540, width: 4_000, height: 3_000, camera: 'Fuji X100', place: [35.6, 139.7] }
+const THUMBS: Thumbs = { grid: { pack: 'p1', offset: 10, length: 20 }, tint: '#a0b0c0' }
 
 const nodeRows: { rule: string, drafts: Draft[], id: string, node: unknown }[] = [
   { rule: 'a folder exists once born, name and parent are set', drafts: folder('d1'), id: 'd1', node: FOLDER },
@@ -95,6 +97,32 @@ const contentRows: { rule: string, drafts: Draft[], content: unknown }[] = [
     },
   },
   { rule: 'dead removes the content', drafts: [blob, { e: 'content', id: 'c1', g: 'dead', v: true }], content: undefined },
+  {
+    rule: 'media and thumbs are carried when set',
+    drafts: [blob, { e: 'content', id: 'c1', g: 'media', v: MEDIA }, { e: 'content', id: 'c1', g: 'thumbs', v: THUMBS }],
+    content: { ...CONTENT, media: MEDIA, thumbs: THUMBS },
+  },
+  {
+    rule: 'thumbs set to null read as none',
+    drafts: [blob, { e: 'content', id: 'c1', g: 'thumbs', v: THUMBS }, { e: 'content', id: 'c1', g: 'thumbs', v: null }],
+    content: CONTENT,
+  },
+  { rule: 'media without blob is no content', drafts: [{ e: 'content', id: 'c1', g: 'media', v: MEDIA }], content: undefined },
+]
+
+const info = (name: string, createdAt = 5): Draft => ({ e: 'album', id: 'a1', g: 'info', v: { name, createdAt } })
+const item = (fileId: string, at: number | null): Draft => ({ e: 'album', id: 'a1', g: 'item', k: fileId, v: at })
+
+const albumRows: { rule: string, drafts: Draft[], album: unknown }[] = [
+  { rule: 'an album exists once info is set', drafts: [info('Trip')], album: { id: 'a1', name: 'Trip', createdAt: 5, cover: null, items: new Map() } },
+  { rule: 'an album without info does not exist', drafts: [item('f1', 1), { e: 'album', id: 'a1', g: 'cover', v: 'f1' }], album: undefined },
+  {
+    rule: 'items are the non-null item registers, and the cover reads its register',
+    drafts: [info('Trip'), item('f2', 7), item('f1', 6), item('f3', 8), item('f3', null), { e: 'album', id: 'a1', g: 'cover', v: 'f2' }],
+    album: { id: 'a1', name: 'Trip', createdAt: 5, cover: 'f2', items: new Map([['f1', 6], ['f2', 7]]) },
+  },
+  { rule: 'the last info wins', drafts: [info('Trip'), info('Holiday', 9)], album: { id: 'a1', name: 'Holiday', createdAt: 9, cover: null, items: new Map() } },
+  { rule: 'dead removes the album', drafts: [info('Trip'), item('f1', 1), { e: 'album', id: 'a1', g: 'dead', v: true }], album: undefined },
 ]
 
 const S3: BackendConfig = {
@@ -145,6 +173,21 @@ describe('project', () => {
 
   test.for(contentRows)('$rule', ({ drafts, content }) => {
     expect(viewOf(drafts).contents.get('c1')).toEqual(content)
+  })
+
+  test.for(albumRows)('$rule', ({ drafts, album }) => {
+    expect(viewOf(drafts).albums.get('a1')).toEqual(album)
+  })
+
+  test('an album change leaves the nodes and contents maps as they were', () => {
+    const registers = emptyRegisters()
+    const first = project(emptyView(), registers, apply(registers, stamped([...folder('d1'), blob])))
+    const second = project(first, registers, apply(registers, [{ s: `${'9'.repeat(15)}0000writer01`, e: 'album', id: 'a1', g: 'info', v: { name: 'A', createdAt: 1 } }]))
+    expect(second.rev).toBe(first.rev + 1)
+    expect(second.nodes).toBe(first.nodes)
+    expect(second.contents).toBe(first.contents)
+    expect(second.albums.get('a1')?.name).toBe('A')
+    expect(first.albums.size).toBe(0)
   })
 
   test('a change makes a new view and never mutates the published one', () => {
