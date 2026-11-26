@@ -10,6 +10,7 @@ import { kindOf, SNIFF_BYTES } from '../../domain/sniff'
 import { openMedia } from '../../transfer/media'
 import { formatSize } from '../shared/format'
 import Fallback from './fallback'
+import ZoomImage from './zoom-image'
 
 const fillStyle = css`
   display: flex;
@@ -18,12 +19,6 @@ const fillStyle = css`
   width: 100%;
   height: 100%;
   min-height: 0;
-`
-
-const imageStyle = css`
-  max-width: 100%;
-  max-height: 100%;
-  object-fit: contain;
 `
 
 const audioStyle = css`
@@ -130,11 +125,10 @@ const Preview = ({ name, size, source, onDownload, onError }: Props) => {
     )
   }
   if ('text' in shown) return <pre css={textStyle}>{shown.text}</pre>
+  if ('image' in shown) return <ZoomImage src={shown.image} alt={name} onError={fail} />
   return (
     <div css={fillStyle}>
-      {'image' in shown
-        ? <img css={imageStyle} src={shown.image} alt={name} onError={fail} />
-        : <audio css={audioStyle} src={shown.audio} controls onError={fail} />}
+      <audio css={audioStyle} src={shown.audio} controls onError={fail} />
     </div>
   )
 }

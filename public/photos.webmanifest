@@ -1,7 +1,7 @@
 {
-  "name": "Drive",
-  "short_name": "Drive",
-  "description": "End-to-end encrypted cloud storage on FKN",
+  "name": "Photos",
+  "short_name": "Photos",
+  "description": "Your photos, end-to-end encrypted on FKN",
   "id": "/",
   "start_url": "/",
   "scope": "/",
@@ -10,7 +10,7 @@
   "theme_color": "#0f0f0f",
   "icons": [
     {
-      "src": "/favicon.svg",
+      "src": "/photos.svg",
       "sizes": "any",
       "type": "image/svg+xml",
       "purpose": "any"

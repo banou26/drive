@@ -3,6 +3,8 @@ import { Search } from 'lucide-react'
 import { useEffect, useRef } from 'react'
 import { useLocation, useSearch } from 'wouter'
 
+import { inPhotos } from '../photos/in-photos'
+
 const style = css`
   position: relative;
   flex: 1;
@@ -31,7 +33,7 @@ const style = css`
 const typing = (target: EventTarget | null) =>
   target instanceof HTMLElement && (target.isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT'].includes(target.tagName))
 
-/** Searches every file and folder outside the trash through `?q=`. The `/` key focuses it. */
+/** Searches every file and folder outside the trash through `?q=`, or the photos from Photos and Albums. The `/` key focuses it. */
 const SearchField = () => {
   const input = useRef<HTMLInputElement>(null)
   const [location, navigate] = useLocation()
@@ -48,9 +50,11 @@ const SearchField = () => {
     return () => document.removeEventListener('keydown', onKey)
   }, [])
 
+  const base = inPhotos(location) ? '/photos' : '/files'
+
   const change = (value: string) => {
-    const searching = location === '/files' && query !== ''
-    navigate(value === '' ? '/files' : `/files?q=${encodeURIComponent(value)}`, { replace: searching })
+    const searching = location === base && query !== ''
+    navigate(value === '' ? base : `${base}?q=${encodeURIComponent(value)}`, { replace: searching })
   }
 
   return (

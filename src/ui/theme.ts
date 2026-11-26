@@ -56,6 +56,8 @@ export const globalThemeCss = css`
     --danger-wash: rgba(198, 40, 40, 0.1);
     --hover-wash: rgba(20, 22, 26, 0.05);
     --shadow: 0 12px 28px rgba(0, 0, 0, 0.14);
+    --on-photo: #ffffff;
+    --on-photo-wash: rgba(0, 0, 0, 0.24);
   }
 
   @media (prefers-color-scheme: dark) {

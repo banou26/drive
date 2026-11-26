@@ -1,3 +1,4 @@
+import type { SerializedStyles } from '@emotion/react'
 import type { ReactNode } from 'react'
 
 import { css } from '@emotion/react'
@@ -21,8 +22,10 @@ const actionsStyle = css`
 `
 
 /** Takes the place of the toolbar while rows are selected. */
-const SelectionBar = ({ count, onClear, children }: { count: number, onClear: () => void, children: ReactNode }) => (
-  <div css={toolbarStyle} role="toolbar" aria-label="Selection">
+type Props = { count: number, onClear: () => void, extra?: SerializedStyles, children: ReactNode }
+
+const SelectionBar = ({ count, onClear, extra, children }: Props) => (
+  <div css={[toolbarStyle, extra]} role="toolbar" aria-label="Selection">
     <span css={countStyle}>{`${count} selected`}</span>
     <div css={actionsStyle}>{children}</div>
     <span css={{ marginLeft: 'auto' }}>

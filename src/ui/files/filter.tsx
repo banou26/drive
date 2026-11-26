@@ -35,16 +35,18 @@ const style = css`
   }
 `
 
-const FILTERS: Array<[Filter, string, string]> = [
+export type FilterLink = [value: string, label: string, href: string]
+
+const FILTERS: FilterLink[] = [
   ['all', 'All', '/files'],
   ['starred', 'Starred', '/files?filter=starred'],
   ['recent', 'Recent', '/files?filter=recent'],
 ]
 
-/** All, Starred or Recent; none is current while a search is open. */
-const FilterLinks = ({ current }: { current: Filter | null }) => (
+/** All, Starred or Recent by default; none is current while a search is open. */
+const FilterLinks = ({ current, links = FILTERS }: { current: string | null, links?: readonly FilterLink[] }) => (
   <nav css={style} aria-label="Filter">
-    {FILTERS.map(([value, label, href]) => (
+    {links.map(([value, label, href]) => (
       <Link key={value} href={href} aria-current={current === value ? 'page' : undefined}>{label}</Link>
     ))}
   </nav>

@@ -78,3 +78,30 @@ describe('select', () => {
     expect(select(state, { type: 'move', by: 1, extend: false, ids: [] })).toBe(state)
   })
 })
+
+describe('the photo grid\'s picks', () => {
+  // The timeline's order, newest first, which is not the order the ids sort in.
+  const timeline = ['p9', 'p2', 'p7', 'p1', 'p5', 'p3']
+
+  test('a shift click adds the range in timeline order from the last toggled photo, keeping what was picked', () => {
+    const state = run({ type: 'toggle', id: 'p3' }, { type: 'toggle', id: 'p2' }, { type: 'extend', id: 'p1', ids: timeline })
+    expect(chosen(state)).toEqual(['p1', 'p2', 'p3', 'p7'])
+    expect(state.anchor).toBe('p1')
+  })
+
+  test('the range runs upward too, and the next one starts where the last ended', () => {
+    const state = run({ type: 'toggle', id: 'p5' }, { type: 'extend', id: 'p2', ids: timeline }, { type: 'toggle', id: 'p7' }, { type: 'extend', id: 'p9', ids: timeline })
+    expect(chosen(state)).toEqual(['p1', 'p2', 'p5', 'p7', 'p9'])
+  })
+
+  test('a shift click with nothing picked picks that one photo', () => {
+    expect(chosen(run({ type: 'extend', id: 'p7', ids: timeline }))).toEqual(['p7'])
+  })
+
+  test('a day\'s check marks or clears its photos and leaves the rest', () => {
+    const marked = run({ type: 'toggle', id: 'p9' }, { type: 'mark', ids: ['p1', 'p5'], on: true })
+    expect(chosen(marked)).toEqual(['p1', 'p5', 'p9'])
+    expect(chosen(select(marked, { type: 'mark', ids: ['p1', 'p5', 'p3'], on: false }))).toEqual(['p9'])
+    expect(select(marked, { type: 'mark', ids: ['p1'], on: false }).anchor).toBe('p9')
+  })
+})

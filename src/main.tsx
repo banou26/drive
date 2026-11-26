@@ -3,9 +3,14 @@ import { createRoot } from 'react-dom/client'
 
 import { startApp } from './app/browser'
 import { loadPlatform } from './platform'
+import { site } from './site'
 import { AppContext } from './ui/context'
 import Root from './ui/root'
 import { applyTheme, getThemePref, globalThemeCss } from './ui/theme'
+
+const link = (rel: string, href: string) => document.head.append(Object.assign(document.createElement('link'), { rel, href }))
+link('manifest', `/${site}.webmanifest`)
+link('icon', `/${site}.svg`)
 
 window.addEventListener('vite:preloadError', () => window.location.reload())
 

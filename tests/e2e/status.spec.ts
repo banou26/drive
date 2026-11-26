@@ -55,17 +55,17 @@ test('the privacy page opens signed out', async ({ page }) => {
 test('?site=photos names the product Photos and keeps it across a reload of /', async ({ page }) => {
   await shell(page, '/?site=photos')
   const rail = page.getByRole('navigation', { name: 'Sections' })
-  await expect(rail.getByText('Photos', { exact: true })).toBeVisible()
-  await expect(page).toHaveTitle('Files - Photos')
+  await expect(rail.getByText('Photos', { exact: true }).first()).toBeVisible()
+  await expect(page).toHaveTitle('Photos - Photos')
   await shell(page, '/')
-  await expect(rail.getByText('Photos', { exact: true })).toBeVisible()
-  await expect(page).toHaveURL(/\/files$/)
+  await expect(page).toHaveTitle('Photos - Photos')
+  await expect(page).toHaveURL(/\/photos$/)
 })
 
 test('a plain load names the product Drive', async ({ page }) => {
   await boot(page)
   const rail = page.getByRole('navigation', { name: 'Sections' })
   await expect(rail.getByText('Drive', { exact: true })).toBeVisible()
-  await expect(rail.getByRole('link')).toHaveText(['Files', 'Shared', 'Trash', 'Storage', /of/, 'Privacy'])
+  await expect(rail.getByRole('link')).toHaveText(['Files', 'Photos', 'Albums', 'Shared', 'Trash', 'Storage', /of/, 'Privacy'])
   await expect(page).toHaveTitle('Files - Drive')
 })

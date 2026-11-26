@@ -1,5 +1,6 @@
 // Every journey runs on a fresh context, and fails if any page in it logged an error or broke the built policy.
 import type { ConsoleMessage, Page } from '@playwright/test'
+import type { SeedPhotos } from '../fake/browser'
 
 import { mkdtempSync, utimesSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -80,6 +81,7 @@ type Fake = {
   seedFolders: (parents: number, children: number) => Promise<void>
   seedSynthetic: (name: string, size: number, headHex: string, counted?: boolean) => Promise<void>
   openMedia: (name: string) => Promise<string>
+  seedPhotos: (count: number, options: SeedPhotos) => Promise<void>
 }
 
 /** Calls one of the fake's controls in the page. A control that answers a function answers `null` here. */

@@ -4,7 +4,7 @@ import { useLocation, useSearch } from 'wouter'
 
 import { rememberSequence } from './sequence'
 
-const VIEWER_PATH = /^\/(files(\/[^/]+)?|shared)$/
+const VIEWER_PATH = /^\/(files(\/[^/]+)?|shared|photos|albums\/[^/]+)$/
 
 let pushed = false
 

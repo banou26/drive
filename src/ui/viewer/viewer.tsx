@@ -1,18 +1,22 @@
 import type { KeyboardEvent } from 'react'
-import type { FileNode } from '../../domain/types'
+import type { Content, FileNode } from '../../domain/types'
 
 import { css } from '@emotion/react'
-import { ChevronLeft, ChevronRight, Download, Link2, Star, Trash2, X } from 'lucide-react'
+import { ChevronLeft, ChevronRight, Download, ImagePlus, Info, Link2, Star, Trash2, X } from 'lucide-react'
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
+import { useLocation } from 'wouter'
 
 import { isFile } from '../../domain/types'
+import AddToAlbumDialog from '../albums/add-to-album-dialog'
 import { useLibrary, useSession } from '../context'
 import { liveIds } from '../files/listing'
+import { inPhotos } from '../photos/in-photos'
 import IconButton from '../shared/icon-button'
 import { messageOf } from '../shared/message'
 import ShareDialog from '../sharing/share-dialog'
 import FileBody from './file-body'
+import InfoPanel from './info-panel'
 import { afterRemoval, rememberedSequence, sequenceOf, stepFrom } from './sequence'
 import { useViewer, useViewerItem } from './use-viewer'
 
@@ -32,6 +36,27 @@ const style = css`
     display: grid;
     grid-template-rows: 56px minmax(0, 1fr);
   }
+`
+
+// Opened from Photos or an album, the viewer is black whatever the theme.
+const darkStyle = css`
+  --bg: #000;
+  --surface: #000;
+  --text: #fff;
+  --muted: rgba(255, 255, 255, 0.72);
+  --border: rgba(255, 255, 255, 0.14);
+  --hover-wash: rgba(255, 255, 255, 0.12);
+  --accent: #4c8dff;
+  --focus: #6ca2ff;
+  color-scheme: dark;
+  background: #000;
+  color: #fff;
+`
+
+const mainStyle = css`
+  position: relative;
+  display: flex;
+  min-height: 0;
 `
 
 const headStyle = css`
@@ -71,6 +96,8 @@ const actionsStyle = css`
 const bodyStyle = css`
   position: relative;
   display: grid;
+  flex: 1;
+  min-width: 0;
   grid-template-columns: 48px minmax(0, 1fr) 48px;
   align-items: center;
   min-height: 0;
@@ -102,12 +129,15 @@ const starredStyle = css`
 // Left and Right belong to the element in focus when it is a control of its own.
 const OWN_KEYS = 'audio, input, [data-player]'
 
-const Open = ({ node, size }: { node: FileNode, size: number }) => {
+const Open = ({ node, content }: { node: FileNode, content: Content }) => {
   const session = useSession()
   const { view } = useLibrary()
   const viewer = useViewer()
   const ref = useRef<HTMLDialogElement>(null)
+  const [location] = useLocation()
   const [sharing, setSharing] = useState(false)
+  const [adding, setAdding] = useState(false)
+  const [info, setInfo] = useState(false)
   const [error, setError] = useState<{ id: string, text: string } | null>(null)
   const ids = sequenceOf(view, node.id, rememberedSequence())
   const previous = stepFrom(ids, node.id, -1)
@@ -145,7 +175,7 @@ const Open = ({ node, size }: { node: FileNode, size: number }) => {
 
   const onKeyDown = (event: KeyboardEvent<HTMLDialogElement>) => {
     if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return
-    if ((event.target as HTMLElement).closest(OWN_KEYS)) return
+    if ((event.target as HTMLElement).closest(OWN_KEYS) || ref.current?.querySelector('[data-zoomed]')) return
     const target = event.key === 'ArrowLeft' ? previous : next
     event.preventDefault()
     if (target) viewer.show(target)
@@ -154,7 +184,7 @@ const Open = ({ node, size }: { node: FileNode, size: number }) => {
   return createPortal(
     <dialog
       ref={ref}
-      css={style}
+      css={[style, inPhotos(location) && darkStyle]}
       aria-label={node.name}
       onKeyDown={onKeyDown}
       onCancel={event => {
@@ -167,6 +197,8 @@ const Open = ({ node, size }: { node: FileNode, size: number }) => {
         <h2 css={nameStyle} title={node.name}>{node.name}</h2>
         <span css={countStyle}>{`${ids.indexOf(node.id) + 1} of ${ids.length}`}</span>
         <div css={actionsStyle}>
+          <IconButton icon={Info} label="Info" aria-pressed={info} onClick={() => setInfo(!info)} />
+          {content.media ? <IconButton icon={ImagePlus} label="Add to album" onClick={() => setAdding(true)} /> : null}
           <IconButton icon={Download} label="Download" onClick={download} />
           <IconButton icon={Link2} label="Share" onClick={() => setSharing(true)} />
           <span css={node.starred && starredStyle}>
@@ -181,15 +213,19 @@ const Open = ({ node, size }: { node: FileNode, size: number }) => {
           <IconButton icon={Trash2} label="Move to trash" onClick={trash} />
         </div>
       </header>
-      <div css={bodyStyle}>
-        <IconButton css={edgeStyle} icon={ChevronLeft} label="Previous" disabled={!previous} onClick={() => previous && viewer.show(previous)} />
-        <div>
-          <FileBody key={node.id} id={node.id} name={node.name} size={size} onDownload={download} />
+      <div css={mainStyle}>
+        <div css={bodyStyle}>
+          <IconButton css={edgeStyle} icon={ChevronLeft} label="Previous" disabled={!previous} onClick={() => previous && viewer.show(previous)} />
+          <div>
+            <FileBody key={node.id} id={node.id} name={node.name} size={content.size} onDownload={download} />
+          </div>
+          <IconButton css={edgeStyle} icon={ChevronRight} label="Next" disabled={!next} onClick={() => next && viewer.show(next)} />
+          {error?.id === node.id ? <p role="alert" css={errorStyle}>{error.text}</p> : null}
         </div>
-        <IconButton css={edgeStyle} icon={ChevronRight} label="Next" disabled={!next} onClick={() => next && viewer.show(next)} />
-        {error?.id === node.id ? <p role="alert" css={errorStyle}>{error.text}</p> : null}
+        {info ? <InfoPanel node={node} content={content} /> : null}
       </div>
       {sharing ? <ShareDialog id={node.id} onClose={() => setSharing(false)} /> : null}
+      {adding ? <AddToAlbumDialog ids={[node.id]} onClose={() => setAdding(false)} /> : null}
     </dialog>,
     document.body,
   )
@@ -213,7 +249,7 @@ const Viewer = () => {
     if (gone) latest.current.close()
   }, [gone])
 
-  return file && content ? <Open node={file} size={content.size} /> : null
+  return file && content ? <Open node={file} content={content} /> : null
 }
 
 export default Viewer

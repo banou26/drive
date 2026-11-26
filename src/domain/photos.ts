@@ -32,14 +32,20 @@ export const packsOf = (content: Content): Id[] =>
 const liveFiles = memo(view =>
   [...view.nodes.values()].filter((node): node is FileNode => isFile(node) && !isTrashed(view, node.id)))
 
-/** Every untrashed file whose content has media, newest first, ties by node id. Two files on one content are two items. */
-export const timeline = memo((view): TimelineItem[] =>
-  liveFiles(view)
+/**
+ * Every untrashed file whose content has media, newest first, ties by node id. The same bytes kept as two files are
+ * one photo: only the file with the smallest id stands for them.
+ */
+export const timeline = memo((view): TimelineItem[] => {
+  const seen = new Set<Id>()
+  return liveFiles(view)
     .flatMap(node => {
       const content = view.contents.get(node.contentId)
       return content?.media ? [{ node, content, media: content.media }] : []
     })
-    .sort((a, b) => b.media.takenAt - a.media.takenAt || (a.node.id < b.node.id ? -1 : 1)))
+    .sort((a, b) => b.media.takenAt - a.media.takenAt || (a.node.id < b.node.id ? -1 : 1))
+    .filter(item => !seen.has(item.content.id) && seen.add(item.content.id))
+})
 
 /** The `YYYY-MM-DD` it was taken on: where it was taken when the file says, else in `deviceZone` (minutes east of UTC). */
 export const dayKey = (media: Media, deviceZone: number): string => {

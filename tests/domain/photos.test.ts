@@ -43,6 +43,8 @@ describe('timeline', () => {
       file('old', 'old.jpg'),
       file('tie-b', 'b.jpg', null, { contentId: 'c-tie' }),
       file('tie-a', 'a.jpg', null, { contentId: 'c-tie' }),
+      file('same-b', 'same-b.jpg'),
+      file('same-a', 'same-a.jpg'),
       file('text', 'notes.txt'),
       file('binned', 'binned.jpg', null, { trashedAt: 5 }),
       folder('box', 'Box', null, { trashedAt: 5 }),
@@ -53,14 +55,16 @@ describe('timeline', () => {
       content('c-new', { media: media(AT + DAY) }),
       content('c-old', { media: media(AT - DAY) }),
       content('c-tie', { media: media(AT) }),
+      content('c-same-a', { media: media(AT - 1) }),
+      content('c-same-b', { media: media(AT - 1) }),
       content('c-text', { mime: 'text/plain' }),
       content('c-binned', { media: media(AT) }),
       content('c-inside', { media: media(AT) }),
     ],
   )
 
-  test('every untrashed file with media, newest first, ties by node id, two files on one content twice', () => {
-    expect(ids(timeline(library))).toEqual(['new', 'tie-a', 'tie-b', 'old'])
+  test('every untrashed file with media, newest first, ties by node id, the same bytes as two files once', () => {
+    expect(ids(timeline(library))).toEqual(['new', 'tie-a', 'same-a', 'same-b', 'old'])
   })
 
   test('each item carries its content and media', () => {

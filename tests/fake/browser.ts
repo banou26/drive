@@ -8,7 +8,7 @@ import { openContent } from '../../src/backends/open'
 import { createClock, newWriterId } from '../../src/domain/clock'
 import { FORMAT_VERSION, segmentPath } from '../../src/domain/ops'
 import { kindOf, SNIFF_BYTES } from '../../src/domain/sniff'
-import { FKN_BACKEND, isFile } from '../../src/domain/types'
+import { FKN_BACKEND, isFile, PACK_MIME } from '../../src/domain/types'
 import { encodeSegment } from '../../src/library/codec'
 import { openMedia } from '../../src/transfer/media'
 import { createFakePlatform } from './platform'
@@ -79,6 +79,68 @@ const fileOps = (name: string, object: { url: string, size: number, key: string,
       { s: s(), e: 'file', id, g: 'body', v: { contentId, modifiedAt: now } },
     ],
   }
+}
+
+export type SeedPhotos = {
+  /** `YYYY-MM-DD`, newest first. The photos spread over them evenly, newest first, each taken around noon UTC. */
+  days: string[]
+  /** How many of the newest photos open as a real picture of their own; the rest share them. 3 by default. */
+  originals?: number
+}
+
+type Stored = { url: string, key: string, size: number }
+
+const SIZES: Array<[number, number]> = [[4000, 3000], [3000, 4000], [4000, 2250], [3000, 3000], [6000, 2000], [2250, 4000]]
+const CAMERAS = ['Pixel 8', 'iPhone 15', undefined]
+const PICTURES = 24
+
+/** A small picture of one colour with a darker band, as a WebP or PNG, and its colour. */
+const draw = async (width: number, height: number, index: number, type: string) => {
+  const rgb = [(index * 97 + 60) % 256, (index * 53 + 120) % 256, (index * 31 + 180) % 256]
+  const canvas = new OffscreenCanvas(width, height)
+  const context = canvas.getContext('2d') as OffscreenCanvasRenderingContext2D
+  context.fillStyle = `rgb(${rgb.join(' ')})`
+  context.fillRect(0, 0, width, height)
+  context.fillStyle = 'rgb(0 0 0 / 0.3)'
+  context.fillRect(0, Math.round(height * 0.66), width, height)
+  const blob = await canvas.convertToBlob({ type })
+  return { blob, tint: `#${rgb.map(value => value.toString(16).padStart(2, '0')).join('')}` }
+}
+
+/**
+ * `count` photos at the root, `photo-00001.png` and up, newest first, as one log segment: each with media, and thumbs
+ * in one real pack of drawn pictures. Every photo opens as one of the few real originals.
+ */
+const photoOps = (count: number, options: SeedPhotos, pack: Stored & { slices: Array<{ offset: number, length: number, tint: string }> }, originals: Array<Stored & { width: number, height: number }>, now: number) => {
+  const writer = newWriterId()
+  const clock = createClock(writer)
+  const s = () => clock.next(now)
+  const packId = `seed-pack-${crypto.randomUUID()}`
+  const ops: Op[] = [
+    { s: s(), e: 'content', id: packId, g: 'blob', v: { size: pack.size, mime: PACK_MIME, key: pack.key } },
+    { s: s(), e: 'content', id: packId, g: 'replica', k: FKN_BACKEND, v: { locator: pack.url, encrypted: true, storedSize: sealedSize(pack.size) } },
+  ]
+  for (let index = 0; index < count; index++) {
+    const id = `seed-photo-${index + 1}`
+    const contentId = `seed-photo-c-${index + 1}`
+    const day = options.days[Math.floor((index * options.days.length) / count)] as string
+    const original = originals[index % originals.length] as Stored & { width: number, height: number }
+    const [width, height] = index < originals.length ? [original.width, original.height] : SIZES[index % SIZES.length] as [number, number]
+    const camera = CAMERAS[index % CAMERAS.length]
+    const slice = pack.slices[index % pack.slices.length] as { offset: number, length: number, tint: string }
+    const takenAt = Date.parse(`${day}T12:00:00Z`) - index * 1_000
+    ops.push(
+      { s: s(), e: 'content', id: contentId, g: 'blob', v: { size: original.size, mime: 'image/png', key: original.key } },
+      { s: s(), e: 'content', id: contentId, g: 'replica', k: FKN_BACKEND, v: { locator: original.url, encrypted: true, storedSize: sealedSize(original.size) } },
+      { s: s(), e: 'content', id: contentId, g: 'media', v: { kind: 'image', takenAt, zone: 0, width, height, ...(camera ? { camera } : {}) } },
+      { s: s(), e: 'content', id: contentId, g: 'thumbs', v: { grid: { pack: packId, offset: slice.offset, length: slice.length }, tint: slice.tint } },
+      { s: s(), e: 'file', id, g: 'born', v: now },
+      { s: s(), e: 'file', id, g: 'name', v: `photo-${String(index + 1).padStart(5, '0')}.png` },
+      { s: s(), e: 'file', id, g: 'parent', v: null },
+      { s: s(), e: 'file', id, g: 'body', v: { contentId, modifiedAt: takenAt } },
+    )
+  }
+  return { writer, ops }
 }
 
 const randomKey = () =>
@@ -166,6 +228,25 @@ export const createBrowserPlatform = async (): Promise<Platform> => {
         await writeSegment(fileOps(name, { url, size, key, mime: 'application/octet-stream' }, server.time()))
       },
       openMedia: openNamed,
+      seedPhotos: async (count: number, options: SeedPhotos) => {
+        const put = async (blob: Blob): Promise<Stored> => {
+          const stored = await device.objects.put(blob)
+          return { url: stored.url, key: stored.key, size: stored.size }
+        }
+        const pictures = await Promise.all(Array.from({ length: PICTURES }, (_, index) => draw(48, 36, index, 'image/webp')))
+        const slices: Array<{ offset: number, length: number, tint: string }> = []
+        let offset = 0
+        for (const picture of pictures) {
+          slices.push({ offset, length: picture.blob.size, tint: picture.tint })
+          offset += picture.blob.size
+        }
+        const pack = { ...await put(new Blob(pictures.map(picture => picture.blob))), slices }
+        const originals = await Promise.all(Array.from({ length: options.originals ?? 3 }, async (_, index) => {
+          const [width, height] = [64 + index * 16, 48]
+          return { ...await put((await draw(width, height, index * 7, 'image/png')).blob), width, height }
+        }))
+        await writeSegment(photoOps(count, options, pack, originals, server.time()))
+      },
     },
   })
   return device

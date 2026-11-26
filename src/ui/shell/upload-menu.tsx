@@ -2,10 +2,13 @@ import type { Picked } from '../../transfer/uploads'
 
 import { Upload } from 'lucide-react'
 import { useState } from 'react'
+import { useLocation } from 'wouter'
 
 import { useSession } from '../context'
 import { pickFiles, pickFolder } from '../files/pick'
 import { useOpenFolder } from '../files/use-open-folder'
+import { inPhotos } from '../photos/in-photos'
+import { intoPhotos } from '../photos/upload-path'
 import Button from '../shared/button'
 import Menu from '../shared/menu'
 import MenuItem from '../shared/menu-item'
@@ -14,9 +17,14 @@ import { hideNarrow } from './top-bar-style'
 const UploadMenu = () => {
   const { uploads } = useSession()
   const folderId = useOpenFolder()
+  const [location] = useLocation()
   const [anchor, setAnchor] = useState<HTMLElement | null>(null)
+  const photos = inPhotos(location)
   const upload = (pick: () => Promise<Picked[]>) =>
-    void pick().then(picked => (picked.length > 0 ? uploads.add(picked, folderId) : undefined)).catch(() => {})
+    void pick().then(picked => {
+      if (picked.length === 0) return
+      return photos ? uploads.add(intoPhotos(picked), null) : uploads.add(picked, folderId)
+    }).catch(() => {})
 
   return (
     <>

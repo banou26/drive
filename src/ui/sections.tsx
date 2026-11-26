@@ -1,9 +1,11 @@
 import type { ComponentType } from 'react'
 import type { Section, Site } from '../site'
 
-import { Folder, HardDrive, Link2, Trash2 } from 'lucide-react'
+import { Folder, HardDrive, Image, Images, Link2, Trash2 } from 'lucide-react'
 
+import AlbumsRoute from './albums/albums-route'
 import FilesRoute from './files/files-route'
+import PhotosPage from './photos/photos-page'
 import StoragePage from './storage/storage-page'
 import { homeOf as homeIn, railOf as railIn } from './section-order'
 import SharedPage from './sharing/shared-page'
@@ -21,6 +23,8 @@ export type Screen = {
 /** The sections this build can draw. A later milestone adds entries; nothing else assumes which exist. */
 export const SCREENS: Partial<Record<Section, Screen>> = {
   files: { label: 'Files', path: '/files', route: '/files/:folderId?', icon: Folder, screen: FilesRoute },
+  photos: { label: 'Photos', path: '/photos', icon: Image, screen: PhotosPage },
+  albums: { label: 'Albums', path: '/albums', route: '/albums/:albumId?', icon: Images, screen: AlbumsRoute },
   shared: { label: 'Shared', path: '/shared', icon: Link2, screen: SharedPage },
   trash: { label: 'Trash', path: '/trash', icon: Trash2, screen: TrashPage },
   storage: { label: 'Storage', path: '/storage', icon: HardDrive, screen: StoragePage },

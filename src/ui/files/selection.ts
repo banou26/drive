@@ -8,6 +8,8 @@ export type SelectionAction =
   | { type: 'range', id: Id, ids: readonly Id[] }
   | { type: 'move', by: number, extend: boolean, ids: readonly Id[] }
   | { type: 'all', ids: readonly Id[] }
+  | { type: 'extend', id: Id, ids: readonly Id[] }
+  | { type: 'mark', ids: readonly Id[], on: boolean }
   | { type: 'clear' }
   | { type: 'reset' }
 
@@ -47,6 +49,20 @@ export const select = (state: Selection, action: SelectionAction): Selection => 
     }
     case 'all':
       return { selected: new Set(action.ids), anchor: state.anchor, active: state.active }
+    case 'extend':
+      return {
+        selected: new Set([...state.selected, ...between(action.ids, state.anchor ?? action.id, action.id)]),
+        anchor: action.id,
+        active: action.id,
+      }
+    case 'mark': {
+      const selected = new Set(state.selected)
+      for (const id of action.ids) {
+        if (action.on) selected.add(id)
+        else selected.delete(id)
+      }
+      return { ...state, selected }
+    }
     case 'clear':
       return { selected: new Set(), anchor: null, active: state.active }
     case 'reset':

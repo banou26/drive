@@ -66,7 +66,7 @@ export const stateOf = (job: UploadJob): string => {
     case 'stored':
       return 'Saving'
     case 'done':
-      return 'Done'
+      return job.duplicate ? 'Already uploaded' : 'Done'
     case 'failed':
       return 'Failed'
     case 'cancelled':
