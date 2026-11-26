@@ -94,8 +94,9 @@ const PrivacyPage = () => {
         </p>
         <p>
           Your browser talks to that storage directly, so it sees your IP address. If an S3 host does not allow a read from
-          the browser, the read is made through the FKN relay as a link that opens one file for a few minutes. Only
-          encrypted files are read this way. Your S3 secret key and your WebDAV passwords and tokens are never sent through
+          the browser, the read is made through the FKN relay as a link that opens one file for a few minutes. On S3
+          storage with encryption off, a file read this way passes through the FKN relay unencrypted. WebDAV storage is
+          never read through the relay. Your S3 secret key and your WebDAV passwords and tokens are never sent through
           the relay.
         </p>
         <p>

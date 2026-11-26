@@ -1,5 +1,5 @@
-// The owner's rule: every request leaves from the browser, and the FKN relay only ever makes a ranged GET of a sealed
-// S3 object the browser was refused, as a presigned url, so it never sees a credential or a readable byte.
+// The owner's rule: every request leaves from the browser, and the FKN relay only ever makes a ranged GET of an S3
+// object the browser was refused, as a presigned url, so it never sees a credential. WebDAV never goes through it.
 import type { S3Config } from '../../src/domain/types'
 import type { Platform } from '../../src/platform/port'
 
@@ -147,22 +147,42 @@ describe('a create-only write', () => {
   })
 })
 
-describe('everything else never reaches the relay', () => {
-  test('a readable S3 backend', async () => {
-    browser({ gets: true })
+describe('a readable S3 backend', () => {
+  test('a blocked GET is made by the relay as a presigned url too, with no credential anywhere in it', async () => {
+    const seen = browser({ gets: true })
     const { stub, calls } = relay()
     const store = createS3Store(config(false), { relay: stub, now: () => START })
-    await expect(text(store.read('a.txt', 0, 4))).rejects.toMatchObject({ code: 'blocked' })
-    await expect(text(store.read('a.txt', 0, 4))).rejects.toMatchObject({ code: 'blocked' })
+    expect(await text(store.read('Docs/a.txt', 2, 6))).toBe('2345')
+    expect(seen.map(each => each.method)).toEqual(['GET'])
+    expect(calls).toHaveLength(1)
+    const [call] = calls
+    const url = new URL(call!.url)
+    expect(url.origin + url.pathname).toBe('https://s3.example.test/box/drive/Docs/a.txt')
+    expect(url.searchParams.get('X-Amz-Signature')).toMatch(/^[0-9a-f]{64}$/)
+    expect(url.searchParams.get('X-Amz-SignedHeaders')).toBe('host')
+    expect(Object.keys((call!.init as { headers: object }).headers)).toEqual(['range'])
+    expect(JSON.stringify(call)).not.toMatch(/authorization/i)
+    expect(JSON.stringify(call)).not.toContain(SECRET)
+  })
+
+  test('a blocked write still never reaches the relay', async () => {
+    browser({ gets: true, all: true })
+    const { stub, calls } = relay()
+    const store = createS3Store(config(false), { relay: stub, now: () => START })
+    await expect(store.put('Docs/a.txt', new Blob(['x']))).rejects.toMatchObject({ code: 'blocked' })
+    await expect(store.remove('Docs/a.txt')).rejects.toMatchObject({ code: 'blocked' })
     expect(calls).toEqual([])
   })
+})
+
+describe('everything else never reaches the relay', () => {
 
   test('a WebDAV backend, encrypted or not', async () => {
     browser({ gets: true })
     const { stub, calls } = relay()
     const store = createWebDavStore({ kind: 'webdav', name: 'Box', url: 'https://dav.example.test/f/', auth: { token: 't' } })
     await expect(text(store.read('a', 0, 4))).rejects.toMatchObject({ code: 'blocked' })
-    const read = createRelayRead({ kind: 'webdav', encrypted: true }, stub)
+    const read = createRelayRead({ kind: 'webdav' }, stub)
     const refused = () => Promise.reject(Object.assign(new Error('refused'), { code: 'blocked' }))
     await expect(read(refused, async () => 'https://dav.example.test/f/a', 'bytes=0-3')).rejects.toMatchObject({ code: 'blocked' })
     expect(calls).toEqual([])
@@ -170,7 +190,7 @@ describe('everything else never reaches the relay', () => {
 
   test('a GET refused for another reason than blocked', async () => {
     const { stub, calls } = relay()
-    const read = createRelayRead({ kind: 's3', encrypted: true }, stub)
+    const read = createRelayRead({ kind: 's3' }, stub)
     const denied = () => Promise.reject(Object.assign(new Error('denied'), { code: 'denied' }))
     await expect(read(denied, async () => 'https://s3.example.test/x', 'bytes=0-3')).rejects.toMatchObject({ code: 'denied' })
     expect(calls).toEqual([])

@@ -19,14 +19,15 @@ export type RelayRead = (
 
 /**
  * The one way bytes of an external backend reach the FKN relay. Every GET goes from the browser first. Only for an
- * encrypted S3 backend, and only once its direct GET rejected `blocked`, the same GET is made by the relay as a
- * presigned url with nothing but `range` beside it: no credential, no Authorization header, no write, list or head,
- * and never a readable backend's bytes. After one such refusal the backend's reads go to the relay first.
+ * S3 backend, and only once its direct GET rejected `blocked`, the same GET is made by the relay as a presigned url
+ * with nothing but `range` beside it: no credential, no Authorization header, no write, list or head, and never
+ * WebDAV. A readable S3 backend's bytes pass through the relay in the clear, which the privacy page says.
+ * After one such refusal the backend's reads go to the relay first.
  * Do not add a nonce or a cache-busting header: the relay caches every request, and one range asked again inside a
  * presign window is meant to be answered from that cache.
  */
-export const createRelayRead = (config: Pick<BackendConfig, 'kind' | 'encrypted'>, relay: Platform['relay'] | null, now = Date.now): RelayRead => {
-  const allowed = config.kind === 's3' && config.encrypted ? relay : null
+export const createRelayRead = (config: Pick<BackendConfig, 'kind'>, relay: Platform['relay'] | null, now = Date.now): RelayRead => {
+  const allowed = config.kind === 's3' ? relay : null
   let blocked = false
   return async (direct, presign, range, signal) => {
     if (!allowed || !blocked) {
