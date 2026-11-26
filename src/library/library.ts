@@ -1,0 +1,155 @@
+import type { Draft, Op } from '../domain/ops'
+import type { LibraryView } from '../domain/types'
+import type { Platform, PlatformErrorCode } from '../platform/port'
+import type { LibraryState, LibraryStatus } from './state'
+
+import { createClock, newWriterId } from '../domain/clock'
+import { emptyRegisters } from '../domain/merge'
+import { emptyView } from '../domain/view'
+import { maintain } from './compact'
+import { createLog } from './log'
+import { absorb } from './state'
+import { syncOnce } from './sync'
+import { isOp, isOps } from './validate'
+
+export type { LibraryStatus } from './state'
+
+/** Same-origin delivery of stored ops between contexts of one library. What arrives is checked like a decoded segment. */
+export type Channel = { post: (ops: readonly Op[]) => void, listen: (receive: (message: unknown) => void) => () => void }
+
+/** `tryRun` answers `null` without running when another context holds the lock. */
+export type Locks = { tryRun: <T>(name: string, run: () => Promise<T>) => Promise<T | null> }
+
+export type Library = {
+  subscribe: (listener: () => void) => () => void
+  /** The same object until something changes. */
+  view: () => LibraryView
+  status: () => LibraryStatus
+  libraryId: () => string | null
+  /** Stamps and applies the drafts at once, and resolves when they are stored in the account. */
+  commit: (drafts: readonly Draft[]) => Promise<void>
+  /** Whether committed ops are still waiting to be stored. */
+  pending: () => boolean
+  /** The code of the last rejection of the batch still waiting to be stored, `null` once it is stored. */
+  problem: () => PlatformErrorCode | null
+  /** Reads what other writers stored. Single flight: a call during a run joins it and one more run follows. */
+  sync: () => Promise<void>
+  unlock: () => Promise<void>
+  close: () => void
+}
+
+export type LibraryOptions = {
+  files: Platform['files']
+  now?: () => number
+  /** For tests. A writer id is never used by two library instances: a reader skips a seq it already covers. */
+  writer?: string
+  channel?: (libraryId: string) => Channel
+  locks?: Locks
+  /** Milliseconds between a commit and its flush, 250 by default. */
+  flushDelay?: number
+  /** How many listed segments above the loaded covers trigger compaction, 64 by default. */
+  compactAfter?: number
+}
+
+export const createLibrary = (options: LibraryOptions): Library => {
+  const listeners = new Set<() => void>()
+  const writer = options.writer ?? newWriterId()
+  const compactAfter = options.compactAfter ?? 64
+  const state: LibraryState = {
+    files: options.files,
+    now: options.now ?? Date.now,
+    writer,
+    clock: createClock(writer),
+    registers: emptyRegisters(),
+    view: emptyView(),
+    status: 'loading',
+    libraryId: null,
+    rootStamp: null,
+    loadedCovers: {},
+    snapshots: new Map(),
+    appliedPaths: new Set(),
+    storedSeq: 0,
+    notify: () => {
+      for (const listener of listeners) listener()
+    },
+  }
+  let channel: Channel | null = null
+  let unlisten: (() => void) | null = null
+  let running: Promise<void> | null = null
+  let queued: Promise<void> | null = null
+  let closed = false
+
+  const log = createLog(state, {
+    flushDelay: options.flushDelay ?? 250,
+    canFlush: () => state.libraryId !== null && state.status !== 'unsupported' && state.status !== 'retired',
+    onStored: ops => channel?.post(ops),
+  })
+
+  const adopt = (libraryId: string) => {
+    if (closed || state.libraryId === libraryId) return
+    state.libraryId = libraryId
+    unlisten?.()
+    channel = options.channel?.(libraryId) ?? null
+    unlisten = channel?.listen(message => {
+      if (isOps(message)) absorb(state, message)
+    }) ?? null
+    state.notify()
+  }
+
+  const run = async () => {
+    if (closed) return
+    const listing = await syncOnce(state, adopt)
+    if (!listing || closed) return
+    log.kick()
+    // A snapshot holds every op in memory, so one written with an unstored batch would publish an edit that may never be stored.
+    const maintenance = () => maintain(state, listing, log.pending() ? Infinity : compactAfter).catch(() => {})
+    if (options.locks) await options.locks.tryRun(`drive:maintain:${state.libraryId}`, maintenance)
+    else await maintenance()
+  }
+
+  const sync = (): Promise<void> => {
+    if (!running) {
+      running = run().finally(() => {
+        running = null
+      })
+      return running
+    }
+    queued ??= running.then(() => {
+      queued = null
+      return sync()
+    })
+    return queued
+  }
+
+  return {
+    subscribe: listener => {
+      listeners.add(listener)
+      return () => {
+        listeners.delete(listener)
+      }
+    },
+    view: () => state.view,
+    status: () => state.status,
+    libraryId: () => state.libraryId,
+    commit: drafts => {
+      if (closed) return Promise.reject(new Error('The library is closed.'))
+      if (drafts.length === 0) return Promise.resolve()
+      const ops = drafts.map(draft => ({ ...draft, s: state.clock.next(state.now()) }) as Op)
+      if (!ops.every(isOp)) return Promise.reject(new Error('A draft does not form a valid op.'))
+      absorb(state, ops)
+      return log.push(ops)
+    },
+    pending: log.pending,
+    problem: log.problem,
+    sync,
+    unlock: async () => {
+      if (await state.files.unlock()) await sync()
+    },
+    close: () => {
+      closed = true
+      log.close()
+      unlisten?.()
+      listeners.clear()
+    },
+  }
+}

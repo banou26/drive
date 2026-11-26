@@ -134,6 +134,17 @@ export default defineConfig(() => {
           },
         },
         {
+          files: ['src/library/**'],
+          rules: {
+            'no-restricted-imports': restrictedImports([
+              {
+                group: ['*', '!./**', '!../domain/**', '!../platform/port'],
+                message: 'src/library imports only src/library, src/domain and src/platform/port.',
+              },
+            ]),
+          },
+        },
+        {
           files: ['src/crypto/**'],
           rules: {
             'no-restricted-imports': restrictedImports([

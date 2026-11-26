@@ -32,23 +32,34 @@ export const registerKey = (op: Pick<Op, 'e' | 'id' | 'g'> & { k?: string }): st
 export const entityKey = (op: Pick<Op, 'e' | 'id'>): string => `${op.e}\0${op.id}`
 
 /**
- * `cloud.fs` layout. Every path but `HEAD_PATH` is written once by one writer and never rewritten.
+ * `cloud.fs` layout. Every log and snapshot path is written once, with one content, and never changed.
  *   v2/root               { v, libraryId }
  *   v2/log/<writer>/<seq> one flushed batch of ops; <seq> is 8 decimal digits from 00000001, in order, no gaps
- *   v2/snap/<id>          gzip of { v, covers, ops }: the surviving op of every register up to `covers`
- *   v2/head               { v, snapshot, covers }: `covers[writer]` is the last <seq> of that writer the snapshot folds
+ *   v2/snap/<id>          gzip of { v, covers, ops }: at least the surviving op of every register up to `covers`,
+ *                         where `covers[writer]` is the last <seq> of that writer it folds
+ * There is no pointer to a current snapshot, because nothing here can be written conditionally. A reader loads every
+ * snapshot listed. A file is deleted only by a reader that has loaded a snapshot making it redundant, see `dominates`.
  */
 export const ROOT_PATH = 'v2/root'
-export const HEAD_PATH = 'v2/head'
 export const LOG_PREFIX = 'v2/log/'
 export const SNAP_PREFIX = 'v2/snap/'
 export const FORMAT_VERSION = 1
 
 export type Covers = Record<string, number>
 export type Root = { v: number, libraryId: string }
-export type Head = { v: number, snapshot: string, covers: Covers }
 export type Segment = { v: number, ops: Op[] }
 export type Snapshot = { v: number, covers: Covers, ops: Op[] }
+
+/**
+ * Whether snapshot `a` makes snapshot `b` redundant: it covers at least as much for every writer, and on equal
+ * covers the greater path wins. A strict order every device computes alike, so its greatest element is never deleted.
+ */
+export const dominates = (a: { path: string, covers: Covers }, b: { path: string, covers: Covers }): boolean => {
+  const atLeast = Object.entries(b.covers).every(([writer, seq]) => (a.covers[writer] ?? 0) >= seq)
+  if (!atLeast) return false
+  const equal = Object.entries(a.covers).every(([writer, seq]) => (b.covers[writer] ?? 0) >= seq)
+  return !equal || a.path > b.path
+}
 
 export const segmentPath = (writer: string, seq: number): string =>
   `${LOG_PREFIX}${writer}/${String(seq).padStart(8, '0')}`

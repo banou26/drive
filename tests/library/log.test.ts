@@ -1,0 +1,31 @@
+// A reader may already hold a segment whose write looked failed, so a retry must store the same bytes at the same seq.
+import { expect, test } from 'vite-plus/test'
+
+import { segmentPath } from '../../src/domain/ops'
+import { decodeSegment } from '../../src/library/codec'
+import { folder, gate, plain, world } from './helpers'
+
+test('a failed flush is retried with its exact batch at seq 1, and a commit made meanwhile lands in seq 2', async () => {
+  const { device, open, paths, bytes } = world()
+  const deviceA = device()
+  const gated = gate(deviceA.files, 'write', path => path === segmentPath('writerA01', 1))
+  const a = open(gated.files, { writer: 'writerA01' })
+  await a.sync()
+  deviceA.failNext('files.write', 'unavailable')
+  const first = a.commit(folder('d1'))
+  await gated.arrived
+  const second = a.commit(folder('d2'))
+  gated.release()
+  await first
+  await second
+  expect(gated.writes.filter(path => path === segmentPath('writerA01', 1)).length).toBe(2)
+  const own = paths().filter(path => path.startsWith('v2/log/writerA01/'))
+  expect(own).toEqual([segmentPath('writerA01', 1), segmentPath('writerA01', 2)])
+  const one = await decodeSegment(bytes(segmentPath('writerA01', 1)) ?? new Uint8Array())
+  const two = await decodeSegment(bytes(segmentPath('writerA01', 2)) ?? new Uint8Array())
+  expect(typeof one === 'object' && one.ops.map(op => op.id)).toEqual(['d1', 'd1', 'd1'])
+  expect(typeof two === 'object' && two.ops.map(op => op.id)).toEqual(['d2', 'd2', 'd2'])
+  const b = open(device().files)
+  await b.sync()
+  expect(plain(b.view())).toEqual(plain(a.view()))
+})

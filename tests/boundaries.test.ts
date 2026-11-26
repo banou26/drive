@@ -31,6 +31,7 @@ test('the scan sees the imports it checks', () => {
   expect(show(edges)).toContain('src/platform/index.ts -> ../../tests/fake/browser')
   expect(show(edges)).toContain('src/sw/sw.ts -> ./protocol')
   expect(show(edges)).toContain('src/domain/ops.ts -> ./types')
+  expect(show(edges)).toContain('src/library/sync.ts -> ../platform/port')
 })
 
 test('@fkn/lib is imported only by src/platform/fkn.ts', () => {
@@ -56,4 +57,13 @@ test('src/ui never imports src/platform/fkn or src/platform/errors', () => {
   const reaching = edges.filter(edge =>
     within(edge.file, 'src/ui') && /^src\/platform\/(fkn|errors)(\.ts)?$/.test(edge.target))
   expect(show(reaching)).toEqual([])
+})
+
+test('src/library imports only src/library, src/domain and src/platform/port', () => {
+  const outside = edges.filter(edge =>
+    within(edge.file, 'src/library')
+    && !within(edge.target, 'src/library')
+    && !within(edge.target, 'src/domain')
+    && !/^src\/platform\/port(\.ts)?$/.test(edge.target))
+  expect(show(outside)).toEqual([])
 })
