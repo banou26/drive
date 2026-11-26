@@ -48,9 +48,13 @@ test('a check, a shift click range and a day\'s check select; Favorite then the 
   await expect(page).toHaveURL(/\/photos\?filter=favorites$/)
   await expect.poll(() => names(page)).toEqual(['photo-00002.png', 'photo-00003.png', 'photo-00004.png', 'photo-00009.png', 'photo-00010.png', 'photo-00011.png', 'photo-00012.png'])
 
-  await photos(page).focus()
-  await page.keyboard.press('ControlOrMeta+a')
-  await expect(bar(page)).toContainText('7 selected')
+  await expect(page.getByRole('gridcell')).toHaveCount(7)
+  // The grid's key handler arms after paint, and a driver presses faster than that, so the whole attempt is retried.
+  await expect(async () => {
+    await photos(page).focus({ timeout: 2_000 })
+    await page.keyboard.press('ControlOrMeta+a')
+    await expect(bar(page)).toContainText('7 selected', { timeout: 2_000 })
+  }).toPass({ timeout: 15_000 })
   await bar(page).getByRole('button', { name: 'Move to trash' }).click()
   await expect(photos(page)).toContainText('Nothing found')
   await page.getByRole('navigation', { name: 'Filter' }).getByRole('link', { name: 'All' }).click()
