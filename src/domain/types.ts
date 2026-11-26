@@ -83,6 +83,58 @@ export type Content = {
   thumbs?: Thumbs
 }
 
+/**
+ * A link to a folder or an album as it was when the link was made. The link opens a manifest: a sealed object on
+ * FKN storage listing the files with the key of each one's FKN copy. `exposed` records which copies the manifest
+ * names, as `[content id, locator]`, because ending the link means storing each of them again under a fresh key.
+ * `ending` is set once the manifest is deleted and stays until every exposed copy is replaced or is still named by
+ * another link.
+ */
+export type Share = {
+  id: Id
+  kind: 'folder' | 'album'
+  /** The folder's or album's id. */
+  target: Id
+  name: string
+  madeAt: number
+  count: number
+  manifest: { locator: string, key: string }
+  /** The link's own pack of thumbnails, holding only the pictures of its files. */
+  pack: { locator: string, key: string } | null
+  exposed: readonly (readonly [content: Id, locator: string])[]
+  ending: boolean
+}
+
+/**
+ * What a folder or album link opens, as JSON in a sealed object. It names only files of that folder tree or album
+ * that were not in the trash when the link was made, and nothing else of the library.
+ */
+export type ShareManifest = {
+  v: 1
+  kind: 'folder' | 'album'
+  name: string
+  madeAt: number
+  /** A folder link's folders, the shared folder first. `parent` indexes this list and is -1 for the first. */
+  folders: { name: string, parent: number }[]
+  files: ShareFile[]
+  pack: { locator: string, key: string } | null
+}
+
+export type ShareFile = {
+  name: string
+  /** Index into `folders`; -1 in an album link. */
+  folder: number
+  size: number
+  modifiedAt: number
+  locator: string
+  key: string
+  media?: Media
+  /** Where its picture sits in the link's pack. */
+  thumb?: { offset: number, length: number, tint: string }
+}
+
+export const SHARE_MAX_FILES = 20_000
+
 /** A named set of files. `items` maps a file's id to when it was added; a file that is gone or trashed is skipped on reading. */
 export type Album = { id: Id, name: string, createdAt: number, cover: Id | null, items: ReadonlyMap<Id, number> }
 
@@ -133,6 +185,7 @@ export type LibraryView = {
   contents: ReadonlyMap<Id, Content>
   backends: ReadonlyMap<Id, BackendEntry>
   albums: ReadonlyMap<Id, Album>
+  shares: ReadonlyMap<Id, Share>
   /** A `primary` that names no existing backend reads as `FKN_BACKEND`. */
   storage: StorageSettings
 }

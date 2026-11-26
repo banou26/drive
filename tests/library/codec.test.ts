@@ -7,6 +7,7 @@ import { decodeRoot, decodeSegment, decodeSnapshot, encodeRoot, encodeSegment, e
 
 const KEY = 'AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8'
 const S = '0000000000000010000writer01'
+const LOCATOR = 'https://cdn.fkn.app/123e4567-e89b-42d3-a456-426614174000'
 
 const VALID: Op[] = [
   { s: S, e: 'folder', id: 'd1', g: 'born', v: 1 },
@@ -59,6 +60,15 @@ const VALID: Op[] = [
   { s: S, e: 'album', id: 'a1', g: 'item', k: 'f2', v: null },
   { s: S, e: 'album', id: 'a2', g: 'dead', v: true },
   { s: S, e: 'content', id: 'c1', g: 'media', v: { kind: 'image', takenAt: -3_600_000, width: 1, height: 1 } },
+  {
+    s: S, e: 'share', id: 's1', g: 'info', v: {
+      kind: 'folder', target: 'd1', name: 'Trip', madeAt: 5, count: 1, manifest: { locator: LOCATOR, key: KEY },
+      pack: { locator: LOCATOR, key: KEY }, exposed: [['c1', LOCATOR]],
+    },
+  },
+  { s: S, e: 'share', id: 's2', g: 'info', v: { kind: 'album', target: 'a1', name: 'A', madeAt: 0, count: 0, manifest: { locator: LOCATOR, key: KEY }, pack: null, exposed: [] } },
+  { s: S, e: 'share', id: 's1', g: 'ending', v: true },
+  { s: S, e: 'share', id: 's1', g: 'dead', v: true },
 ]
 
 const op = (fields: Record<string, unknown>) => fields as unknown as Op
@@ -90,6 +100,7 @@ const settings = VALID[22] as Record<string, unknown>
 const media = VALID[23] as Record<string, unknown>
 const thumbs = VALID[25] as Record<string, unknown>
 const album = VALID[28] as Record<string, unknown>
+const share = VALID[35] as Record<string, unknown>
 const withValue = (from: Record<string, unknown>, fields: Record<string, unknown>) => op({ ...from, v: { ...(from.v as object), ...fields } })
 const grid = (fields: Record<string, unknown>) => withValue(thumbs, { grid: { pack: 'p1', offset: 0, length: 9, ...fields } })
 const withConfig = (fields: Record<string, unknown>, from = s3) => op({ ...from, v: { ...(from.v as object), ...fields } })
@@ -203,6 +214,24 @@ const badOps: [string, Op][] = [
   ['a cover that is not an id', op({ s: S, e: 'album', id: 'a1', g: 'cover', v: 'a/b' })],
   ['info on a content', op({ ...album, e: 'content' })],
   ['thumbs on an album', op({ ...thumbs, e: 'album' })],
+  ['a share of an unknown kind', withValue(share, { kind: 'file' })],
+  ['a share with a target that is not an id', withValue(share, { target: 'a/b' })],
+  ['a share with a name around spaces', withValue(share, { name: ' Trip ' })],
+  ['a share made at a fraction', withValue(share, { madeAt: 1.5 })],
+  ['a share with a negative count', withValue(share, { count: -1 })],
+  ['a share with a manifest on another host', withValue(share, { manifest: { locator: 'https://other.example/123e4567-e89b-42d3-a456-426614174000', key: KEY } })],
+  ['a share with an upper case manifest uuid', withValue(share, { manifest: { locator: LOCATOR.toUpperCase().replace('HTTPS://CDN.FKN.APP', 'https://cdn.fkn.app'), key: KEY } })],
+  ['a share with a short manifest key', withValue(share, { manifest: { locator: LOCATOR, key: 'short' } })],
+  ['a share with a pack missing its key', withValue(share, { pack: { locator: LOCATOR } })],
+  ['a share with an exposed pair of one', withValue(share, { exposed: [['c1']] })],
+  ['a share with an exposed locator off FKN', withValue(share, { exposed: [['c1', 'u']] })],
+  ['a share with too many exposed pairs', withValue(share, { exposed: Array.from({ length: 20_001 }, () => ['c1', LOCATOR]) })],
+  ['a share without exposed', op({ ...share, v: { ...(share.v as object), exposed: undefined } })],
+  ['a share with an extra field', withValue(share, { ending: false })],
+  ['an album info on a share', op({ ...album, e: 'share' })],
+  ['a share info on an album', op({ ...share, e: 'album' })],
+  ['an ending that is not boolean', op({ s: S, e: 'share', id: 's1', g: 'ending', v: 1 })],
+  ['an ending on an album', op({ s: S, e: 'album', id: 'a1', g: 'ending', v: true })],
 ]
 
 describe('decoding rejects', () => {

@@ -68,6 +68,22 @@ const albumDraft = (random: Random): Draft => {
   return { e: 'album', id, g: 'item', k: pick(random, NODE_IDS), v: random() < 0.3 ? null : Math.floor(random() * 4) }
 }
 
+const SHARE_IDS = ['s0', 's1']
+const LOCATORS = ['https://cdn.fkn.app/00000000-0000-4000-8000-000000000000', 'https://cdn.fkn.app/00000000-0000-4000-8000-000000000001']
+
+const shareDraft = (random: Random): Draft => {
+  const id = pick(random, SHARE_IDS)
+  const roll = random()
+  if (roll < 0.15) return { e: 'share', id, g: 'dead', v: true }
+  if (roll < 0.45) return { e: 'share', id, g: 'ending', v: random() < 0.7 }
+  const manifest = { locator: pick(random, LOCATORS), key: KEY }
+  const exposed = CONTENT_IDS.filter(() => random() < 0.5).map(content => [content, pick(random, LOCATORS)] as const)
+  return {
+    e: 'share', id, g: 'info',
+    v: { kind: pick(random, ['folder', 'album'] as const), target: pick(random, NODE_IDS), name: `s${Math.floor(random() * 3)}`, madeAt: 1, count: exposed.length, manifest, pack: random() < 0.5 ? null : manifest, exposed },
+  }
+}
+
 const contentDraft = (random: Random): Draft => {
   const id = pick(random, CONTENT_IDS)
   if (random() < 0.25) return photoDraft(random, id)
@@ -94,6 +110,7 @@ const randomDraft = (random: Random): Draft => {
   }
   if (roll < 0.14) return storageDraft(random)
   if (roll < 0.2) return albumDraft(random)
+  if (roll < 0.24) return shareDraft(random)
   return roll < 0.3 ? contentDraft(random) : nodeDraft(random)
 }
 
@@ -139,7 +156,7 @@ const deliveries = (random: Random, ops: readonly Op[]): Op[][] => {
 
 const byKey = <T>(map: ReadonlyMap<string, T>) => [...map.entries()].sort(([a], [b]) => (a < b ? -1 : 1))
 const plain = (view: LibraryView) =>
-  ({ nodes: byKey(view.nodes), contents: byKey(view.contents), backends: byKey(view.backends), albums: byKey(view.albums), storage: view.storage })
+  ({ nodes: byKey(view.nodes), contents: byKey(view.contents), backends: byKey(view.backends), albums: byKey(view.albums), shares: byKey(view.shares), storage: view.storage })
 const effective = (view: LibraryView) => [...view.nodes.keys()].sort().map(id => [id, parentOf(view, id)])
 
 const reachesRoot = (view: LibraryView) =>

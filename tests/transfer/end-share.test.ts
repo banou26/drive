@@ -1,0 +1,130 @@
+// A key handed out in a manifest cannot be taken back: ending a folder link deletes the manifest at once, then stores
+// every copy it listed again under a fresh key, even when the tab that began it closes half way.
+import type { Platform } from '../../src/platform/port'
+
+import { describe, expect, test } from 'vite-plus/test'
+
+import { FKN_BACKEND } from '../../src/domain/types'
+import { createShare, endShare, resumeEnding } from '../../src/transfer/collection-share'
+import { ACCOUNT, folder, gate } from '../library/helpers'
+import { manualPacks } from './photo-rig'
+import { fknOf, openAnonymously, pairOf, shareParts, textAnonymously, tripTree } from './share-rig'
+import { storageWorld } from './storage-rig'
+
+const FILES = ['f1', 'f2', 'f3', 'f4', 'f5']
+
+const fiveFiles = async () => {
+  const w = storageWorld()
+  const d = await w.device()
+  await d.library.commit(folder('top', 'Five'))
+  for (const id of FILES) await d.addFile(id, `${id}.txt`, `text of ${id}`, [FKN_BACKEND], 'top')
+  const shareId = await createShare(shareParts(w, d), { kind: 'folder', target: 'top' })
+  const old = new Map(FILES.map(id => [id, pairOf(d, `c-${id}`)!]))
+  return { w, d, shareId, old }
+}
+
+describe('endShare', () => {
+  test('the manifest and link pack go at once; then every old pair stops opening, every file still opens, and the share is dead', async () => {
+    const w = storageWorld()
+    const d = await w.device()
+    await tripTree(d)
+    const id = await createShare(shareParts(w, d), { kind: 'folder', target: 'top' })
+    const share = d.library.view().shares.get(id)!
+    const old = [pairOf(d, 'c-a')!, pairOf(d, 'c-b')!]
+    const atFirstPut: boolean[] = []
+    d.wraps.set(FKN_BACKEND, backend => ({
+      ...backend,
+      put: (...args) => {
+        atFirstPut.push(w.server.state.objects.has(share.manifest.locator))
+        return backend.put(...args)
+      },
+    }))
+    const progress: number[][] = []
+    await endShare(d.parts, id, (done, total) => progress.push([done, total]))
+    expect(atFirstPut).toEqual([false, false])
+    expect(progress).toEqual([[1, 2], [2, 2]])
+    expect(await openAnonymously(w, share.manifest.locator, share.manifest.key)).toBe(null)
+    for (const [locator, key] of old) expect(await openAnonymously(w, locator, key)).toBe(null)
+    expect([pairOf(d, 'c-a')![0], pairOf(d, 'c-b')![0]]).not.toContain(old[0]![0])
+    expect(await textAnonymously(w, ...pairOf(d, 'c-a')!)).toBe('aaa')
+    expect([await d.read('a.txt'), await d.read('b.txt')]).toEqual(['aaa', 'bbb'])
+    expect(d.library.view().shares.has(id)).toBe(false)
+    expect(w.server.objectUrls(ACCOUNT).sort()).toEqual([fknOf(d, 'c-a')!.locator, fknOf(d, 'c-b')!.locator].sort())
+  })
+
+  test('the link pack goes with the manifest', async () => {
+    const w = storageWorld()
+    const d = await w.device()
+    await tripTree(d)
+    const packs = manualPacks(d)
+    packs.add('c-a', Uint8Array.of(1, 2), '#000000')
+    await packs.flush()
+    const id = await createShare(shareParts(w, d), { kind: 'folder', target: 'top' })
+    const pack = d.library.view().shares.get(id)!.pack!
+    expect(await openAnonymously(w, pack.locator, pack.key)).toEqual(Uint8Array.of(1, 2))
+    await endShare(d.parts, id)
+    expect(await openAnonymously(w, pack.locator, pack.key)).toBe(null)
+  })
+
+  test('each copy is stored again before the old one is removed', async () => {
+    const w = storageWorld()
+    const first = await w.device()
+    await first.library.commit(folder('top', 'One'))
+    await first.addFile('f1', 'f1.txt', 'one', [FKN_BACKEND], 'top')
+    const id = await createShare(shareParts(w, first), { kind: 'folder', target: 'top' })
+    const old = fknOf(first, 'c-f1')!
+    let logs = 0
+    let gated: ReturnType<typeof gate> | undefined
+    const d = await w.device({
+      files: (files: Platform['files']) => {
+        gated = gate(files, 'write', path => path.startsWith('v2/log/') && ++logs === 2)
+        return gated.files
+      },
+    })
+    const ending = endShare(d.parts, id)
+    await gated!.arrived
+    expect(w.server.state.objects.has(old.locator)).toBe(true)
+    expect(w.server.objectUrls(ACCOUNT)).toHaveLength(2)
+    gated!.release()
+    await ending
+    expect(w.server.state.objects.has(old.locator)).toBe(false)
+    expect(w.server.objectUrls(ACCOUNT)).toEqual([fknOf(d, 'c-f1')!.locator])
+  })
+
+  test('a tab that stops after two of five leaves the link ending, and another device finishes it', async () => {
+    const { w, d, shareId, old } = await fiveFiles()
+    await expect(endShare(d.parts, shareId, done => {
+      if (done === 2) d.library.close()
+    })).rejects.toThrow()
+    const other = await w.device()
+    expect(other.library.view().shares.get(shareId)?.ending).toBe(true)
+    const stillOld = FILES.filter(id => fknOf(other, `c-${id}`)?.locator === old.get(id)![0])
+    expect(stillOld.length).toBeGreaterThan(0)
+    expect(stillOld.length).toBeLessThan(FILES.length)
+    await resumeEnding(other.parts)
+    expect(other.library.view().shares.has(shareId)).toBe(false)
+    for (const id of FILES) {
+      const [locator, key] = old.get(id)!
+      expect(await openAnonymously(w, locator, key)).toBe(null)
+      expect(fknOf(other, `c-${id}`)!.locator).not.toBe(locator)
+      expect(await other.read(`${id}.txt`)).toBe(`text of ${id}`)
+    }
+  })
+
+  test('resumeEnding runs under the shares lock, and does nothing when another context holds it', async () => {
+    const { d, shareId } = await fiveFiles()
+    await d.library.commit([{ e: 'share', id: shareId, g: 'ending', v: true }])
+    const names: string[] = []
+    await resumeEnding(d.parts, {
+      tryRun: async name => {
+        names.push(name)
+        return null
+      },
+    })
+    expect(names).toEqual([`drive:shares:${d.library.libraryId()}`])
+    expect(d.library.view().shares.get(shareId)?.ending).toBe(true)
+    await resumeEnding(d.parts, { tryRun: async (_, run) => run() })
+    expect(d.library.view().shares.has(shareId)).toBe(false)
+    expect(FILES.every(id => fknOf(d, `c-${id}`)?.key !== undefined)).toBe(true)
+  })
+})

@@ -48,6 +48,7 @@ const setup = (account: string | null = 'alice') => {
   }
   const app = createApp(platform, {
     now: server.time,
+    origin: 'https://drive.example',
     tabId: 'tab-a',
     presence: { hold: () => void counts.holds++, alive: async () => false },
     jobs: () => {

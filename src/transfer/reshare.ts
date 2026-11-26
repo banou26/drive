@@ -1,7 +1,9 @@
 import type { Health } from '../backends/open'
+import type { Draft } from '../domain/ops'
 import type { Id } from '../domain/types'
 import type { Parts } from './purge'
 
+import { exposure } from '../domain/share-manifest'
 import { FKN_BACKEND, isFile } from '../domain/types'
 import { platformError } from '../platform/port'
 import { targetsOf } from './policy'
@@ -17,36 +19,41 @@ export const prepareShare = async (parts: Parts, fileId: Id, health?: Health): P
 }
 
 /**
- * Ends a file's share link. While another file of the same content is still shared, only the link ends: the copy and
- * its key stay, since that other link uses them. Otherwise, when FKN is not a target and another copy exists, the FKN
- * copy is dropped with the link in one commit. Otherwise, since a key cannot be taken back, the FKN copy is stored again
- * under a fresh key of its own, and the new copy and the unshared file are one commit, leaving the content's key for
- * every other copy. Either way the old copy is removed only once that commit is stored.
+ * Takes the FKN copy of a content out of every link that named it. Since a key cannot be taken back, the copy is stored
+ * again under a fresh key of its own, leaving the content's key for every other copy; when FKN is not a target and
+ * another copy exists, the FKN copy is dropped instead. `also` goes in the same commit, and the old copy is removed
+ * only once that commit is stored.
  */
-export const stopSharing = async ({ library, backends }: Parts, fileId: Id): Promise<void> => {
+export const rekey = async ({ library, backends }: Parts, contentId: Id, also: readonly Draft[] = []): Promise<void> => {
   const view = library.view()
-  const node = view.nodes.get(fileId)
-  const content = node && isFile(node) ? view.contents.get(node.contentId) : undefined
+  const content = view.contents.get(contentId)
   const backend = backends().get(FKN_BACKEND)
   const old = content?.replicas.find(replica => replica.backendId === FKN_BACKEND)
-  if (!node || !content || !backend || !old) throw platformError('not-found', 'This file has no shared copy.')
-  if (node.sharedAt === null) return
-  const linked = [...view.nodes.values()]
-    .some(other => other.id !== fileId && isFile(other) && other.contentId === content.id && other.sharedAt !== null)
-  if (linked) return library.commit([{ e: 'file', id: fileId, g: 'share', v: null }])
+  if (!content || !backend || !old) throw platformError('not-found', 'This file has no shared copy.')
   if (!targetsOf(view).includes(FKN_BACKEND) && content.replicas.some(replica => replica.backendId !== FKN_BACKEND)) {
-    await library.commit([
-      { e: 'content', id: content.id, g: 'replica', k: FKN_BACKEND, v: null },
-      { e: 'file', id: fileId, g: 'share', v: null },
-    ])
+    await library.commit([{ e: 'content', id: content.id, g: 'replica', k: FKN_BACKEND, v: null }, ...also])
     await backend.remove(old).catch(() => {})
     return
   }
   const source = await backend.open(old, old.key ?? content.key)
   const { replica: { backendId, ...replica }, key } = await backend.put({ size: source.size, stream: source.read(0, source.size) })
-  await library.commit([
-    { e: 'content', id: content.id, g: 'replica', k: backendId, v: { ...replica, key } },
-    { e: 'file', id: fileId, g: 'share', v: null },
-  ])
+  await library.commit([{ e: 'content', id: content.id, g: 'replica', k: backendId, v: { ...replica, key } }, ...also])
   await backend.remove(old).catch(() => {})
+}
+
+/**
+ * Ends a file's share link. While another live link still names the content (another shared file of the same bytes, or
+ * a folder or album link that is not ending), only the link ends and the copy keeps its key. Otherwise see `rekey`.
+ */
+export const stopSharing = async (parts: Parts, fileId: Id): Promise<void> => {
+  const view = parts.library.view()
+  const node = view.nodes.get(fileId)
+  const content = node && isFile(node) ? view.contents.get(node.contentId) : undefined
+  const unshare: Draft = { e: 'file', id: fileId, g: 'share', v: null }
+  if (!node || !content || !content.replicas.some(replica => replica.backendId === FKN_BACKEND)) {
+    throw platformError('not-found', 'This file has no shared copy.')
+  }
+  if (node.sharedAt === null) return
+  if ([...exposure(view).get(content.id) ?? []].some(id => id !== fileId)) return parts.library.commit([unshare])
+  await rekey(parts, content.id, [unshare])
 }

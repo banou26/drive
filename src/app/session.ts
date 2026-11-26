@@ -1,9 +1,10 @@
 import type { LocalHandles } from '../backends/local-handles'
 import type { Backend, ByteSource } from '../backends/port'
-import type { Id, PackSlice } from '../domain/types'
+import type { Id, PackSlice, Share } from '../domain/types'
 import type { Channel, Library, Locks } from '../library/library'
 import type { MediaTools } from '../media/tools'
 import type { AccountInfo, Platform, Quota } from '../platform/port'
+import type { Progress } from '../transfer/collection-share'
 import type { DownloadParts, Save } from '../transfer/download'
 import type { JobStore } from '../transfer/journal'
 import type { Reconciler } from '../transfer/reconcile'
@@ -15,12 +16,14 @@ import type { StorageCommands } from './storage'
 import { createMemoryLocalHandles } from '../backends/local-handles'
 import { createHealth, openContent } from '../backends/open'
 import { createBackends } from '../backends/registry'
+import { shareUrl } from '../domain/share-codec'
 import { trashRoots } from '../domain/tree'
 import { isFile } from '../domain/types'
 import { createLibrary } from '../library/library'
 import { platformError } from '../platform/port'
 import { createBackfill } from '../transfer/backfill'
 import { collect } from '../transfer/collect'
+import { createShare, endShare, resumeEnding } from '../transfer/collection-share'
 import { downloadFile, downloadSelection } from '../transfer/download'
 import { createPackReader, createPackWriter } from '../transfer/packs'
 import { purge, sweepTrash } from '../transfer/purge'
@@ -54,6 +57,12 @@ export type Session = {
   /** Makes the FKN copy a link reaches first when the file has none. */
   share: (id: Id) => Promise<void>
   stopSharing: (id: Id) => Promise<void>
+  /** Folder and album links. `end` resolves once every copy the link listed is out of its reach. */
+  shares: {
+    create: (kind: Share['kind'], target: Id, onProgress?: Progress) => Promise<Id>
+    end: (id: Id, onProgress?: Progress) => Promise<void>
+    url: (share: Share) => string
+  }
   emptyTrash: () => Promise<void>
   close: () => void
 }
@@ -62,6 +71,8 @@ export type SessionOptions = {
   platform: Platform
   account: AccountInfo
   now: () => number
+  /** The origin links are made under. */
+  origin: string
   tabId: string
   channel?: (libraryId: string) => Channel
   locks?: Locks
@@ -130,7 +141,18 @@ const deferredHandles = (get: () => Promise<LocalHandles>): LocalHandles => ({
   request: async id => (await get()).request(id),
 })
 
+/** Runs link changes one after another: a link made while another is ending could name a copy about to be replaced. */
+const serial = () => {
+  let last: Promise<unknown> = Promise.resolve()
+  return <T>(run: () => Promise<T>): Promise<T> => {
+    const next = last.then(run, run)
+    last = next.catch(() => {})
+    return next
+  }
+}
+
 export const createSession = (options: SessionOptions): Session => {
+  const oneAtATime = serial()
   const { platform, now } = options
   const library = createLibrary({ files: platform.files, now, channel: options.channel, locks: options.locks })
   const handles = deferredHandles(whenKnown(library, options.handles ?? createMemoryLocalHandles))
@@ -181,6 +203,7 @@ export const createSession = (options: SessionOptions): Session => {
     backfill.kick()
     void uploads.recover()
     void sweepTrash(parts, now()).catch(() => {})
+    void resumeEnding(parts, options.locks).catch(() => {})
     void refresh()
     collecting = setTimeout(() => void collect({ ...parts, journal }, now()).catch(() => {}), options.collectDelay ?? 60_000)
   })
@@ -206,6 +229,11 @@ export const createSession = (options: SessionOptions): Session => {
     purge: ids => purge(parts, ids),
     share: id => prepareShare(parts, id, health).then(() => actions.share(id)),
     stopSharing: id => stopSharing(parts, id),
+    shares: {
+      create: (kind, target, onProgress) => oneAtATime(() => createShare({ ...parts, now }, { kind, target }, onProgress)),
+      end: (id, onProgress) => oneAtATime(() => endShare(parts, id, onProgress)),
+      url: share => shareUrl(options.origin, share.manifest.locator, share.manifest.key, share.name, share.kind),
+    },
     emptyTrash: () => purge(parts, trashRoots(library.view()).map(node => node.id)),
     close: () => {
       clearTimeout(collecting)

@@ -1,36 +1,23 @@
+import type { Fields } from '../domain/check'
 import type { Covers, Entity, Op } from '../domain/ops'
 
+import { FKN_LOCATOR, hasExactly, isCount, isFields, isMedia, isObjectRef, isText, KEY, matches, TINT } from '../domain/check'
 import { validName } from '../domain/name'
 import { SETTINGS_ID } from '../domain/ops'
+import { SHARE_MAX_FILES } from '../domain/types'
 
-type Fields = Record<string, unknown>
+export { hasExactly, isFields, matches }
 
 const STAMP = /^\d{15}[0-9a-z]{4}[A-Za-z0-9_-]{8,64}$/
 const TOKEN = /^[A-Za-z0-9_-]{8,64}$/
 const ID = /^[A-Za-z0-9_-]{1,64}$/
-const KEY = /^[A-Za-z0-9_-]{43}$/
 const SHA256 = /^[0-9a-f]{64}$/
-const TINT = /^#[0-9a-f]{6}$/
-const MAX_ZONE = 840
 const MAX_FRAMES = 500
 const MAX_SEQ = 99_999_999
 
 const NODES: Entity[] = ['folder', 'file']
 
-export const isFields = (value: unknown): value is Fields =>
-  typeof value === 'object' && value !== null && !Array.isArray(value)
-
-/** Every required key is present and no other key is. */
-export const hasExactly = (value: Fields, required: string[], optional: string[] = []) =>
-  required.every(key => Object.hasOwn(value, key))
-  && Object.keys(value).every(key => required.includes(key) || optional.includes(key))
-
-const isCount = (value: unknown): value is number => Number.isSafeInteger(value) && (value as number) >= 0
-const isText = (max: number) => (value: unknown) => typeof value === 'string' && value.length > 0 && value.length <= max
 const orNull = (check: (value: unknown) => boolean) => (value: unknown) => value === null || check(value)
-
-export const matches = (pattern: RegExp) => (value: unknown): value is string =>
-  typeof value === 'string' && pattern.test(value)
 
 export const isId = matches(ID)
 const isToken = matches(TOKEN)
@@ -55,20 +42,6 @@ const isReplica = (value: unknown) =>
 
 const isBoolean = (value: unknown) => typeof value === 'boolean'
 
-const isBetween = (min: number, max: number) => (value: unknown) =>
-  typeof value === 'number' && Number.isFinite(value) && value >= min && value <= max
-
-const isPlace = (value: unknown) =>
-  Array.isArray(value) && value.length === 2 && isBetween(-90, 90)(value[0]) && isBetween(-180, 180)(value[1])
-
-const isMedia = (value: unknown) =>
-  isFields(value) && hasExactly(value, ['kind', 'takenAt', 'width', 'height'], ['zone', 'durationMs', 'camera', 'place'])
-  && (value.kind === 'image' || value.kind === 'video') && Number.isSafeInteger(value.takenAt) && isCount(value.width) && isCount(value.height)
-  && (value.zone === undefined || (Number.isInteger(value.zone) && isBetween(-MAX_ZONE, MAX_ZONE)(value.zone)))
-  && (value.durationMs === undefined || isCount(value.durationMs))
-  && (value.camera === undefined || isText(100)(value.camera))
-  && (value.place === undefined || isPlace(value.place))
-
 const isSlice = (value: unknown) =>
   isFields(value) && hasExactly(value, ['pack', 'offset', 'length']) && isId(value.pack) && isCount(value.offset) && isCount(value.length)
 
@@ -80,9 +53,19 @@ const isThumbs = (value: unknown) =>
   isFields(value) && hasExactly(value, ['grid', 'tint'], ['seek']) && isSlice(value.grid) && matches(TINT)(value.tint)
   && (value.seek === undefined || isSeek(value.seek))
 
-const isInfo = (value: unknown) =>
-  isFields(value) && hasExactly(value, ['name', 'createdAt']) && typeof value.name === 'string'
-  && validName(value.name) === value.name && isCount(value.createdAt)
+const isName = (value: unknown) => typeof value === 'string' && validName(value) === value
+
+const isAlbumInfo = (value: unknown) =>
+  isFields(value) && hasExactly(value, ['name', 'createdAt']) && isName(value.name) && isCount(value.createdAt)
+
+const isExposed = (value: unknown) =>
+  Array.isArray(value) && value.length === 2 && isId(value[0]) && matches(FKN_LOCATOR)(value[1])
+
+const isShareInfo = (value: unknown) =>
+  isFields(value) && hasExactly(value, ['kind', 'target', 'name', 'madeAt', 'count', 'manifest', 'pack', 'exposed'])
+  && (value.kind === 'folder' || value.kind === 'album') && isId(value.target) && isName(value.name)
+  && isCount(value.madeAt) && isCount(value.count) && isObjectRef(value.manifest) && orNull(isObjectRef)(value.pack)
+  && Array.isArray(value.exposed) && value.exposed.length <= SHARE_MAX_FILES && value.exposed.every(isExposed)
 
 const isHttpUrl = (value: unknown): value is string => {
   if (typeof value !== 'string' || value.length > 2048) return false
@@ -128,7 +111,7 @@ const isConfig = (value: unknown) => {
 const isStorage = (value: unknown) =>
   isFields(value) && hasExactly(value, ['primary', 'fknMirror']) && isId(value.primary) && isBoolean(value.fknMirror)
 
-const RULES: Record<Op['g'], { entities: Entity[], value: (value: unknown) => boolean }> = {
+const RULES: Record<Op['g'], { entities: Entity[], value: (value: unknown, e: Entity) => boolean }> = {
   born: { entities: NODES, value: isCount },
   name: { entities: NODES, value: isText(1024) },
   parent: { entities: NODES, value: orNull(isId) },
@@ -142,10 +125,11 @@ const RULES: Record<Op['g'], { entities: Entity[], value: (value: unknown) => bo
   storage: { entities: ['settings'], value: isStorage },
   media: { entities: ['content'], value: isMedia },
   thumbs: { entities: ['content'], value: orNull(isThumbs) },
-  info: { entities: ['album'], value: isInfo },
+  info: { entities: ['album', 'share'], value: (value, e) => (e === 'share' ? isShareInfo(value) : isAlbumInfo(value)) },
+  ending: { entities: ['share'], value: isBoolean },
   cover: { entities: ['album'], value: orNull(isId) },
   item: { entities: ['album'], value: orNull(isCount) },
-  dead: { entities: ['folder', 'file', 'content', 'backend', 'album'], value: value => value === true },
+  dead: { entities: ['folder', 'file', 'content', 'backend', 'album', 'share'], value: value => value === true },
 }
 
 export const isOp = (value: unknown): value is Op => {
@@ -158,7 +142,7 @@ export const isOp = (value: unknown): value is Op => {
     && isId(value.id)
     && (value.e !== 'settings' || value.id === SETTINGS_ID)
     && (!keyed || isId(value.k))
-    && rule.value(value.v)
+    && rule.value(value.v, value.e as Entity)
 }
 
 export const isOps = (value: unknown): value is Op[] => Array.isArray(value) && value.every(isOp)

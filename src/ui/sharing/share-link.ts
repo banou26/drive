@@ -11,7 +11,7 @@ export const linkOf = (view: LibraryView, id: Id): string | null => {
   const replica = content?.replicas.find(each => each.backendId === FKN_BACKEND)
   if (!content || !replica) return null
   try {
-    return shareUrl(location.origin, replica.locator, replica.key ?? content.key, node.name)
+    return shareUrl(location.origin, replica.locator, replica.key ?? content.key, node.name, 'file')
   } catch {
     return null
   }

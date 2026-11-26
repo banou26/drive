@@ -45,25 +45,32 @@ const displayName = (bytes: Uint8Array): string | null => {
   }
 }
 
-/** `<origin>/s/<object uuid>#<key>.<name as base64url of UTF-8>`. The key and name sit in the fragment, which no request carries. */
-export const shareUrl = (origin: string, locator: string, key: string, name: string): string => {
+export type ShareKind = 'file' | 'folder' | 'album'
+
+const KINDS = new Map<string | undefined, ShareKind>([[undefined, 'file'], ['d', 'folder'], ['a', 'album']])
+
+/**
+ * `<origin>/s/<object uuid>#<key>.<name as base64url of UTF-8>`, followed by `.d` for a folder or `.a` for an album,
+ * whose object is then a manifest. The key and name sit in the fragment, which no request carries.
+ */
+export const shareUrl = (origin: string, locator: string, key: string, name: string, kind: ShareKind): string => {
   const id = objectId(locator)
   if (!id) throw new Error('The stored copy has no shareable address.')
   if (!KEY.test(key)) throw new Error('The key cannot be shared.')
-  const encoded = name ? `.${toBase64Url(new TextEncoder().encode(name))}` : ''
-  return `${origin.replace(/\/$/, '')}/s/${id}#${key}${encoded}`
+  const encoded = name ? toBase64Url(new TextEncoder().encode(name)) : ''
+  const fragment = kind === 'file' ? (encoded ? `${key}.${encoded}` : key) : `${key}.${encoded}.${kind === 'folder' ? 'd' : 'a'}`
+  return `${origin.replace(/\/$/, '')}/s/${id}#${fragment}`
 }
 
-/** The object, key and display name a share link names, the name without control or direction characters. */
-export const parseShare = (pathname: string, hash: string): { locator: string, key: string, name: string | null } | null => {
+/** The object, key, kind and display name a share link names, the name without control or direction characters. */
+export const parseShare = (pathname: string, hash: string): { locator: string, key: string, name: string | null, kind: ShareKind } | null => {
   const id = /^\/s\/([0-9a-f-]+)\/?$/i.exec(pathname)?.[1]
   if (!id || !UUID.test(id)) return null
-  const fragment = hash.startsWith('#') ? hash.slice(1) : hash
-  const dot = fragment.indexOf('.')
-  const key = dot === -1 ? fragment : fragment.slice(0, dot)
-  if (!KEY.test(key)) return null
-  const bytes = dot === -1 ? null : fromBase64Url(fragment.slice(dot + 1))
-  return { locator: `${CDN_BASE}${id.toLowerCase()}`, key, name: bytes ? displayName(bytes) : null }
+  const [key = '', name, mark, ...rest] = (hash.startsWith('#') ? hash.slice(1) : hash).split('.')
+  const kind = KINDS.get(mark)
+  if (!KEY.test(key) || !kind || rest.length > 0) return null
+  const bytes = name ? fromBase64Url(name) : null
+  return { locator: `${CDN_BASE}${id.toLowerCase()}`, key, name: bytes ? displayName(bytes) : null, kind }
 }
 
 /** A mail to report a stored object. It carries the object's address only, never its key. */

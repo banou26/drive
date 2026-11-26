@@ -1,4 +1,4 @@
-import type { BackendConfig, Id, Media, Replica, Stamp, StorageSettings, Thumbs } from './types'
+import type { BackendConfig, Id, Media, Replica, Share, Stamp, StorageSettings, Thumbs } from './types'
 
 /**
  * One write to one register. A register is `(e, id, g, k)`; the op with the greater stamp wins it.
@@ -7,6 +7,7 @@ import type { BackendConfig, Id, Media, Replica, Stamp, StorageSettings, Thumbs 
  * A node is visible once `born`, `name` and `parent` are all set (and `body` for a file); a content once `blob` is.
  * A backend's `config` holds its address and credentials: they live only in this sealed log and in memory.
  * An album exists once `info` is set; an `item` is keyed by the file's id and holds when it was added.
+ * A share exists once `info` is set and is written once; `ending` and `dead` are its only later changes.
  * A batch that creates an entity carries all of them, and a batch is never split across segments.
  */
 export type Op =
@@ -24,9 +25,11 @@ export type Op =
   | { s: Stamp, e: 'album', id: Id, g: 'info', v: { name: string, createdAt: number } }
   | { s: Stamp, e: 'album', id: Id, g: 'cover', v: Id | null }
   | { s: Stamp, e: 'album', id: Id, g: 'item', k: Id, v: number | null }
+  | { s: Stamp, e: 'share', id: Id, g: 'info', v: Omit<Share, 'id' | 'ending'> }
+  | { s: Stamp, e: 'share', id: Id, g: 'ending', v: boolean }
   | { s: Stamp, e: 'backend', id: Id, g: 'config', v: BackendConfig }
   | { s: Stamp, e: 'settings', id: typeof SETTINGS_ID, g: 'storage', v: StorageSettings }
-  | { s: Stamp, e: 'folder' | 'file' | 'content' | 'backend' | 'album', id: Id, g: 'dead', v: true }
+  | { s: Stamp, e: 'folder' | 'file' | 'content' | 'backend' | 'album' | 'share', id: Id, g: 'dead', v: true }
 
 export type Entity = Op['e']
 

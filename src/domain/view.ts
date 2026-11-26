@@ -1,18 +1,20 @@
 import type { Registers } from './merge'
 import type { Entity, Op } from './ops'
-import type { Album, BackendEntry, Content, Id, LibraryView, Node, Replica, StorageSettings } from './types'
+import type { Album, BackendEntry, Content, Id, LibraryView, Node, Replica, Share, StorageSettings } from './types'
 
 import { registersOf } from './merge'
 import { entityKey, registerKey, SETTINGS_ID } from './ops'
 import { DEFAULT_STORAGE, FKN_BACKEND } from './types'
 
-type ValueOf<G extends Op['g']> = Extract<Op, { g: G }>['v']
+type ValueOf<E extends Entity, G extends Op['g']> = Extract<Op, { g: G }> extends infer O
+  ? O extends { e: infer Of, v: infer V } ? E extends Of ? V : never : never
+  : never
 
 export const emptyView = (): LibraryView =>
-  ({ rev: 0, nodes: new Map(), contents: new Map(), backends: new Map(), albums: new Map(), storage: DEFAULT_STORAGE })
+  ({ rev: 0, nodes: new Map(), contents: new Map(), backends: new Map(), albums: new Map(), shares: new Map(), storage: DEFAULT_STORAGE })
 
-const read = <G extends Op['g']>(registers: Registers, e: Entity, id: Id, g: G): ValueOf<G> | undefined =>
-  registers.live.get(registerKey({ e, id, g }))?.v as ValueOf<G> | undefined
+const read = <E extends Entity, G extends Op['g']>(registers: Registers, e: E, id: Id, g: G): ValueOf<E, G> | undefined =>
+  registers.live.get(registerKey({ e, id, g }))?.v as ValueOf<E, G> | undefined
 
 const nodeOf = (registers: Registers, e: 'folder' | 'file', id: Id): Node | undefined => {
   const born = read(registers, e, id, 'born')
@@ -63,6 +65,11 @@ const albumOf = (registers: Registers, id: Id): Album | undefined => {
   return { id, name: info.name, createdAt: info.createdAt, cover: read(registers, 'album', id, 'cover') ?? null, items }
 }
 
+const shareOf = (registers: Registers, id: Id): Share | undefined => {
+  const info = read(registers, 'share', id, 'info')
+  return info && { id, ...info, ending: read(registers, 'share', id, 'ending') ?? false }
+}
+
 const backendOf = (registers: Registers, id: Id): BackendEntry | undefined => {
   const config = read(registers, 'backend', id, 'config')
   return config && { ...config, id }
@@ -89,25 +96,28 @@ export const project = (previous: LibraryView, registers: Registers, touched: It
   let contents: Map<Id, Content> | null = null
   let backends: Map<Id, BackendEntry> | null = null
   let albums: Map<Id, Album> | null = null
+  let shares: Map<Id, Share> | null = null
   let settings = false
   for (const key of touched) {
     const [e, id = ''] = key.split('\0')
     if (e === 'content') contents = update(previous.contents, contents, id, contentOf(registers, id))
     else if (e === 'backend') backends = update(previous.backends, backends, id, backendOf(registers, id))
     else if (e === 'album') albums = update(previous.albums, albums, id, albumOf(registers, id))
+    else if (e === 'share') shares = update(previous.shares, shares, id, shareOf(registers, id))
     else if (e === 'settings') settings = true
     // A folder and a file sharing one id read as the folder, so every device draws the same node.
     else nodes = update(previous.nodes, nodes, id, nodeOf(registers, 'folder', id) ?? nodeOf(registers, 'file', id))
   }
   const storage = backends || settings ? storageOf(registers, backends ?? previous.backends) : previous.storage
   const storageChanged = !sameStorage(storage, previous.storage)
-  if (!nodes && !contents && !backends && !albums && !storageChanged) return previous
+  if (!nodes && !contents && !backends && !albums && !shares && !storageChanged) return previous
   return {
     rev: previous.rev + 1,
     nodes: nodes ?? previous.nodes,
     contents: contents ?? previous.contents,
     backends: backends ?? previous.backends,
     albums: albums ?? previous.albums,
+    shares: shares ?? previous.shares,
     storage: storageChanged ? storage : previous.storage,
   }
 }

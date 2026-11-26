@@ -54,7 +54,9 @@ export const replicate = async (parts: Parts, content: Content, target: string, 
     throw platformError('not-found', 'No other copy of this content can be read.')
   })
   const place = placeOf(parts.library.view(), content.id) ?? undefined
-  const stored = await backend.put({ size: source.size, stream: source.read(0, source.size) }, { key: content.key, place })
+  // An FKN copy is what a link hands out, so it gets a key of its own and never the one that opens the other copies.
+  const key = target === FKN_BACKEND ? undefined : content.key
+  const stored = await backend.put({ size: source.size, stream: source.read(0, source.size) }, { key, place })
   const view = parts.library.view()
   const latest = view.contents.get(content.id)
   const gone = target !== FKN_BACKEND && !view.backends.has(target)

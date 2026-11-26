@@ -11,3 +11,12 @@ export const validName = (name: string): string | null => {
   if (trimmed.length === 0 || trimmed.length > MAX_NAME || trimmed.includes('/')) return null
   return Array.from(trimmed).some(isControl) ? null : trimmed
 }
+
+/**
+ * A name a link can carry for a file whose own name is not a valid one (a file keeps whatever name it was uploaded
+ * with): control characters and `/` become `_`, it is cut to 255 characters, and an empty result reads `file`.
+ */
+export const safeName = (name: string): string => {
+  const cleaned = Array.from(name.trim(), char => (isControl(char) || char === '/' ? '_' : char)).join('').slice(0, MAX_NAME).trim()
+  return cleaned === '' ? 'file' : cleaned
+}

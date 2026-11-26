@@ -179,6 +179,18 @@ describe('project', () => {
     expect(viewOf(drafts).albums.get('a1')).toEqual(album)
   })
 
+  test('a share exists once its info is set, reads ending as false until set, and goes when dead', () => {
+    const locator = 'https://cdn.fkn.app/123e4567-e89b-42d3-a456-426614174000'
+    const info = {
+      kind: 'folder', target: 'd1', name: 'Trip', madeAt: 5, count: 1, manifest: { locator, key: KEY }, pack: null, exposed: [['c1', locator]],
+    } as const
+    const ending: Draft = { e: 'share', id: 's1', g: 'ending', v: true }
+    expect(viewOf([ending]).shares.size).toBe(0)
+    expect(viewOf([{ e: 'share', id: 's1', g: 'info', v: info }]).shares.get('s1')).toEqual({ id: 's1', ...info, ending: false })
+    expect(viewOf([{ e: 'share', id: 's1', g: 'info', v: info }, ending]).shares.get('s1')?.ending).toBe(true)
+    expect(viewOf([{ e: 'share', id: 's1', g: 'info', v: info }, { e: 'share', id: 's1', g: 'dead', v: true }]).shares.size).toBe(0)
+  })
+
   test('an album change leaves the nodes and contents maps as they were', () => {
     const registers = emptyRegisters()
     const first = project(emptyView(), registers, apply(registers, stamped([...folder('d1'), blob])))

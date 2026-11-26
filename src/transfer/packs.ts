@@ -17,7 +17,7 @@ export type PackWriter = {
   close: () => void
 }
 
-export type PackReader = { read: (slice: PackSlice, signal?: AbortSignal) => Promise<Uint8Array> }
+export type PackReader = { read: (slice: PackSlice, signal?: AbortSignal) => Promise<Uint8Array<ArrayBuffer>> }
 
 type Picture = { contentId: Id, bytes: Uint8Array, tint: string }
 

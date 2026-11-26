@@ -5,7 +5,8 @@ import type { Platform } from '../platform/port'
 import type { Parts } from '../transfer/purge'
 
 import { SETTINGS_ID } from '../domain/ops'
-import { FKN_BACKEND, isFile } from '../domain/types'
+import { exposure } from '../domain/share-manifest'
+import { FKN_BACKEND } from '../domain/types'
 import { createMemoryLocalHandles } from '../backends/local-handles'
 import { testBackend } from '../backends/registry'
 import { pool } from '../library/sync'
@@ -31,7 +32,7 @@ export type StorageCommands = {
   remove: (id: Id) => Promise<void>
   /**
    * Drops every copy on `id` that has a copy on another existing storage, in commits of at most 200, then removes them.
-   * A sole copy is kept, and so is an FKN copy a share link points at. Refused for a target of the current settings.
+   * A sole copy is kept, and so is an FKN copy a live link names. Refused for a target of the current settings.
    */
   evacuate: (id: string) => Promise<{ removed: number, kept: number }>
   /** Tries a storage before it is saved. `folder` stands in for a local storage's folder on this device. */
@@ -101,7 +102,7 @@ export const createStorage = (parts: Parts, deps: {
       const view = library.view()
       if (targetsOf(view).includes(id)) return refuse('This storage is still in use.')
       const exists = (backendId: string) => backendId === FKN_BACKEND || view.backends.has(backendId)
-      const linked = new Set([...view.nodes.values()].flatMap(node => (isFile(node) && node.sharedAt !== null ? [node.contentId] : [])))
+      const linked = exposure(view)
       const dropped: Array<{ content: Content, replica: Replica }> = []
       let kept = 0
       for (const content of view.contents.values()) {

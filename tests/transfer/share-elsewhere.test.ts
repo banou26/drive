@@ -46,6 +46,15 @@ describe('sharing a file kept elsewhere', () => {
     expect(await new Response(blob.stream()).text()).toBe('shared bytes')
   })
 
+  test('the FKN copy a link hands out has a key of its own, not the one that opens the other copies', async () => {
+    const { d, share } = await setup(false)
+    await share()
+    const content = d.library.view().contents.get('c-f1')!
+    const copy = replicaOn(d.library, 'c-f1', FKN_BACKEND)
+    expect(copy?.key).toMatch(/^[A-Za-z0-9_-]{43}$/)
+    expect(copy?.key).not.toBe(content.key)
+  })
+
   test('ending the link drops the FKN copy without storing it again when FKN is not a target', async () => {
     const { w, d, share, sharedAt } = await setup(false)
     await share()

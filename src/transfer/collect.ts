@@ -11,9 +11,9 @@ const REMOVERS = 5
 
 /**
  * Removes the copies nothing references on FKN and on every encrypted backend: ready, a week old, named by no replica
- * in the view and by no stored job in the journal. Readable backends are never listed, since their folders hold other
- * files. Answers 0 without looking unless the library is ready with nothing waiting to be stored, because only then
- * does the view hold every reference this device knows of.
+ * in the view, by no stored job in the journal and by no link that is not ending. Readable backends are never listed,
+ * since their folders hold other files. Answers 0 without looking unless the library is ready with nothing waiting to
+ * be stored, because only then does the view hold every reference this device knows of.
  */
 export const collect = async (parts: Parts & { journal: JobStore }, now: number): Promise<number> => {
   const { library } = parts
@@ -32,6 +32,9 @@ export const collect = async (parts: Parts & { journal: JobStore }, now: number)
       for (const replica of content.replicas) if (replica.backendId === id) kept.add(replica.locator)
     }
     for (const { job } of jobs) if (job.stored?.replica.backendId === id) kept.add(job.stored.replica.locator)
+    for (const share of library.view().shares.values()) {
+      if (id === FKN_BACKEND && !share.ending) for (const ref of [share.manifest, share.pack]) if (ref) kept.add(ref.locator)
+    }
     const unused = copies.filter(copy => copy.ready && now - copy.created >= MIN_AGE_MS && !kept.has(copy.locator))
     await pool(unused, REMOVERS, copy =>
       backend.remove({ backendId: id, locator: copy.locator, encrypted: true, storedSize: 0 }).then(

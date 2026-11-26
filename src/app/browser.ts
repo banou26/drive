@@ -14,6 +14,7 @@ const SYNC_MS = 30_000
 export const startApp = (platform: Platform): App => {
   const app = createApp(platform, {
     now: Date.now,
+    origin: location.origin,
     tabId: crypto.randomUUID(),
     channel: 'BroadcastChannel' in globalThis ? browserChannel : undefined,
     locks: navigator.locks ? browserLocks : undefined,
