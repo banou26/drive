@@ -1,13 +1,14 @@
 import { css } from '@emotion/react'
 import { Eye, EyeOff, FolderOpen, Lock, LockOpen, PlugZap } from 'lucide-react'
 import type { FormEvent } from 'react'
-import { useMemo, useRef, useState } from 'react'
+import { useMemo, useState } from 'react'
 
 import {
+  buildS3CorsHintJson,
   isLocalFolderSupported,
   pickLocalDirectory,
-  S3_CORS_HINT_JSON,
   type AdapterTestResult,
+  type LocalDirectoryHandle,
   type LocalHandleStore,
 } from '../drive/adapters'
 import { normalizePrefix } from '../drive/backends-codec'
@@ -171,6 +172,9 @@ export const BackendFormDialog = ({
   initial,
   defaultBackendId,
   handleStore,
+  localHandleKey,
+  hasStoredFiles = false,
+  hasLocalHandle = false,
   onClose,
   onTest,
   onSave,
@@ -178,9 +182,15 @@ export const BackendFormDialog = ({
   initial?: ExternalBackendConfig | null
   defaultBackendId: string
   handleStore: LocalHandleStore
+  localHandleKey?: string
+  hasStoredFiles?: boolean
+  hasLocalHandle?: boolean
   onClose: () => void
-  onTest: (draft: ExternalBackendConfig) => Promise<AdapterTestResult>
-  onSave: (config: ExternalBackendConfig, opts: { setAsPrimary: boolean }) => Promise<void>
+  onTest: (draft: ExternalBackendConfig, stagedHandle?: LocalDirectoryHandle | null) => Promise<AdapterTestResult>
+  onSave: (
+    config: ExternalBackendConfig,
+    opts: { setAsPrimary: boolean, stagedHandle?: LocalDirectoryHandle | null },
+  ) => Promise<void>
 }) => {
   const [backendId] = useState(() => initial?.id ?? crypto.randomUUID())
   const [kind, setKind] = useState<ExternalBackendKind>(initial?.kind ?? 's3')
@@ -210,7 +220,7 @@ export const BackendFormDialog = ({
   )
 
   const [folderName, setFolderName] = useState(initial?.kind === 'local' ? (initial.folderName ?? '') : '')
-  const pickedNewHandleRef = useRef(false)
+  const [stagedHandle, setStagedHandle] = useState<LocalDirectoryHandle | null>(null)
 
   const [showSecret, setShowSecret] = useState(false)
   const [testing, setTesting] = useState(false)
@@ -219,11 +229,11 @@ export const BackendFormDialog = ({
   const [error, setError] = useState<string | null>(null)
 
   const localSupported = useMemo(() => isLocalFolderSupported(), [])
+  const corsHintJson = useMemo(() => buildS3CorsHintJson(), [])
+  const lockLocation = Boolean(initial && hasStoredFiles)
+  const lockLocalFolder = lockLocation && hasLocalHandle
 
   const handleClose = () => {
-    if (!initial && pickedNewHandleRef.current) {
-      void handleStore.delete(backendId).catch(() => {})
-    }
     onClose()
   }
 
@@ -307,8 +317,7 @@ export const BackendFormDialog = ({
     setError(null)
     try {
       const handle = await pickLocalDirectory()
-      await handleStore.set(backendId, handle)
-      pickedNewHandleRef.current = true
+      setStagedHandle(handle)
       setFolderName(handle.name)
       if (!name.trim()) setName(handle.name)
       setTestResult(null)
@@ -330,7 +339,7 @@ export const BackendFormDialog = ({
     }
     setTesting(true)
     try {
-      const res = await onTest(draft)
+      const res = await onTest(draft, stagedHandle)
       setTestResult(res)
     } catch (err) {
       setTestResult({
@@ -353,14 +362,16 @@ export const BackendFormDialog = ({
       setError(err instanceof Error ? err.message : 'Check backend fields')
       return
     }
-    if (draft.kind === 'local' && !(await handleStore.get(backendId))) {
+    const existingHandle = draft.kind === 'local' && !stagedHandle
+      ? await handleStore.get(localHandleKey ?? backendId)
+      : null
+    if (draft.kind === 'local' && !stagedHandle && !existingHandle) {
       setError('Choose a local folder before saving')
       return
     }
     setSaving(true)
     try {
-      await onSave(draft, { setAsPrimary })
-      pickedNewHandleRef.current = false
+      await onSave(draft, { setAsPrimary, stagedHandle })
       onClose()
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to save backend')
@@ -421,7 +432,7 @@ export const BackendFormDialog = ({
                 placeholder="https://<account>.r2.cloudflarestorage.com"
                 value={endpoint}
                 onChange={(e) => setEndpoint(e.currentTarget.value)}
-                disabled={saving}
+                disabled={saving || lockLocation}
               />
             </div>
 
@@ -435,7 +446,7 @@ export const BackendFormDialog = ({
                   placeholder="my-drive-bucket"
                   value={bucket}
                   onChange={(e) => setBucket(e.currentTarget.value)}
-                  disabled={saving}
+                  disabled={saving || lockLocation}
                 />
               </div>
               <div className="field-group">
@@ -494,7 +505,7 @@ export const BackendFormDialog = ({
                 placeholder="drive"
                 value={prefix}
                 onChange={(e) => setPrefix(e.currentTarget.value)}
-                disabled={saving}
+                disabled={saving || lockLocation}
               />
             </div>
 
@@ -503,7 +514,7 @@ export const BackendFormDialog = ({
                 type="checkbox"
                 checked={forcePathStyle}
                 onChange={(e) => setForcePathStyle(e.currentTarget.checked)}
-                disabled={saving}
+                disabled={saving || lockLocation}
               />
               <span>Use path-style requests</span>
             </label>
@@ -513,7 +524,7 @@ export const BackendFormDialog = ({
             </button>
             {showS3Cors && (
               <div className="cors-box">
-                <pre>{S3_CORS_HINT_JSON}</pre>
+                <pre>{corsHintJson}</pre>
               </div>
             )}
           </>
@@ -530,7 +541,7 @@ export const BackendFormDialog = ({
                 placeholder="https://cloud.example.com/remote.php/dav/files/user"
                 value={baseUrl}
                 onChange={(e) => setBaseUrl(e.currentTarget.value)}
-                disabled={saving}
+                disabled={saving || lockLocation}
               />
             </div>
 
@@ -617,7 +628,7 @@ export const BackendFormDialog = ({
                 placeholder="Drive"
                 value={prefix}
                 onChange={(e) => setPrefix(e.currentTarget.value)}
-                disabled={saving}
+                disabled={saving || lockLocation}
               />
             </div>
           </>
@@ -628,7 +639,12 @@ export const BackendFormDialog = ({
             <label>Folder on this device</label>
             {localSupported ? (
               <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-                <button className="btn" type="button" onClick={() => void handleChooseFolder()} disabled={saving}>
+                <button
+                  className="btn"
+                  type="button"
+                  onClick={() => void handleChooseFolder()}
+                  disabled={saving || lockLocalFolder}
+                >
                   <FolderOpen size={15} />
                   {folderName ? 'Change folder' : 'Choose folder'}
                 </button>
@@ -652,6 +668,12 @@ export const BackendFormDialog = ({
             Encrypt files client-side (default)
           </span>
         </label>
+
+        {lockLocation && (
+          <div style={{ color: 'var(--muted)', fontSize: '0.75rem' }}>
+            Destination path settings are locked while files are stored on this backend.
+          </div>
+        )}
 
         {!encrypted && (
           <div className="warn-line" role="note">

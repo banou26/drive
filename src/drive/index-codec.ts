@@ -171,14 +171,23 @@ const parseEntry = (key: string, raw: unknown): DriveEntry | null => {
   return null
 }
 
+export const hasMultiBackendMetadata = (entries: Record<string, DriveEntry>): boolean =>
+  Object.values(entries).some(
+    (entry) =>
+      entry.kind === 'file'
+      && (entry.backendId !== undefined || entry.encrypted !== undefined || (entry.replicas !== undefined && entry.replicas.length > 0)),
+  )
+
 export const createEmptyIndex = (): DriveIndex => ({
   v: 1,
   entries: {},
   tombstones: {},
 })
 
-export const encodeIndex = (index: DriveIndex): Uint8Array =>
-  new TextEncoder().encode(JSON.stringify(index))
+export const encodeIndex = (index: DriveIndex): Uint8Array => {
+  const v: 1 | 2 = hasMultiBackendMetadata(index.entries) ? 2 : 1
+  return new TextEncoder().encode(JSON.stringify({ ...index, v }))
+}
 
 export const decodeIndex = (bytes: Uint8Array): DriveIndex => {
   let parsed: unknown
@@ -188,8 +197,8 @@ export const decodeIndex = (bytes: Uint8Array): DriveIndex => {
     throw codecError('corrupt', 'Drive index is not valid UTF-8 JSON')
   }
   if (!isRecord(parsed)) throw codecError('corrupt', 'Drive index is not an object')
-  if (parsed.v !== 1) {
-    if (typeof parsed.v === 'number' && parsed.v > 1) {
+  if (parsed.v !== 1 && parsed.v !== 2) {
+    if (typeof parsed.v === 'number' && parsed.v > 2) {
       throw codecError('unsupported-version', `Drive index format v${parsed.v} requires a newer version of Drive`)
     }
     throw codecError('corrupt', 'Drive index version is invalid')
@@ -212,7 +221,7 @@ export const decodeIndex = (bytes: Uint8Array): DriveIndex => {
     }
   }
 
-  return { v: 1, entries, tombstones }
+  return { v: parsed.v, entries, tombstones }
 }
 
 /** Merge two decoded indices by per-entry `updatedAt` and `tombstones`, keeping newer mutations from both sides. */
@@ -241,7 +250,8 @@ export const mergeIndices = (remote: DriveIndex, local: DriveIndex, now = Date.n
     entries[id] = winner
   }
 
-  return { v: 1, entries, tombstones: mergedTombstones }
+  const v: 1 | 2 = hasMultiBackendMetadata(entries) ? 2 : 1
+  return { v, entries, tombstones: mergedTombstones }
 }
 
 export const isRetiredKeyError = (error: unknown): boolean => {

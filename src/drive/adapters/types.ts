@@ -1,8 +1,17 @@
 import type { PutObjectInput, StoredReadable } from '../types'
 import { TransportCorsError } from '../http-transport'
 
+export const MAX_BUFFERED_ADAPTER_BYTES = 256 * 1024 * 1024
+
+export const createObjectExistsError = (locator: string): Error =>
+  Object.assign(new Error(`Destination object already exists: ${locator}`), { code: 'exists' })
+
+export const isObjectExistsError = (error: unknown): boolean =>
+  (error as { code?: unknown } | null)?.code === 'exists'
+
 export type AdapterPutOptions = {
   contentType?: string
+  createOnly?: boolean
   signal?: AbortSignal
   onProgress?: (progress: { loaded: number, total: number }) => void
 }
@@ -22,7 +31,7 @@ export type RawStorageAdapter = {
   getRaw: (locator: string, options?: { signal?: AbortSignal, expectedSize?: number }) => Promise<StoredReadable>
   deleteRaw: (locator: string) => Promise<void>
   exists: (locator: string) => Promise<boolean>
-  moveRaw?: (fromLocator: string, toLocator: string) => Promise<void>
+  copyRaw?: (fromLocator: string, toLocator: string, options?: { createOnly?: boolean }) => Promise<void>
   testConnection: () => Promise<AdapterTestResult>
 }
 
@@ -40,6 +49,10 @@ export const readInputToBytes = async (
   onProgress?: (progress: { loaded: number, total: number }) => void,
 ): Promise<Uint8Array<ArrayBuffer>> => {
   if (signal?.aborted) throw signal.reason
+  const declaredSize = data instanceof Blob ? data.size : data.size
+  if (declaredSize > MAX_BUFFERED_ADAPTER_BYTES) {
+    throw new Error('Object exceeds 256 MiB single-request upload limit for this adapter')
+  }
   if (data instanceof Blob) {
     const buf = await data.arrayBuffer()
     if (signal?.aborted) throw signal.reason
@@ -136,12 +149,70 @@ export const forEachStreamPart = async (
   }
 }
 
-const parseContentRangeTotal = (header: string | null): number | null => {
+const parseContentRange = (header: string | null): { start: number, end: number | null, total: number | null } | null => {
   if (!header) return null
-  const m = /^bytes\s+(?:\d+-\d+|\*)\/(\d+)$/i.exec(header.trim())
-  if (!m || !m[1]) return null
-  const n = Number(m[1])
-  return Number.isSafeInteger(n) && n >= 0 ? n : null
+  const star = /^bytes\s+\*\/(\d+)$/i.exec(header.trim())
+  if (star && star[1]) {
+    const total = Number(star[1])
+    return Number.isSafeInteger(total) && total >= 0 ? { start: 0, end: null, total } : null
+  }
+  const m = /^bytes\s+(\d+)-(\d+)\/(\d+|\*)$/i.exec(header.trim())
+  if (!m || !m[1] || !m[2] || !m[3]) return null
+  const start = Number(m[1])
+  const end = Number(m[2])
+  const total = m[3] === '*' ? null : Number(m[3])
+  if (!Number.isSafeInteger(start) || !Number.isSafeInteger(end) || end < start) return null
+  if (total !== null && (!Number.isSafeInteger(total) || total < 0)) return null
+  return { start, end, total }
+}
+
+const readResponseCapped = async (
+  response: Response,
+  maxBytes: number,
+  signal?: AbortSignal,
+): Promise<Uint8Array<ArrayBuffer>> => {
+  const clHeader = response.headers.get('content-length')
+  if (clHeader) {
+    const parsedLen = Number(clHeader)
+    if (Number.isSafeInteger(parsedLen) && parsedLen > maxBytes) {
+      void response.body?.cancel().catch(() => {})
+      throw new Error(`Remote file exceeds ${Math.round(maxBytes / (1024 * 1024))} MiB browser buffer limit when Range requests are unsupported`)
+    }
+  }
+  if (!response.body) {
+    const buf = new Uint8Array(await response.arrayBuffer())
+    if (buf.byteLength > maxBytes) {
+      throw new Error(`Remote file exceeds ${Math.round(maxBytes / (1024 * 1024))} MiB browser buffer limit when Range requests are unsupported`)
+    }
+    return buf
+  }
+  const reader = response.body.getReader()
+  const parts: Uint8Array[] = []
+  let total = 0
+  try {
+    while (true) {
+      const next = await reader.read()
+      if (signal?.aborted) throw signal.reason
+      if (next.done) break
+      if (next.value && next.value.byteLength > 0) {
+        total += next.value.byteLength
+        if (total > maxBytes) {
+          throw new Error(`Remote file exceeds ${Math.round(maxBytes / (1024 * 1024))} MiB browser buffer limit when Range requests are unsupported`)
+        }
+        parts.push(next.value)
+      }
+    }
+    const out = new Uint8Array(new ArrayBuffer(total))
+    let off = 0
+    for (const part of parts) {
+      out.set(part, off)
+      off += part.byteLength
+    }
+    return out
+  } catch (error) {
+    await reader.cancel(error).catch(() => {})
+    throw error
+  }
 }
 
 const isNotFoundStatus = (status: number): boolean => status === 404 || status === 410
@@ -175,17 +246,19 @@ export const createRangedHttpReadable = async (options: {
     const probe = await fetchRange('bytes=0-0', signal)
     if (probe.status === 206) {
       void probe.body?.cancel().catch(() => {})
-      const total = parseContentRangeTotal(probe.headers.get('content-range'))
-      if (total === null) throw new Error('Storage response missing Content-Range total size')
-      resolvedSize = total
+      const range = parseContentRange(probe.headers.get('content-range'))
+      if (!range || range.total === null || range.start !== 0) {
+        throw new Error('Storage response missing valid Content-Range total size')
+      }
+      resolvedSize = range.total
     } else if (probe.status === 416) {
       void probe.body?.cancel().catch(() => {})
-      const total = parseContentRangeTotal(probe.headers.get('content-range'))
-      resolvedSize = total ?? 0
+      const range = parseContentRange(probe.headers.get('content-range'))
+      resolvedSize = range?.total ?? 0
     } else if (probe.ok) {
       const clHeader = probe.headers.get('content-length')
       const parsedLen = clHeader ? Number(clHeader) : NaN
-      const buf = new Uint8Array(await probe.arrayBuffer())
+      const buf = await readResponseCapped(probe, MAX_BUFFERED_ADAPTER_BYTES, signal)
       resolvedSize = Number.isSafeInteger(parsedLen) && buf.byteLength === parsedLen ? parsedLen : buf.byteLength
       cachedFullPromise = Promise.resolve(buf)
     } else {
@@ -199,16 +272,25 @@ export const createRangedHttpReadable = async (options: {
   }
   const totalSize = resolvedSize
 
+  const cacheFullFromPromise = (loader: Promise<Uint8Array<ArrayBuffer>>): Promise<Uint8Array<ArrayBuffer>> => {
+    const tracked = loader.catch((error) => {
+      if (cachedFullPromise === tracked) cachedFullPromise = null
+      throw error
+    })
+    cachedFullPromise = tracked
+    return tracked
+  }
+
   const getFullBuffered = (): Promise<Uint8Array<ArrayBuffer>> => {
-    cachedFullPromise ??= (async () => {
+    if (cachedFullPromise) return cachedFullPromise
+    return cacheFullFromPromise((async () => {
       const res = await fetchRange(undefined, signal)
       if (!res.ok) {
         void res.body?.cancel().catch(() => {})
         throwHttpError(res.status, 'Read object')
       }
-      return new Uint8Array(await res.arrayBuffer())
-    })()
-    return cachedFullPromise
+      return readResponseCapped(res, MAX_BUFFERED_ADAPTER_BYTES, signal)
+    })())
   }
 
   const makeSlice = (start = 0, end = totalSize): StoredReadable => {
@@ -245,12 +327,21 @@ export const createRangedHttpReadable = async (options: {
         throwHttpError(res.status, 'Read object')
       }
       if (!isFullRead && res.status === 200) {
-        // Server ignored Range header: buffer once and return requested window.
-        const full = new Uint8Array(await res.arrayBuffer())
-        cachedFullPromise = Promise.resolve(full)
+        // Server ignored Range header: buffer once (within browser memory cap) and return requested window.
+        const full = await cacheFullFromPromise(readResponseCapped(res, MAX_BUFFERED_ADAPTER_BYTES, signal))
         const sliced = new Uint8Array(new ArrayBuffer(len))
         sliced.set(full.subarray(s, e))
         return { bytes: sliced }
+      }
+      if (!isFullRead && res.status === 206) {
+        const rangeHeader = res.headers.get('content-range')
+        if (rangeHeader) {
+          const parsedRange = parseContentRange(rangeHeader)
+          if (!parsedRange || parsedRange.start !== s) {
+            void res.body?.cancel().catch(() => {})
+            throw new Error(`Storage server returned unexpected Content-Range (${rangeHeader}) for offset ${s}`)
+          }
+        }
       }
       if (res.body) return { stream: res.body }
       return { bytes: new Uint8Array(await res.arrayBuffer()) }
@@ -349,5 +440,5 @@ export const formatCorsHint = (error: unknown, kind: 's3' | 'webdav'): string | 
   if (kind === 's3') {
     return 'Allow origin PUT, GET, POST, DELETE, HEAD methods and expose ETag in bucket CORS settings.'
   }
-  return 'Allow origin GET, PUT, DELETE, MKCOL, MOVE, PROPFIND and Authorization header in WebDAV CORS settings.'
+  return 'Allow origin GET, PUT, DELETE, MKCOL, COPY, PROPFIND and Authorization header in WebDAV CORS settings.'
 }

@@ -178,7 +178,7 @@ export const encryptBlobOrStream = (
 
   const sourceStream = input instanceof Blob ? input.stream() : input.stream
   let reader: ReadableStreamDefaultReader<Uint8Array> | null = null
-  let buffer = new Uint8Array(0)
+  const queue = createByteQueue()
   let eof = false
   let emittedHeader = false
   let chunkIndex = 0
@@ -203,7 +203,7 @@ export const encryptBlobOrStream = (
 
       try {
         reader ??= sourceStream.getReader()
-        while (!eof && buffer.byteLength <= chunkSize) {
+        while (!eof && queue.length <= chunkSize) {
           const next = await reader.read()
           if (options.signal?.aborted) throw options.signal.reason
           if (next.done) {
@@ -215,10 +215,7 @@ export const encryptBlobOrStream = (
             if (plainRead > totalPlain) {
               throw cryptoError('invalid', 'Source stream exceeded declared byte size')
             }
-            const merged = new Uint8Array(buffer.byteLength + next.value.byteLength)
-            merged.set(buffer, 0)
-            merged.set(next.value, buffer.byteLength)
-            buffer = merged
+            queue.push(next.value)
           }
         }
 
@@ -245,10 +242,9 @@ export const encryptBlobOrStream = (
           return
         }
 
-        const take = Math.min(chunkSize, buffer.byteLength)
-        const plainChunk = toArrayBufferCopy(buffer.subarray(0, take))
-        buffer = buffer.subarray(take)
-        const isFinal = eof && buffer.byteLength === 0
+        const take = Math.min(chunkSize, queue.length)
+        const plainChunk = queue.takeArrayBuffer(take)
+        const isFinal = eof && queue.length === 0
         const encrypted = await crypto.subtle.encrypt(
           {
             name: 'AES-GCM',
@@ -298,6 +294,48 @@ export const encryptBytes = async (
     }
   }
   return out
+}
+
+const createByteQueue = () => {
+  let parts: Uint8Array[] = []
+  let total = 0
+
+  return {
+    get length() {
+      return total
+    },
+    push(chunk: Uint8Array) {
+      if (chunk.byteLength === 0) return
+      parts.push(chunk)
+      total += chunk.byteLength
+    },
+    takeArrayBuffer(size: number): ArrayBuffer {
+      const out = new Uint8Array(new ArrayBuffer(size))
+      let filled = 0
+      const remaining: Uint8Array[] = []
+      for (let i = 0; i < parts.length; i++) {
+        const part = parts[i]
+        if (!part) continue
+        const need = size - filled
+        if (part.byteLength <= need) {
+          out.set(part, filled)
+          filled += part.byteLength
+        } else {
+          out.set(part.subarray(0, need), filled)
+          filled += need
+          remaining.push(part.subarray(need))
+          for (let j = i + 1; j < parts.length; j++) {
+            const tail = parts[j]
+            if (tail) remaining.push(tail)
+          }
+          break
+        }
+      }
+      parts = remaining
+      total -= filled
+      return out.buffer
+    },
+  }
 }
 
 const readStreamToBytes = async (stream: ReadableStream<Uint8Array>): Promise<Uint8Array<ArrayBuffer>> => {
@@ -350,7 +388,7 @@ export const createDecryptedReadable = async (
     const e = end < 0 ? Math.max(0, plaintextSize + end) : Math.min(plaintextSize, end)
     const sliceLen = Math.max(0, e - s)
 
-    if (sliceLen === 0) {
+    if (sliceLen === 0 && plaintextSize > 0) {
       return {
         size: 0,
         stream: () => new ReadableStream<Uint8Array>({ start(c) { c.close() } }),
@@ -359,15 +397,17 @@ export const createDecryptedReadable = async (
       }
     }
 
-    const firstChunk = Math.floor(s / chunkSize)
-    const lastChunk = Math.floor((e - 1) / chunkSize)
+    const firstChunk = plaintextSize === 0 ? 0 : Math.floor(s / chunkSize)
+    const lastChunk = plaintextSize === 0 ? 0 : Math.floor((e - 1) / chunkSize)
     const cipherStart = HEADER_SIZE + firstChunk * frameSize
-    const cipherEnd = Math.min(raw.size, HEADER_SIZE + (lastChunk + 1) * frameSize)
+    const cipherEnd = plaintextSize === 0
+      ? raw.size
+      : Math.min(raw.size, HEADER_SIZE + (lastChunk + 1) * frameSize)
 
     const makeStream = (): ReadableStream<Uint8Array> => {
       let chunkIdx = firstChunk
       let reader: ReadableStreamDefaultReader<Uint8Array> | null = null
-      let buf = new Uint8Array(0)
+      const queue = createByteQueue()
       let rawEof = false
 
       return new ReadableStream<Uint8Array>({
@@ -388,7 +428,7 @@ export const createDecryptedReadable = async (
               ? cipherEnd - (HEADER_SIZE + chunkIdx * frameSize)
               : frameSize
 
-            while (!rawEof && buf.byteLength < expectedCipherLen) {
+            while (!rawEof && queue.length < expectedCipherLen) {
               const next = await reader.read()
               if (options.signal?.aborted) throw options.signal.reason
               if (next.done) {
@@ -396,19 +436,15 @@ export const createDecryptedReadable = async (
                 break
               }
               if (next.value && next.value.byteLength > 0) {
-                const merged = new Uint8Array(buf.byteLength + next.value.byteLength)
-                merged.set(buf, 0)
-                merged.set(next.value, buf.byteLength)
-                buf = merged
+                queue.push(next.value)
               }
             }
 
-            if (buf.byteLength < expectedCipherLen) {
+            if (queue.length < expectedCipherLen) {
               throw cryptoError('integrity', 'Encrypted chunk stream ended unexpectedly')
             }
 
-            const cipherChunk = toArrayBufferCopy(buf.subarray(0, expectedCipherLen))
-            buf = buf.subarray(expectedCipherLen)
+            const cipherChunk = queue.takeArrayBuffer(expectedCipherLen)
 
             let plainBuf: ArrayBuffer
             try {
@@ -431,7 +467,7 @@ export const createDecryptedReadable = async (
             const trimEnd = Math.min(plainChunk.byteLength, e - chunkPlainStart)
             chunkIdx++
 
-            if (chunkIdx > lastChunk && buf.byteLength > 0) {
+            if (chunkIdx > lastChunk && queue.length > 0) {
               throw cryptoError('integrity', 'Unexpected trailing ciphertext bytes')
             }
 

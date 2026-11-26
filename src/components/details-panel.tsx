@@ -176,25 +176,32 @@ export const DetailsPanel = ({
                 <div>
                   <dt>Storage</dt>
                   <dd style={{ display: 'grid', gap: 6 }}>
-                    {replicas.map((rep, idx) => (
-                      <div key={`${rep.backendId}:${idx}`} style={{ display: 'grid', gap: 2 }}>
-                        <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5, fontWeight: 600 }}>
-                          {rep.encrypted ? <Lock size={12} color="var(--ok)" /> : <LockOpen size={12} color="var(--warn)" />}
-                          {resolveBackendName(rep.backendId)}
-                          <span style={{ color: 'var(--muted)', fontWeight: 500 }}>
-                            ({idx === 0 ? 'Primary' : 'Mirror'}{rep.encrypted ? '' : ', Unencrypted'})
+                    {replicas.map((rep, idx) => {
+                      const roleLabel = idx === 0
+                        ? 'Primary'
+                        : rep.backendId === FKN_BACKEND_ID && entry.shared && !backendsConfig.fknMirror
+                          ? 'Share copy'
+                          : 'Mirror'
+                      return (
+                        <div key={`${rep.backendId}:${idx}`} style={{ display: 'grid', gap: 2 }}>
+                          <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5, fontWeight: 600 }}>
+                            {rep.encrypted ? <Lock size={12} color="var(--ok)" /> : <LockOpen size={12} color="var(--warn)" />}
+                            {resolveBackendName(rep.backendId)}
+                            <span style={{ color: 'var(--muted)', fontWeight: 500 }}>
+                              ({roleLabel}{rep.encrypted ? '' : ', Unencrypted'})
+                            </span>
                           </span>
-                        </span>
-                        {!rep.encrypted && rep.locator && (
-                          <span style={{ color: 'var(--muted)', fontSize: '0.75rem' }}>{rep.locator}</span>
-                        )}
-                        {rep.status === 'error' && (
-                          <span style={{ color: 'var(--danger)', fontSize: '0.75rem' }}>
-                            {rep.error || 'Mirror sync failed'}
-                          </span>
-                        )}
-                      </div>
-                    ))}
+                          {!rep.encrypted && rep.locator && (
+                            <span style={{ color: 'var(--muted)', fontSize: '0.75rem' }}>{rep.locator}</span>
+                          )}
+                          {rep.status === 'error' && (
+                            <span style={{ color: 'var(--danger)', fontSize: '0.75rem' }}>
+                              {rep.error || 'Mirror sync failed'}
+                            </span>
+                          )}
+                        </div>
+                      )
+                    })}
                   </dd>
                 </div>
               </>

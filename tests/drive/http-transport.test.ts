@@ -6,24 +6,32 @@ const origFetch = globalThis.fetch
 
 afterEach(() => {
   globalThis.fetch = origFetch
+  vi.unstubAllGlobals()
 })
 
 describe('http-transport', () => {
-  test('classifies public non-FKN URLs accurately and rejects local/private/FKN hosts', () => {
+  test('classifies public non-FKN URLs accurately and rejects local/private/FKN/mapped hosts', () => {
     expect(isPublicNonFknUrl('https://bucket.s3.us-east-1.amazonaws.com/key')).toBe(true)
     expect(isPublicNonFknUrl('https://dav.example.com/files/a.txt')).toBe(true)
 
     expect(isPublicNonFknUrl('http://localhost:8080/dav')).toBe(false)
     expect(isPublicNonFknUrl('http://127.0.0.1:9000/s3')).toBe(false)
     expect(isPublicNonFknUrl('http://192.168.1.10/dav')).toBe(false)
+    expect(isPublicNonFknUrl('http://192.0.0.1/dav')).toBe(false)
+    expect(isPublicNonFknUrl('http://198.18.0.1/dav')).toBe(false)
     expect(isPublicNonFknUrl('http://10.0.0.5/s3')).toBe(false)
     expect(isPublicNonFknUrl('http://172.16.0.1/s3')).toBe(false)
     expect(isPublicNonFknUrl('http://169.254.169.254/latest')).toBe(false)
     expect(isPublicNonFknUrl('http://[::1]:8080/dav')).toBe(false)
+    expect(isPublicNonFknUrl('http://[::ffff:127.0.0.1]:8080/dav')).toBe(false)
     expect(isPublicNonFknUrl('https://cdn.fkn.app/abc')).toBe(false)
     expect(isPublicNonFknUrl('https://api.fkn.app/graphql')).toBe(false)
     expect(isPublicNonFknUrl('https://docs.fkn.dev/')).toBe(false)
     expect(isPublicNonFknUrl('ftp://files.example.com/a')).toBe(false)
+
+    vi.stubGlobal('location', { protocol: 'https:' })
+    expect(isPublicNonFknUrl('http://dav.example.com/files/a.txt')).toBe(false)
+    expect(isPublicNonFknUrl('https://dav.example.com/files/a.txt')).toBe(true)
   })
 
   test('always sends direct fetch first without x-drive-nonce when direct succeeds', async () => {
@@ -47,7 +55,7 @@ describe('http-transport', () => {
     expect(directCalls[0]?.headers.has('x-drive-nonce')).toBe(false)
   })
 
-  test('falls back to relay only on CORS/network failure for public GET/POST and varies cache when fresh=true', async () => {
+  test('falls back to relay only on CORS/network failure for public GET and varies cache when fresh=true', async () => {
     globalThis.fetch = vi.fn(async () => {
       throw new TypeError('Failed to fetch')
     }) as typeof fetch
@@ -74,7 +82,10 @@ describe('http-transport', () => {
     await transport.request('https://bucket.example.com/static.txt', { method: 'GET' })
     expect(relayCalls[2]?.headers.has('x-drive-nonce')).toBe(false)
 
-    // PUT / DELETE / HEAD never fall back to relay and throw TransportCorsError
+    // POST / PUT / DELETE / HEAD never fall back to relay and throw TransportCorsError
+    await expect(
+      transport.request('https://bucket.example.com/file.txt', { method: 'POST', body: 'abc' }),
+    ).rejects.toBeInstanceOf(TransportCorsError)
     await expect(
       transport.request('https://bucket.example.com/file.txt', { method: 'PUT', body: 'abc' }),
     ).rejects.toBeInstanceOf(TransportCorsError)

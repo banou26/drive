@@ -27,6 +27,33 @@ export type LocalHandleStore = {
   delete: (backendId: string) => Promise<void>
 }
 
+export type LocalHandleState = 'missing' | 'granted' | 'prompt' | 'denied'
+
+export const makeLocalHandleKey = (accountName: string | null, backendId: string): string =>
+  accountName ? `${accountName}\0${backendId}` : backendId
+
+export const checkLocalHandleState = async (
+  store: LocalHandleStore,
+  key: string,
+): Promise<LocalHandleState> => {
+  const handle = await store.get(key)
+  if (!handle) return 'missing'
+  if (!handle.queryPermission) return 'granted'
+  const state = await handle.queryPermission({ mode: 'readwrite' }).catch(() => 'denied' as PermissionState)
+  return state
+}
+
+export const requestLocalHandlePermission = async (
+  store: LocalHandleStore,
+  key: string,
+): Promise<LocalHandleState> => {
+  const handle = await store.get(key)
+  if (!handle) return 'missing'
+  if (!handle.requestPermission) return 'granted'
+  const state = await handle.requestPermission({ mode: 'readwrite' }).catch(() => 'denied' as PermissionState)
+  return state
+}
+
 const DB_NAME = 'drive-local-handles'
 const STORE_NAME = 'handles'
 

@@ -15,7 +15,13 @@ import {
 import { useEffect, useMemo, useState } from 'react'
 import { Link } from 'wouter'
 
-import { pickLocalDirectory, type AdapterTestResult } from '../drive/adapters'
+import {
+  checkLocalHandleState,
+  pickLocalDirectory,
+  requestLocalHandlePermission,
+  type AdapterTestResult,
+  type LocalHandleState,
+} from '../drive/adapters'
 import { useDrive, useDriveSnapshot } from '../drive/hooks'
 import { getFileReplicas } from '../drive/index-codec'
 import { formatBytes } from '../drive/tree'
@@ -213,11 +219,12 @@ export const StorageView = () => {
 
   const [formModal, setFormModal] = useState<{ open: true, edit: ExternalBackendConfig | null } | null>(null)
   const [confirmRemove, setConfirmRemove] = useState<ExternalBackendConfig | null>(null)
+  const [confirmResetBackends, setConfirmResetBackends] = useState(false)
   const [testResults, setTestResults] = useState<Record<string, AdapterTestResult>>({})
   const [testingId, setTestingId] = useState<string | null>(null)
   const [syncProgress, setSyncProgress] = useState<{ done: number, total: number } | null>(null)
   const [syncStatus, setSyncStatus] = useState<string | null>(null)
-  const [localReady, setLocalReady] = useState<Record<string, boolean>>({})
+  const [localStates, setLocalStates] = useState<Record<string, LocalHandleState>>({})
   const [error, setError] = useState<string | null>(null)
 
   useEffect(() => {
@@ -226,15 +233,17 @@ export const StorageView = () => {
     if (locals.length === 0) return
     void Promise.all(
       locals.map(async (b) => {
-        const handle = await handleStore.get(b.id).catch(() => null)
-        return [b.id, Boolean(handle)] as const
+        const state = await checkLocalHandleState(handleStore, router.getLocalHandleKey(b.id)).catch(
+          () => 'missing' as const,
+        )
+        return [b.id, state] as const
       }),
     ).then((pairs) => {
       if (!active) return
-      setLocalReady(Object.fromEntries(pairs))
+      setLocalStates(Object.fromEntries(pairs))
     })
     return () => { active = false }
-  }, [backendsConfig.backends, handleStore])
+  }, [backendsConfig.backends, handleStore, router])
 
   const fileCountsByBackend = useMemo(() => {
     const total = new Map<string, number>()
@@ -289,14 +298,24 @@ export const StorageView = () => {
     setError(null)
     try {
       const handle = await pickLocalDirectory()
-      await handleStore.set(backend.id, handle)
-      setLocalReady((prev) => ({ ...prev, [backend.id]: true }))
+      await handleStore.set(router.getLocalHandleKey(backend.id), handle)
+      setLocalStates((prev) => ({ ...prev, [backend.id]: 'granted' }))
       if (handle.name !== backend.folderName) {
         await store.updateBackend({ ...backend, folderName: handle.name })
       }
     } catch (err) {
       if ((err as { name?: string } | null)?.name === 'AbortError') return
       setError(err instanceof Error ? err.message : 'Failed to connect local folder')
+    }
+  }
+
+  const handleGrantPermission = async (backend: ExternalBackendConfig) => {
+    if (backend.kind !== 'local') return
+    setError(null)
+    const nextState = await requestLocalHandlePermission(handleStore, router.getLocalHandleKey(backend.id))
+    setLocalStates((prev) => ({ ...prev, [backend.id]: nextState }))
+    if (nextState !== 'granted') {
+      setError('Permission to access the local folder was not granted.')
     }
   }
 
@@ -346,6 +365,21 @@ export const StorageView = () => {
         </div>
       </div>
 
+      {snap.backendsError && (
+        <div className="card" role="alert">
+          <div className="test-note" data-ok="false">
+            Could not load external storage settings: {snap.backendsError}
+          </div>
+          <div className="card-actions">
+            <button className="btn" type="button" onClick={() => void runAction(() => store.refresh())}>
+              Retry
+            </button>
+            <button className="btn danger" type="button" onClick={() => setConfirmResetBackends(true)}>
+              Reset storage settings
+            </button>
+          </div>
+        </div>
+      )}
       {error && <div className="test-note" data-ok="false" role="alert">{error}</div>}
       {syncStatus && <div className="test-note" data-ok="true">{syncStatus}</div>}
 
@@ -422,7 +456,9 @@ export const StorageView = () => {
         const isPrimary = backendsConfig.defaultBackendId === backend.id
         const test = testResults[backend.id]
         const fileCount = fileCountsByBackend.total.get(backend.id) ?? 0
-        const disconnectedLocal = backend.kind === 'local' && localReady[backend.id] === false
+        const localState = backend.kind === 'local' ? localStates[backend.id] : undefined
+        const needsGrant = localState === 'prompt'
+        const disconnectedLocal = localState === 'missing' || localState === 'denied'
         return (
           <div className="card" key={backend.id} data-backend-id={backend.id}>
             <div className="card-head">
@@ -462,6 +498,16 @@ export const StorageView = () => {
               </div>
 
               <div className="card-actions">
+                {needsGrant && (
+                  <button
+                    className="btn primary"
+                    type="button"
+                    onClick={() => void handleGrantPermission(backend)}
+                  >
+                    <FolderOpen size={14} />
+                    Grant access
+                  </button>
+                )}
                 {disconnectedLocal && (
                   <button
                     className="btn primary"
@@ -547,19 +593,41 @@ export const StorageView = () => {
           initial={formModal.edit}
           defaultBackendId={backendsConfig.defaultBackendId}
           handleStore={handleStore}
+          localHandleKey={formModal.edit ? router.getLocalHandleKey(formModal.edit.id) : undefined}
+          hasStoredFiles={formModal.edit ? (fileCountsByBackend.total.get(formModal.edit.id) ?? 0) > 0 : false}
+          hasLocalHandle={formModal.edit?.kind === 'local' ? (localStates[formModal.edit.id] ?? 'missing') !== 'missing' : false}
           onClose={() => setFormModal(null)}
-          onTest={(draft) => router.testBackend(draft)}
+          onTest={(draft, stagedHandle) => router.testBackend(draft, { localHandleOverride: stagedHandle })}
           onSave={async (cfg, opts) => {
             if (formModal.edit) {
               await store.updateBackend(cfg)
+              if (opts.stagedHandle) {
+                await handleStore.set(router.getLocalHandleKey(cfg.id), opts.stagedHandle)
+                setLocalStates((prev) => ({ ...prev, [cfg.id]: 'granted' }))
+              }
               if (opts.setAsPrimary) await store.setDefaultBackend(cfg.id)
               else if (backendsConfig.defaultBackendId === cfg.id && !opts.setAsPrimary) {
                 await store.setDefaultBackend(FKN_BACKEND_ID)
               }
             } else {
-              await store.addBackend(cfg, opts)
+              await store.addBackend(cfg, { setAsPrimary: opts.setAsPrimary })
+              if (opts.stagedHandle) {
+                await handleStore.set(router.getLocalHandleKey(cfg.id), opts.stagedHandle)
+                setLocalStates((prev) => ({ ...prev, [cfg.id]: 'granted' }))
+              }
             }
           }}
+        />
+      )}
+
+      {confirmResetBackends && (
+        <ConfirmDialog
+          title="Reset storage settings?"
+          message="This clears custom S3, WebDAV, and local backend configurations and resets default uploads to FKN Storage."
+          confirmLabel="Reset"
+          danger
+          onClose={() => setConfirmResetBackends(false)}
+          onConfirm={() => store.resetBackendsConfig().then(() => undefined)}
         />
       )}
 

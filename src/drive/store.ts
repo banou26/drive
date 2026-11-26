@@ -40,6 +40,7 @@ export type DriveSnapshot = {
   account: AccountProfile | null
   index: DriveIndex
   backendsConfig: BackendsConfig
+  backendsError: string | null
   updatedAt: string | null
   quota: QuotaInfo | null
   orphans: StoredObjectInfo[]
@@ -133,6 +134,7 @@ export const createDriveStore = (
     account: null,
     index: createEmptyIndex(),
     backendsConfig: createDefaultBackendsConfig(),
+    backendsError: null,
     updatedAt: null,
     quota: null,
     orphans: [],
@@ -148,11 +150,19 @@ export const createDriveStore = (
 
   let generation = 0
   let inProcessLock = Promise.resolve()
+  const backendPathLocks = new Map<string, Promise<void>>()
   const listeners = new Set<() => void>()
   const accountResetListeners = new Set<() => void>()
   let channel: BroadcastChannel | null = null
   let stopAccountWatch: (() => void) | null = null
   let visibilityHandler: (() => void) | null = null
+
+  const withBackendPathLock = (backendId: string, fn: () => Promise<void>): Promise<void> => {
+    const prev = backendPathLocks.get(backendId) ?? Promise.resolve()
+    const next = prev.then(fn, fn)
+    backendPathLocks.set(backendId, next.then(() => undefined, () => undefined))
+    return next
+  }
 
   const emit = () => {
     for (const listener of listeners) listener()
@@ -189,10 +199,22 @@ export const createDriveStore = (
     patch({ quota })
   }
 
-  const readBackendsConfigSafe = async (): Promise<BackendsConfig> => {
-    const res = await backend.readBackendsConfig().catch(() => ({ status: 'missing' as const }))
-    if (res.status === 'ok') return res.config
-    return createDefaultBackendsConfig()
+  const readBackendsConfigState = async (): Promise<
+    | { status: 'ok', config: BackendsConfig }
+    | { status: 'locked' | 'retired' | 'corrupt' | 'unreachable', message: string }
+  > => {
+    try {
+      const res = await backend.readBackendsConfig()
+      if (res.status === 'ok') return { status: 'ok', config: res.config }
+      if (res.status === 'missing') return { status: 'ok', config: createDefaultBackendsConfig() }
+      if (res.status === 'locked') return { status: 'locked', message: 'Unlock your encrypted FKN storage to read storage settings' }
+      return { status: res.status, message: res.message }
+    } catch (error) {
+      return {
+        status: 'unreachable',
+        message: error instanceof Error ? error.message : 'Unable to read storage backend settings',
+      }
+    }
   }
 
   const mutateIndex = async <T>(
@@ -299,6 +321,7 @@ export const createDriveStore = (
             status: 'ready',
             updatedAt,
           }
+          const isDefaultFkn = ref.backendId === FKN_BACKEND_ID && encrypted
           const entry: DriveFileEntry = {
             id,
             kind: 'file',
@@ -308,8 +331,7 @@ export const createDriveStore = (
             size: item.size,
             url: item.url,
             key: item.key,
-            ...(ref.backendId !== FKN_BACKEND_ID || !encrypted ? { backendId: ref.backendId, encrypted } : {}),
-            replicas: [replica],
+            ...(!isDefaultFkn ? { backendId: ref.backendId, encrypted, replicas: [replica] } : {}),
             createdAt: item.createdAt,
             updatedAt,
           }
@@ -334,12 +356,21 @@ export const createDriveStore = (
     return added
   }
 
-  const upsertFileReplica = (entryId: string, replica: StorageReplica): Promise<DriveFileEntry | null> =>
-    mutateIndex(
+  const upsertFileReplica = (
+    entryId: string,
+    replica: StorageReplica,
+    opts: { onlyIfMissingReady?: boolean } = {},
+  ): Promise<{ entry: DriveFileEntry | null, applied: boolean }> =>
+    mutateIndex<{ entry: DriveFileEntry | null, applied: boolean }>(
       (current, now) => {
         const existing = current.entries[entryId]
-        if (!existing || existing.kind !== 'file') return { next: current, result: null, skipped: true }
+        if (!existing || existing.kind !== 'file' || existing.trashedAt !== undefined) {
+          return { next: current, result: { entry: null, applied: false }, skipped: true }
+        }
         const list = [...getFileReplicas(existing)]
+        if (opts.onlyIfMissingReady && list.some((r) => r.backendId === replica.backendId && r.status === 'ready')) {
+          return { next: current, result: { entry: existing, applied: false }, skipped: true }
+        }
         const idx = list.findIndex((r) => r.backendId === replica.backendId)
         if (idx >= 0) list[idx] = replica
         else list.push(replica)
@@ -362,13 +393,13 @@ export const createDriveStore = (
 
         return {
           next: { ...current, entries: { ...current.entries, [entryId]: updated } },
-          result: updated,
+          result: { entry: updated, applied: true },
         }
       },
-      (persisted, updated) => {
-        if (!updated) return true
-        if (persisted.tombstones?.[updated.id] !== undefined) return true
-        const current = persisted.entries[updated.id]
+      (persisted, result) => {
+        if (!result.applied || !result.entry) return true
+        if (persisted.tombstones?.[result.entry.id] !== undefined) return true
+        const current = persisted.entries[result.entry.id]
         if (!current || current.kind !== 'file') return false
         return getFileReplicas(current).some(
           (r) => r.backendId === replica.backendId && r.updatedAt === replica.updatedAt && r.status === replica.status,
@@ -444,11 +475,13 @@ export const createDriveStore = (
     if (expectedGen !== generation) return
 
     if (!account) {
+      router.setAccountScope(null)
       patch({
         status: 'signed-out',
         account: null,
         index: createEmptyIndex(),
         backendsConfig: createDefaultBackendsConfig(),
+        backendsError: null,
         updatedAt: null,
         quota: null,
         orphans: [],
@@ -457,32 +490,35 @@ export const createDriveStore = (
       return
     }
 
+    router.setAccountScope(account.name)
     const [read, backendsRead] = await Promise.all([
       backend.readIndex(),
-      backend.readBackendsConfig(),
+      readBackendsConfigState(),
     ])
     if (expectedGen !== generation) return
 
     if (read.status === 'locked' || backendsRead.status === 'locked') {
-      patch({ status: 'locked', account, errorMessage: null })
+      patch({ status: 'locked', account, errorMessage: null, backendsError: null })
       return
     }
     if (read.status === 'retired') {
-      patch({ status: 'retired', account, errorMessage: read.message })
+      patch({ status: 'retired', account, errorMessage: read.message, backendsError: null })
       void refreshQuota(expectedGen)
       return
     }
     if (backendsRead.status === 'retired') {
-      patch({ status: 'retired', account, errorMessage: backendsRead.message })
+      patch({ status: 'retired', account, errorMessage: backendsRead.message, backendsError: null })
       void refreshQuota(expectedGen)
       return
     }
-    if (backendsRead.status === 'corrupt') {
-      patch({ status: 'corrupt', account, errorMessage: backendsRead.message })
-      return
-    }
 
-    const backendsConfig = backendsRead.status === 'ok' ? backendsRead.config : createDefaultBackendsConfig()
+    const hadAccountBefore = snapshot.account?.name === account.name
+    const backendsConfig = backendsRead.status === 'ok'
+      ? backendsRead.config
+      : hadAccountBefore
+        ? snapshot.backendsConfig
+        : createDefaultBackendsConfig()
+    const backendsError = backendsRead.status === 'ok' ? null : backendsRead.message
 
     if (read.status === 'ok') {
       patch({
@@ -490,6 +526,7 @@ export const createDriveStore = (
         account,
         index: read.index,
         backendsConfig,
+        backendsError,
         updatedAt: read.updatedAt,
         errorMessage: null,
       })
@@ -504,6 +541,7 @@ export const createDriveStore = (
         account,
         index: empty,
         backendsConfig,
+        backendsError,
         updatedAt: null,
         errorMessage: null,
       })
@@ -512,29 +550,35 @@ export const createDriveStore = (
       return
     }
     if (read.status === 'corrupt') {
-      patch({ status: 'corrupt', account, errorMessage: read.message })
+      patch({ status: 'corrupt', account, errorMessage: read.message, backendsError })
       return
     }
-    patch({ status: 'unreachable', account, errorMessage: read.message })
+    patch({ status: 'unreachable', account, errorMessage: read.message, backendsError })
   }
 
   const syncInBackground = async (): Promise<void> => {
     if (snapshot.status !== 'ready') return
     const myGen = generation
     const res = await withIndexLock(async () => {
-      const [indexRead, backendsConfig] = await Promise.all([
+      const [indexRead, backendsRead] = await Promise.all([
         backend.readIndex().catch(() => null),
-        readBackendsConfigSafe(),
+        readBackendsConfigState(),
       ])
-      return { indexRead, backendsConfig }
+      return { indexRead, backendsRead }
     }).catch(() => null)
     if (!res?.indexRead || myGen !== generation || snapshot.status !== 'ready') return
-    const { indexRead, backendsConfig } = res
+    const { indexRead, backendsRead } = res
+    const nextBackendsPatch: Partial<DriveSnapshot> = backendsRead.status === 'ok'
+      ? { backendsConfig: backendsRead.config, backendsError: null }
+      : backendsRead.status === 'corrupt' || backendsRead.status === 'unreachable'
+        ? { backendsError: backendsRead.message }
+        : {}
+
     if (indexRead.status === 'ok') {
-      patch({ index: indexRead.index, backendsConfig, updatedAt: indexRead.updatedAt })
+      patch({ index: indexRead.index, updatedAt: indexRead.updatedAt, ...nextBackendsPatch })
       void refreshQuota(myGen)
     } else if (indexRead.status === 'missing') {
-      patch({ index: createEmptyIndex(), backendsConfig, updatedAt: null })
+      patch({ index: createEmptyIndex(), updatedAt: null, ...nextBackendsPatch })
       void refreshQuota(myGen)
     } else if (indexRead.status === 'locked') {
       patch({ status: 'locked' })
@@ -551,8 +595,14 @@ export const createDriveStore = (
         if (snapshot.status !== 'ready') return
         if (msg?.backendsUpdated) {
           const myGen = generation
-          void withIndexLock(() => readBackendsConfigSafe()).then((backendsConfig) => {
-            if (myGen === generation && snapshot.status === 'ready') patch({ backendsConfig })
+          void withIndexLock(() => readBackendsConfigState()).then((backendsRead) => {
+            if (myGen !== generation || snapshot.status !== 'ready') return
+            if (backendsRead.status === 'ok') {
+              router.clearCache()
+              patch({ backendsConfig: backendsRead.config, backendsError: null })
+            } else if (backendsRead.status === 'corrupt' || backendsRead.status === 'unreachable') {
+              patch({ backendsError: backendsRead.message })
+            }
           }).catch(() => {})
           return
         }
@@ -574,12 +624,14 @@ export const createDriveStore = (
       stopAccountWatch = await backend.onAccountChange((switched) => {
         if (switched) {
           generation++
+          router.setAccountScope(null)
           router.clearCache()
           for (const cb of accountResetListeners) cb()
           patch({
             status: 'loading',
             index: createEmptyIndex(),
             backendsConfig: createDefaultBackendsConfig(),
+            backendsError: null,
             updatedAt: null,
             quota: null,
             orphans: [],
@@ -597,6 +649,7 @@ export const createDriveStore = (
           const isSignedIn = nextAccount !== null
           if (wasSignedIn !== isSignedIn || nextAccount?.name !== snapshot.account?.name) {
             generation++
+            router.setAccountScope(null)
             router.clearCache()
             for (const cb of accountResetListeners) cb()
             void load(generation)
@@ -654,7 +707,26 @@ export const createDriveStore = (
       await backend.writeBackendsConfig(encodeBackendsConfig(next))
       if (myGen !== generation) throw new Error('Account changed during operation')
       router.clearCache()
-      patch({ backendsConfig: next })
+      patch({ backendsConfig: next, backendsError: null })
+      broadcastBackendsUpdated()
+      return next
+    })
+  }
+
+  const resetBackendsConfig = async (): Promise<BackendsConfig> => {
+    const myGen = generation
+    return withIndexLock(async () => {
+      if (myGen !== generation) throw new Error('Account changed during operation')
+      const priorIds = snapshot.backendsConfig.backends.map((b) => b.id)
+      const next = createDefaultBackendsConfig()
+      await backend.writeBackendsConfig(encodeBackendsConfig(next))
+      if (myGen !== generation) throw new Error('Account changed during operation')
+      router.clearCache()
+      for (const id of priorIds) {
+        await router.handleStore.delete(router.getLocalHandleKey(id)).catch(() => {})
+        await router.handleStore.delete(id).catch(() => {})
+      }
+      patch({ backendsConfig: next, backendsError: null })
       broadcastBackendsUpdated()
       return next
     })
@@ -685,6 +757,7 @@ export const createDriveStore = (
       defaultBackendId: current.defaultBackendId === backendId ? FKN_BACKEND_ID : current.defaultBackendId,
       backends: current.backends.filter((b) => b.id !== backendId),
     }))
+    await router.handleStore.delete(router.getLocalHandleKey(backendId)).catch(() => {})
     await router.handleStore.delete(backendId).catch(() => {})
     return next
   }
@@ -710,25 +783,43 @@ export const createDriveStore = (
 
   const syncPlaintextReplicaPaths = async (affectedFileIds: readonly string[]): Promise<void> => {
     const myGen = generation
+    const tasks: Promise<void>[] = []
     for (const fileId of affectedFileIds) {
       if (myGen !== generation) return
       const currentEntries = snapshot.index.entries
       const entry = currentEntries[fileId]
       if (!entry || entry.kind !== 'file' || isEffectivelyTrashed(currentEntries, entry)) continue
-      const targetRelPath = buildEntryRelativePath(currentEntries, entry.parentId, entry.name)
       for (const replica of getFileReplicas(entry)) {
         if (replica.backendId === FKN_BACKEND_ID || replica.encrypted || replica.status !== 'ready') continue
-        const existing = collectBackendPlaintextLocators(snapshot.index, replica.backendId, fileId)
-        try {
-          const moved = await router.movePlaintextReplica(replica, targetRelPath, existing)
-          if (moved && myGen === generation) {
-            await upsertFileReplica(fileId, moved).catch(() => {})
+        tasks.push(withBackendPathLock(replica.backendId, async () => {
+          if (myGen !== generation) return
+          const freshEntries = snapshot.index.entries
+          const freshEntry = freshEntries[fileId]
+          if (!freshEntry || freshEntry.kind !== 'file' || isEffectivelyTrashed(freshEntries, freshEntry)) return
+          const freshReplica = getFileReplicas(freshEntry).find(
+            (r) => r.backendId === replica.backendId && !r.encrypted && r.status === 'ready',
+          )
+          if (!freshReplica) return
+          const targetRelPath = buildEntryRelativePath(freshEntries, freshEntry.parentId, freshEntry.name)
+          const existing = collectBackendPlaintextLocators(snapshot.index, freshReplica.backendId, fileId)
+          const prepared = await router.preparePlaintextMove(freshReplica, targetRelPath, existing)
+          if (!prepared) return
+          if (myGen !== generation) {
+            await prepared.rollback()
+            return
           }
-        } catch {
-          // Leave existing remote locator intact if backend cannot move right now.
-        }
+          try {
+            const committed = await upsertFileReplica(fileId, prepared.nextReplica)
+            if (committed.applied) await prepared.commitCleanup()
+            else await prepared.rollback()
+          } catch (error) {
+            await prepared.rollback()
+            throw error
+          }
+        }))
       }
     }
+    await Promise.all(tasks)
   }
 
   const recordPendingUpload = async (attachment: UploadAttachment): Promise<void> => {
@@ -944,11 +1035,12 @@ export const createDriveStore = (
         ),
     ).then(() => undefined)
 
-  const restoreEntries = (ids: readonly string[]): Promise<void> =>
-    mutateIndex<string[]>(
+  const restoreEntries = async (ids: readonly string[]): Promise<void> => {
+    const { affectedFileIds } = await mutateIndex<{ restoredIds: string[], affectedFileIds: string[] }>(
       (current, now) => {
         const entries = { ...current.entries }
         const restoredIds: string[] = []
+        const reparentedIds: string[] = []
         for (const id of ids) {
           const existing = entries[id]
           if (!existing || existing.trashedAt === undefined) continue
@@ -957,16 +1049,24 @@ export const createDriveStore = (
           delete restored.trashedAt
           entries[id] = restored
           restoredIds.push(id)
+          if (parentId !== existing.parentId) reparentedIds.push(id)
         }
-        return { next: { ...current, entries }, result: restoredIds, skipped: restoredIds.length === 0 }
+        const affectedFileIds = reparentedIds.length > 0
+          ? collectSubtree(entries, reparentedIds)
+              .filter((e): e is DriveFileEntry => e.kind === 'file')
+              .map((e) => e.id)
+          : []
+        return { next: { ...current, entries }, result: { restoredIds, affectedFileIds }, skipped: restoredIds.length === 0 }
       },
-      (persisted, restoredIds) =>
-        restoredIds.every(
+      (persisted, res) =>
+        res.restoredIds.every(
           (id) =>
             persisted.tombstones?.[id] !== undefined
             || (persisted.entries[id] !== undefined && persisted.entries[id]?.trashedAt === undefined),
         ),
-    ).then(() => undefined)
+    )
+    if (affectedFileIds.length > 0) await syncPlaintextReplicaPaths(affectedFileIds)
+  }
 
   const deleteEntriesFromIndex = async (
     selectIds: (entries: Record<string, DriveEntry>) => readonly string[],
@@ -1076,7 +1176,7 @@ export const createDriveStore = (
             return { next: { ...current, entries: { ...current.entries, [id]: sharedEntry } }, result: sharedEntry }
           }
           const replicas = [...getFileReplicas(fresh)]
-          replicas.push({
+          const fknReplica: StorageReplica = {
             backendId: FKN_BACKEND_ID,
             locator: uploaded.url,
             key: uploaded.key,
@@ -1084,7 +1184,10 @@ export const createDriveStore = (
             storedSize: uploaded.size,
             status: 'ready',
             updatedAt: now,
-          })
+          }
+          const existingIdx = replicas.findIndex((r) => r.backendId === FKN_BACKEND_ID)
+          if (existingIdx >= 0) replicas[existingIdx] = fknReplica
+          else replicas.push(fknReplica)
           const nextEntry: DriveFileEntry = {
             ...fresh,
             replicas,
@@ -1132,6 +1235,55 @@ export const createDriveStore = (
         },
         (persisted, res) => !res || persisted.tombstones?.[id] !== undefined || !(persisted.entries[id] as DriveFileEntry | undefined)?.shared,
       )
+    }
+
+    const entryReplicas = getFileReplicas(entry)
+    const primaryReplica = entryReplicas[0]
+    const hasOtherReadyReplica = entryReplicas.some((r) => r.backendId !== FKN_BACKEND_ID && r.status === 'ready')
+    if (fknReplica && primaryReplica && primaryReplica.backendId !== FKN_BACKEND_ID && !snapshot.backendsConfig.fknMirror && hasOtherReadyReplica) {
+      const { updated: removedShareEntry, removedFknUrl } = await mutateIndex<{
+        updated: DriveFileEntry | null
+        removedFknUrl: string | null
+      }>(
+        (current, now) => {
+          const fresh = current.entries[id]
+          if (!fresh || fresh.kind !== 'file') {
+            return { next: current, result: { updated: null, removedFknUrl: null }, skipped: true }
+          }
+          const freshFkn = getFknReplica(fresh)
+          const nextReplicas = getFileReplicas(fresh).filter((r) => r.backendId !== FKN_BACKEND_ID)
+          const nextPrimary = nextReplicas[0]
+          if (!nextPrimary || nextPrimary.backendId === FKN_BACKEND_ID || nextPrimary.status !== 'ready') {
+            return { next: current, result: { updated: null, removedFknUrl: null }, skipped: true }
+          }
+          const nextEntry: DriveFileEntry = {
+            ...fresh,
+            url: makeExternalEntryUrl(nextPrimary.backendId, nextPrimary.locator),
+            key: nextPrimary.key ?? '',
+            backendId: nextPrimary.backendId,
+            encrypted: nextPrimary.encrypted,
+            replicas: nextReplicas,
+            updatedAt: now,
+          }
+          delete nextEntry.shared
+          return {
+            next: { ...current, entries: { ...current.entries, [id]: nextEntry } },
+            result: { updated: nextEntry, removedFknUrl: freshFkn?.locator ?? null },
+          }
+        },
+        (persisted, res) =>
+          !res.updated
+          || persisted.tombstones?.[id] !== undefined
+          || (() => {
+            const cur = persisted.entries[id]
+            return Boolean(cur && cur.kind === 'file' && !cur.shared && !getFknReplica(cur))
+          })(),
+      )
+      if (removedShareEntry && removedFknUrl) {
+        await backend.deleteObject(removedFknUrl).catch(() => {})
+        if (myGen === generation) void refreshQuota(myGen)
+      }
+      return removedShareEntry
     }
 
     const { readable } = await router.readFile(entry)
@@ -1246,7 +1398,12 @@ export const createDriveStore = (
       if (myGen !== generation) break
       const currentEntries = snapshot.index.entries
       const freshFile = currentEntries[job.file.id]
-      if (!freshFile || freshFile.kind !== 'file') {
+      if (!freshFile || freshFile.kind !== 'file' || isEffectivelyTrashed(currentEntries, freshFile)) {
+        done++
+        onProgress?.(done, jobs.length)
+        continue
+      }
+      if (getFileReplicas(freshFile).some((r) => r.backendId === job.targetId && r.status === 'ready')) {
         done++
         onProgress?.(done, jobs.length)
         continue
@@ -1258,9 +1415,21 @@ export const createDriveStore = (
       try {
         const existingLocators = collectBackendPlaintextLocators(snapshot.index, job.targetId, freshFile.id)
         const replica = await router.copyFileToBackend(freshFile, job.targetId, relativePath, existingLocators)
-        if (myGen !== generation) break
-        await upsertFileReplica(freshFile.id, replica)
-        synced++
+        if (myGen !== generation) {
+          await router.deleteReplica(replica).catch(() => {})
+          break
+        }
+        try {
+          const committed = await upsertFileReplica(freshFile.id, replica, { onlyIfMissingReady: true })
+          if (!committed.applied) {
+            await router.deleteReplica(replica).catch(() => {})
+          } else {
+            synced++
+          }
+        } catch (upsertErr) {
+          await router.deleteReplica(replica).catch(() => {})
+          throw upsertErr
+        }
       } catch (err) {
         failed++
         if (myGen === generation) {
@@ -1408,6 +1577,7 @@ export const createDriveStore = (
   const logout = async (): Promise<void> => {
     await backend.logout()
     generation++
+    router.setAccountScope(null)
     router.clearCache()
     for (const cb of accountResetListeners) cb()
     await load(generation)
@@ -1432,6 +1602,7 @@ export const createDriveStore = (
     discardUnreferencedUpload,
     login,
     logout,
+    resetBackendsConfig,
     addBackend,
     updateBackend,
     removeBackend,

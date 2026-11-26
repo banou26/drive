@@ -136,6 +136,17 @@ describe('crypto-stream (DKC1)', () => {
     // Spliced invalid trailing length inside frame
     const badLen = cipher.slice(0, HEADER_SIZE + frameSize + 5)
     await expect(createDecryptedReadable(wrapBytes(badLen), key)).rejects.toThrow(/truncated|invalid/i)
+
+    // 0-byte encrypted file must still authenticate chunk 0 on read
+    const emptyCipher = await encryptBytes(new Uint8Array(0), key, chunkSize)
+    await expect(
+      createDecryptedReadable(wrapBytes(emptyCipher), wrongKey).then((r) => r.arrayBuffer()),
+    ).rejects.toThrow(/decryption failed/i)
+    const tamperedEmpty = emptyCipher.slice()
+    tamperedEmpty[HEADER_SIZE] = (tamperedEmpty[HEADER_SIZE] ?? 0) ^ 1
+    await expect(
+      createDecryptedReadable(wrapBytes(tamperedEmpty), key).then((r) => r.arrayBuffer()),
+    ).rejects.toThrow(/decryption failed/i)
   })
 
   test('enforces declared stream size when encrypting', async () => {

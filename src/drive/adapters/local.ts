@@ -1,6 +1,6 @@
 import type { LocalFolderBackendConfig, PutObjectInput, StoredReadable } from '../types'
 import type { LocalDirectoryHandle, LocalHandleStore } from './local-handles'
-import type { RawStorageAdapter } from './types'
+import { createObjectExistsError, type RawStorageAdapter } from './types'
 
 const localError = (code: 'local-disconnected' | 'local-permission-denied' | 'not-found', message: string): Error =>
   Object.assign(new Error(message), { code })
@@ -53,9 +53,12 @@ const resolveDir = async (
 export const createLocalFolderAdapter = (
   config: LocalFolderBackendConfig,
   handleStore: LocalHandleStore,
+  options: { handleKey?: string, overrideHandle?: LocalDirectoryHandle | null } = {},
 ): RawStorageAdapter => {
+  const handleKey = options.handleKey ?? config.id
+
   const getRootHandle = async (mode: 'read' | 'readwrite'): Promise<LocalDirectoryHandle> => {
-    const handle = await handleStore.get(config.id)
+    const handle = options.overrideHandle ?? (await handleStore.get(handleKey))
     if (!handle) {
       throw localError(
         'local-disconnected',
@@ -66,6 +69,16 @@ export const createLocalFolderAdapter = (
     return handle
   }
 
+  const checkFileExists = async (dir: LocalDirectoryHandle, fileName: string): Promise<boolean> => {
+    try {
+      await dir.getFileHandle(fileName, { create: false })
+      return true
+    } catch (error) {
+      if (isDomNotFound(error)) return false
+      throw error
+    }
+  }
+
   return {
     kind: 'local',
 
@@ -73,6 +86,10 @@ export const createLocalFolderAdapter = (
       const root = await getRootHandle('readwrite')
       const { dirs, fileName } = splitLocator(locator)
       const dir = await resolveDir(root, dirs, true)
+      const existedBefore = await checkFileExists(dir, fileName)
+      if (opts?.createOnly && existedBefore) {
+        throw createObjectExistsError(locator)
+      }
       const fileHandle = await dir.getFileHandle(fileName, { create: true })
       const writable = await fileHandle.createWritable()
       const total = data instanceof Blob ? data.size : data.size
@@ -109,7 +126,9 @@ export const createLocalFolderAdapter = (
         return { size: loaded }
       } catch (error) {
         await writable.abort?.().catch(() => {})
-        await dir.removeEntry(fileName).catch(() => {})
+        if (!existedBefore) {
+          await dir.removeEntry(fileName).catch(() => {})
+        }
         throw error
       }
     },
@@ -154,8 +173,11 @@ export const createLocalFolderAdapter = (
       }
     },
 
-    moveRaw: async (fromLocator, toLocator) => {
-      if (fromLocator === toLocator) return
+    copyRaw: async (fromLocator, toLocator, opts) => {
+      if (fromLocator === toLocator) {
+        if (opts?.createOnly) throw createObjectExistsError(toLocator)
+        return
+      }
       const root = await getRootHandle('readwrite')
       const src = splitLocator(fromLocator)
       const dst = splitLocator(toLocator)
@@ -164,6 +186,10 @@ export const createLocalFolderAdapter = (
       const file = await srcHandle.getFile()
 
       const dstDir = await resolveDir(root, dst.dirs, true)
+      const existedBefore = await checkFileExists(dstDir, dst.fileName)
+      if (opts?.createOnly && existedBefore) {
+        throw createObjectExistsError(toLocator)
+      }
       const dstHandle = await dstDir.getFileHandle(dst.fileName, { create: true })
       const writable = await dstHandle.createWritable()
       try {
@@ -171,10 +197,11 @@ export const createLocalFolderAdapter = (
         await writable.close()
       } catch (error) {
         await writable.abort?.().catch(() => {})
-        await dstDir.removeEntry(dst.fileName).catch(() => {})
+        if (!existedBefore) {
+          await dstDir.removeEntry(dst.fileName).catch(() => {})
+        }
         throw error
       }
-      await srcDir.removeEntry(src.fileName).catch(() => {})
     },
 
     testConnection: async () => {

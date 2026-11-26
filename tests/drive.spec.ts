@@ -73,7 +73,7 @@ const startMockStorageServer = async () => {
 
   const sendCors = (res: ServerResponse) => {
     res.setHeader('access-control-allow-origin', '*')
-    res.setHeader('access-control-allow-methods', 'GET, PUT, POST, DELETE, HEAD, MKCOL, MOVE, PROPFIND, OPTIONS')
+    res.setHeader('access-control-allow-methods', 'GET, PUT, POST, DELETE, HEAD, MKCOL, COPY, MOVE, PROPFIND, OPTIONS')
     res.setHeader('access-control-allow-headers', '*')
     res.setHeader('access-control-expose-headers', 'ETag, Content-Range, Content-Length')
   }
@@ -121,9 +121,14 @@ const startMockStorageServer = async () => {
           res.end('<ListBucketResult></ListBucketResult>')
           return
         }
-        if (method === 'PUT') {
+          if (method === 'PUT') {
           const copySrc = req.headers['x-amz-copy-source']
           if (typeof copySrc === 'string') {
+            if (req.headers['if-none-match'] === '*' && s3Objects.has(key)) {
+              res.writeHead(412)
+              res.end()
+              return
+            }
             const srcKey = decodeURIComponent(copySrc.replace(/^\/[^/]+\//, ''))
             const existing = s3Objects.get(srcKey)
             if (!existing) {
@@ -134,6 +139,11 @@ const startMockStorageServer = async () => {
             s3Objects.set(key, Buffer.from(existing))
             res.writeHead(200)
             res.end('<CopyObjectResult/>')
+            return
+          }
+          if (req.headers['if-none-match'] === '*' && s3Objects.has(key)) {
+            res.writeHead(412)
+            res.end()
             return
           }
           const body = await readReqBody(req)
@@ -179,6 +189,11 @@ const startMockStorageServer = async () => {
           return
         }
         if (method === 'PUT') {
+          if (req.headers['if-none-match'] === '*' && davObjects.has(rel)) {
+            res.writeHead(412)
+            res.end()
+            return
+          }
           const parent = rel.split('/').slice(0, -1).join('/')
           if (parent && !davDirs.has(parent)) {
             res.writeHead(409)
@@ -201,7 +216,7 @@ const startMockStorageServer = async () => {
           handleRangeGet(req, res, buf)
           return
         }
-        if (method === 'MOVE') {
+        if (method === 'COPY' || method === 'MOVE') {
           const destHeader = req.headers.destination
           if (typeof destHeader !== 'string') {
             res.writeHead(400)
@@ -215,8 +230,13 @@ const startMockStorageServer = async () => {
             res.end()
             return
           }
-          davObjects.set(destPath, existing)
-          davObjects.delete(rel)
+          if (req.headers.overwrite === 'F' && davObjects.has(destPath)) {
+            res.writeHead(412)
+            res.end()
+            return
+          }
+          davObjects.set(destPath, Buffer.from(existing))
+          if (method === 'MOVE') davObjects.delete(rel)
           res.writeHead(204)
           res.end()
           return

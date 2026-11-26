@@ -1,7 +1,10 @@
 import {
   createExternalAdapter,
   createLocalHandleStore,
+  isObjectExistsError,
+  makeLocalHandleKey,
   type AdapterTestResult,
+  type LocalDirectoryHandle,
   type LocalHandleStore,
   type RawStorageAdapter,
 } from './adapters'
@@ -30,7 +33,14 @@ export type UploadedReplicaResult = {
   size: number
 }
 
+export type PreparedPlaintextMove = {
+  nextReplica: StorageReplica
+  commitCleanup: () => Promise<void>
+  rollback: () => Promise<void>
+}
+
 const BLOB_DIR = '.fkn-drive/blobs'
+const MAX_COLLISION_RETRIES = 50
 
 const splitExt = (fileName: string): [string, string] => {
   const dot = fileName.lastIndexOf('.')
@@ -102,20 +112,64 @@ export const createStorageRouter = (
   const handleStore = options.handleStore ?? createLocalHandleStore()
   const transport = createHttpTransport(fknBackend.relayFetch)
   const adapterCache = new Map<string, { signature: string, adapter: RawStorageAdapter }>()
+  const reservedByBackend = new Map<string, Set<string>>()
+  let accountScope: string | null = null
   let configProvider: () => BackendsConfig = options.getBackendsConfig ?? createDefaultBackendsConfig
 
   const configSignature = (cfg: ExternalBackendConfig): string => JSON.stringify(cfg)
+
+  const resolveLocalKey = (backendId: string): string => makeLocalHandleKey(accountScope, backendId)
 
   const getConfig = (): BackendsConfig => configProvider()
 
   const findExternalConfig = (backendId: string): ExternalBackendConfig | null =>
     getConfig().backends.find((b) => b.id === backendId) ?? null
 
+  const getReservedSet = (backendId: string): Set<string> => {
+    let set = reservedByBackend.get(backendId)
+    if (!set) {
+      set = new Set()
+      reservedByBackend.set(backendId, set)
+    }
+    return set
+  }
+
+  const reservePlaintextLocator = (
+    backendId: string,
+    relativePath: string,
+    existingLocators: ReadonlySet<string>,
+  ): { locator: string, release: () => void } => {
+    const cfg = findExternalConfig(backendId)
+    if (!cfg || cfg.encrypted) {
+      return { locator: '', release: () => {} }
+    }
+    const reserved = getReservedSet(backendId)
+    const combined = new Set(existingLocators)
+    for (const r of reserved) combined.add(r)
+    const locator = buildPlaintextLocator(relativePath, combined)
+    const key = locator.toLowerCase()
+    reserved.add(key)
+    let released = false
+    return {
+      locator,
+      release: () => {
+        if (!released) {
+          released = true
+          reserved.delete(key)
+        }
+      },
+    }
+  }
+
   const getAdapterForConfig = (cfg: ExternalBackendConfig): RawStorageAdapter => {
     const sig = configSignature(cfg)
     const cached = adapterCache.get(cfg.id)
     if (cached && cached.signature === sig) return cached.adapter
-    const adapter = createExternalAdapter(cfg, { transport, handleStore })
+    const adapter = createExternalAdapter(cfg, {
+      transport,
+      handleStore,
+      localHandleKey: cfg.kind === 'local' ? resolveLocalKey(cfg.id) : undefined,
+    })
     adapterCache.set(cfg.id, { signature: sig, adapter })
     return adapter
   }
@@ -135,6 +189,7 @@ export const createStorageRouter = (
       relativePath: string
       mime: string
       existingLocators?: ReadonlySet<string>
+      reservedLocator?: string
     },
     opts?: {
       signal?: AbortSignal
@@ -198,26 +253,63 @@ export const createStorageRouter = (
       }
     }
 
-    const locator = buildPlaintextLocator(meta.relativePath, meta.existingLocators ?? new Set())
-    await adapter.putRaw(locator, data, {
-      contentType: meta.mime || 'application/octet-stream',
-      signal: opts?.signal,
-      onProgress: opts?.onProgress,
-    })
-    const replica: StorageReplica = {
-      backendId: config.id,
-      locator,
-      encrypted: false,
-      storedSize: plainSize,
-      status: 'ready',
-      updatedAt: now,
+    const reserved = getReservedSet(config.id)
+    const avoid = new Set(meta.existingLocators ?? [])
+    for (const r of reserved) avoid.add(r)
+
+    // Non-replayable streams pre-check existence so they pick an unused destination before reading.
+    let locator = meta.reservedLocator
+      ? meta.reservedLocator
+      : buildPlaintextLocator(meta.relativePath, avoid)
+
+    if (!(data instanceof Blob)) {
+      for (let attempt = 0; attempt < MAX_COLLISION_RETRIES; attempt++) {
+        if (!(await adapter.exists(locator))) break
+        avoid.add(locator.toLowerCase())
+        locator = buildPlaintextLocator(meta.relativePath, avoid)
+      }
     }
-    return {
-      replica,
-      url: makeExternalEntryUrl(config.id, locator),
-      key: '',
-      size: plainSize,
+
+    for (let attempt = 0; attempt < MAX_COLLISION_RETRIES; attempt++) {
+      const key = locator.toLowerCase()
+      const ownReservation = !reserved.has(key)
+      if (ownReservation) reserved.add(key)
+      try {
+        await adapter.putRaw(locator, data, {
+          contentType: meta.mime || 'application/octet-stream',
+          createOnly: true,
+          signal: opts?.signal,
+          onProgress: opts?.onProgress,
+        })
+        const replica: StorageReplica = {
+          backendId: config.id,
+          locator,
+          encrypted: false,
+          storedSize: plainSize,
+          status: 'ready',
+          updatedAt: now,
+        }
+        return {
+          replica,
+          url: makeExternalEntryUrl(config.id, locator),
+          key: '',
+          size: plainSize,
+        }
+      } catch (error) {
+        if (ownReservation) reserved.delete(key)
+        if (isObjectExistsError(error) && data instanceof Blob && attempt < MAX_COLLISION_RETRIES - 1) {
+          avoid.add(key)
+          locator = buildPlaintextLocator(meta.relativePath, avoid)
+          continue
+        }
+        throw error
+      } finally {
+        if (ownReservation) {
+          reserved.delete(key)
+        }
+      }
     }
+    throw new Error(`Unable to allocate unique filename for "${meta.relativePath}"`)
   }
 
   const readReplica = async (
@@ -289,28 +381,79 @@ export const createStorageRouter = (
     return getAdapterForConfig(cfg).exists(replica.locator)
   }
 
-  const movePlaintextReplica = async (
+  const preparePlaintextMove = async (
     replica: StorageReplica,
     nextRelativePath: string,
     existingLocators: ReadonlySet<string>,
-  ): Promise<StorageReplica | null> => {
+  ): Promise<PreparedPlaintextMove | null> => {
     if (replica.backendId === FKN_BACKEND_ID || replica.encrypted || replica.status !== 'ready') return null
     const cfg = findExternalConfig(replica.backendId)
     if (!cfg) return null
     const adapter = getAdapterForConfig(cfg)
-    if (!adapter.moveRaw) return null
+    if (!adapter.copyRaw) return null
 
     const cleanExisting = new Set(existingLocators)
+    for (const r of getReservedSet(replica.backendId)) cleanExisting.add(r)
     cleanExisting.delete(replica.locator.toLowerCase())
-    const nextLocator = buildPlaintextLocator(nextRelativePath, cleanExisting)
+
+    let nextLocator = buildPlaintextLocator(nextRelativePath, cleanExisting)
     if (nextLocator === replica.locator) return null
 
-    await adapter.moveRaw(replica.locator, nextLocator)
-    return {
-      ...replica,
-      locator: nextLocator,
-      updatedAt: Date.now(),
+    if (nextLocator.toLowerCase() === replica.locator.toLowerCase()) {
+      const tempLocator = `.fkn-drive/.rename-${crypto.randomUUID()}`
+      await adapter.copyRaw(replica.locator, tempLocator, { createOnly: true })
+      try {
+        await adapter.deleteRaw(replica.locator)
+        await adapter.copyRaw(tempLocator, nextLocator, { createOnly: true })
+      } catch (err) {
+        await adapter.copyRaw(tempLocator, replica.locator).catch(() => {})
+        await adapter.deleteRaw(tempLocator).catch(() => {})
+        throw err
+      }
+      return {
+        nextReplica: {
+          ...replica,
+          locator: nextLocator,
+          updatedAt: Date.now(),
+        },
+        commitCleanup: async () => {
+          await adapter.deleteRaw(tempLocator).catch(() => {})
+        },
+        rollback: async () => {
+          await adapter.deleteRaw(nextLocator).catch(() => {})
+          await adapter.copyRaw?.(tempLocator, replica.locator).catch(() => {})
+          await adapter.deleteRaw(tempLocator).catch(() => {})
+        },
+      }
     }
+
+    for (let attempt = 0; attempt < MAX_COLLISION_RETRIES; attempt++) {
+      try {
+        await adapter.copyRaw(replica.locator, nextLocator, { createOnly: true })
+        const chosen = nextLocator
+        return {
+          nextReplica: {
+            ...replica,
+            locator: chosen,
+            updatedAt: Date.now(),
+          },
+          commitCleanup: async () => {
+            await adapter.deleteRaw(replica.locator).catch(() => {})
+          },
+          rollback: async () => {
+            await adapter.deleteRaw(chosen).catch(() => {})
+          },
+        }
+      } catch (error) {
+        if (isObjectExistsError(error) && attempt < MAX_COLLISION_RETRIES - 1) {
+          cleanExisting.add(nextLocator.toLowerCase())
+          nextLocator = buildPlaintextLocator(nextRelativePath, cleanExisting)
+          continue
+        }
+        throw error
+      }
+    }
+    throw new Error(`Unable to allocate destination path for "${nextRelativePath}"`)
   }
 
   const copyFileToBackend = async (
@@ -320,17 +463,33 @@ export const createStorageRouter = (
     existingLocators: ReadonlySet<string>,
     opts?: { signal?: AbortSignal },
   ): Promise<StorageReplica> => {
-    const { readable } = await readFile(entry, opts)
-    const uploaded = await uploadToBackend(
-      targetBackendId,
-      { stream: readable.stream(), size: readable.size },
-      { relativePath, mime: entry.mime, existingLocators },
-      opts,
-    )
-    return uploaded.replica
+    const avoided = new Set(existingLocators)
+    for (let attempt = 0; attempt < MAX_COLLISION_RETRIES; attempt++) {
+      const { readable } = await readFile(entry, opts)
+      try {
+        const uploaded = await uploadToBackend(
+          targetBackendId,
+          { stream: readable.stream(), size: readable.size },
+          { relativePath, mime: entry.mime, existingLocators: avoided },
+          opts,
+        )
+        return uploaded.replica
+      } catch (error) {
+        if (isObjectExistsError(error) && attempt < MAX_COLLISION_RETRIES - 1) {
+          const dup = buildPlaintextLocator(relativePath, avoided)
+          avoided.add(dup.toLowerCase())
+          continue
+        }
+        throw error
+      }
+    }
+    throw new Error(`Unable to copy "${entry.name}" without destination collision`)
   }
 
-  const testBackend = async (configOrId: ExternalBackendConfig | typeof FKN_BACKEND_ID): Promise<AdapterTestResult> => {
+  const testBackend = async (
+    configOrId: ExternalBackendConfig | typeof FKN_BACKEND_ID,
+    opts?: { localHandleOverride?: LocalDirectoryHandle | null },
+  ): Promise<AdapterTestResult> => {
     if (configOrId === FKN_BACKEND_ID) {
       const ok = await fknBackend.storageAvailable().catch(() => false)
       return {
@@ -340,7 +499,12 @@ export const createStorageRouter = (
         message: ok ? 'Connected to FKN Storage' : 'FKN Storage unavailable',
       }
     }
-    return createExternalAdapter(configOrId, { transport, handleStore }).testConnection()
+    return createExternalAdapter(configOrId, {
+      transport,
+      handleStore,
+      localHandleKey: configOrId.kind === 'local' ? resolveLocalKey(configOrId.id) : undefined,
+      localHandleOverride: opts?.localHandleOverride,
+    }).testConnection()
   }
 
   const getPrimaryBackendId = (): string => {
@@ -365,9 +529,18 @@ export const createStorageRouter = (
     setConfigProvider: (provider: () => BackendsConfig) => {
       configProvider = provider
     },
+    setAccountScope: (name: string | null) => {
+      if (accountScope !== name) {
+        accountScope = name
+        adapterCache.clear()
+      }
+    },
+    getLocalHandleKey: resolveLocalKey,
     clearCache: () => {
       adapterCache.clear()
+      reservedByBackend.clear()
     },
+    reservePlaintextLocator,
     getPrimaryBackendId,
     getMirrorTargets,
     uploadToBackend,
@@ -375,7 +548,7 @@ export const createStorageRouter = (
     readFile,
     deleteReplica,
     existsReplica,
-    movePlaintextReplica,
+    preparePlaintextMove,
     copyFileToBackend,
     testBackend,
   }

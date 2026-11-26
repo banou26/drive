@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'vite-plus/test'
 
-import { createMemoryLocalHandleStore, type LocalDirectoryHandle, type LocalFileHandle } from '../../src/drive/adapters'
+import { createMemoryLocalHandleStore, makeLocalHandleKey, type LocalDirectoryHandle, type LocalFileHandle } from '../../src/drive/adapters'
 import { createMockBackendWithControls } from '../../src/drive/mock-backend'
 import { createDriveStore } from '../../src/drive/store'
 import { createUploadQueue } from '../../src/drive/upload-queue'
@@ -331,8 +331,8 @@ describe('upload-queue', () => {
     const handleStore = createMemoryLocalHandleStore()
     const primaryDir: MemDir = { name: 'Plain', dirs: new Map(), files: new Map() }
     const brokenMirrorDir: MemDir = { name: 'BrokenMirror', dirs: new Map(), files: new Map() }
-    await handleStore.set('plain-ext', makeMemHandle(primaryDir))
-    await handleStore.set('broken-mirror', makeMemHandle(brokenMirrorDir, true))
+    await handleStore.set(makeLocalHandleKey('banou', 'plain-ext'), makeMemHandle(primaryDir))
+    await handleStore.set(makeLocalHandleKey('banou', 'broken-mirror'), makeMemHandle(brokenMirrorDir, true))
 
     const store = createDriveStore(controls.backend, { handleStore })
     await store.init()
@@ -387,5 +387,132 @@ describe('upload-queue', () => {
     expect(brokenErrorCount).toBe(2)
 
     store.destroy()
+  })
+
+  test('holds plaintext reservation through delayed index commit and avoids overwriting untracked disk files', async () => {
+    const controls = createMockBackendWithControls()
+    const origWrite = controls.backend.writeIndex
+    let holdCommit = true
+    let releaseCommit!: () => void
+    const commitGate = new Promise<void>((resolve) => { releaseCommit = resolve })
+    let commitCalls = 0
+    const gatedBackend: DriveBackend = {
+      ...controls.backend,
+      writeIndex: async (bytes, ifUpdatedAt) => {
+        commitCalls++
+        if (commitCalls === 2 && holdCommit) await commitGate
+        return origWrite(bytes, ifUpdatedAt)
+      },
+    }
+
+    const handleStore = createMemoryLocalHandleStore()
+    const plainDir: MemDir = { name: 'Plain', dirs: new Map(), files: new Map() }
+    // Pre-existing untracked file on disk must NEVER be overwritten on name collision
+    plainDir.files.set('dup.txt', new TextEncoder().encode('existing-untracked'))
+    await handleStore.set(makeLocalHandleKey('banou', 'plain-ext'), makeMemHandle(plainDir))
+
+    const store = createDriveStore(gatedBackend, { handleStore })
+    await store.init()
+    await store.addBackend({
+      id: 'plain-ext',
+      kind: 'local',
+      name: 'Plain Drive',
+      folderName: 'Plain',
+      encrypted: false,
+      mirror: false,
+      createdAt: 1,
+      updatedAt: 1,
+    }, { setAsPrimary: true })
+
+    const queue = createUploadQueue(gatedBackend, store)
+    queue.enqueueFiles([new File(['first'], 'dup.txt', { type: 'text/plain' })], null)
+    // Wait long enough for first upload to enter committing phase before second starts
+    await new Promise((r) => setTimeout(r, 40))
+
+    // Second same-named upload while first commit is still in flight
+    queue.enqueueFiles([new File(['second'], 'dup.txt', { type: 'text/plain' })], null)
+    await new Promise((r) => setTimeout(r, 40))
+
+    holdCommit = false
+    releaseCommit()
+    await queue.flush()
+
+    expect(queue.getSnapshot().items.every((i) => i.status === 'done')).toBe(true)
+    expect(new TextDecoder().decode(plainDir.files.get('dup.txt'))).toBe('existing-untracked')
+    expect(new TextDecoder().decode(plainDir.files.get('dup (1).txt'))).toBe('first')
+    expect(new TextDecoder().decode(plainDir.files.get('dup (2).txt'))).toBe('second')
+    store.destroy()
+  })
+
+  test('fails uploads cleanly when backendsError is active and decouples slow mirroring from commits', async () => {
+    const controls = createMockBackendWithControls()
+    const corruptBackend: DriveBackend = {
+      ...controls.backend,
+      readBackendsConfig: async () => ({ status: 'corrupt', message: 'Corrupt backend settings' }),
+    }
+    const brokenStore = createDriveStore(corruptBackend)
+    await brokenStore.init()
+    const blockedQueue = createUploadQueue(corruptBackend, brokenStore)
+    blockedQueue.enqueueFiles([new File(['blocked'], 'blocked.txt')], null)
+    await flushAsync()
+    await blockedQueue.flush()
+    expect(blockedQueue.getSnapshot().items[0]?.status).toBe('error')
+    expect(blockedQueue.getSnapshot().items[0]?.error).toMatch(/Storage settings/i)
+    expect(await controls.backend.listObjects()).toEqual([])
+    brokenStore.destroy()
+
+    // Decoupled mirroring: primary commit completes even before slow mirror finishes, while flush() awaits mirror
+    const handleStore = createMemoryLocalHandleStore()
+    const primaryDir: MemDir = { name: 'Primary', dirs: new Map(), files: new Map() }
+    await handleStore.set(makeLocalHandleKey('banou', 'p1'), makeMemHandle(primaryDir))
+    const mirrorStore = createDriveStore(controls.backend, { handleStore })
+    await mirrorStore.init()
+    await mirrorStore.addBackend({
+      id: 'p1',
+      kind: 'local',
+      name: 'Primary',
+      folderName: 'Primary',
+      encrypted: false,
+      mirror: false,
+      createdAt: 1,
+      updatedAt: 1,
+    }, { setAsPrimary: true })
+    await mirrorStore.setBackendMirror('fkn', true)
+
+    let releaseSlowMirror!: () => void
+    const slowMirrorGate = new Promise<void>((resolve) => { releaseSlowMirror = resolve })
+    const router = mirrorStore.getRouter()
+    const origUpload = router.uploadToBackend
+    let mirrorStarted = false
+    let mirrorFinished = false
+    router.uploadToBackend = async (backendId, data, meta, opts) => {
+      if (backendId === 'fkn') {
+        mirrorStarted = true
+        await slowMirrorGate
+        const res = await origUpload(backendId, data, meta, opts)
+        mirrorFinished = true
+        return res
+      }
+      return origUpload(backendId, data, meta, opts)
+    }
+
+    const q = createUploadQueue(controls.backend, mirrorStore)
+    q.enqueueFiles([new File(['one'], 'one.txt')], null)
+    await new Promise((r) => setTimeout(r, 60))
+    // Primary entry is committed in index BEFORE slow FKN mirror finishes!
+    expect(Object.values(mirrorStore.getSnapshot().index.entries)).toHaveLength(1)
+    expect(mirrorStarted).toBe(true)
+    expect(mirrorFinished).toBe(false)
+
+    // Enqueue and commit second file while first mirror is still blocked
+    q.enqueueFiles([new File(['two'], 'two.txt')], null)
+    await new Promise((r) => setTimeout(r, 60))
+    expect(Object.values(mirrorStore.getSnapshot().index.entries)).toHaveLength(2)
+
+    releaseSlowMirror()
+    await q.flush()
+    expect(mirrorFinished).toBe(true)
+    expect(q.getSnapshot().items.every((i) => i.status === 'done')).toBe(true)
+    mirrorStore.destroy()
   })
 })

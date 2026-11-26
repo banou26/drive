@@ -67,7 +67,11 @@ export const buildS3Target = (
 ): { url: string, canonicalUri: string, hostHeader: string, canonicalQuery: string } => {
   const base = new URL(config.endpoint)
   const basePath = base.pathname.replace(/\/+$/, '')
-  const usePathStyle = config.forcePathStyle || basePath.length > 0 || isIpv4OrLocal(base.hostname)
+  const usePathStyle = config.forcePathStyle
+    || basePath.length > 0
+    || isIpv4OrLocal(base.hostname)
+    || config.bucket.includes('.')
+    || config.bucket !== config.bucket.toLowerCase()
   const cleanKey = objectKey.replace(/^\/+/, '')
   const encodedKey = cleanKey ? encodeS3KeyPath(cleanKey) : ''
   const encodedBucket = encodeRfc3986(config.bucket, false)
@@ -122,7 +126,7 @@ export const signS3Request = async (options: {
   signHeaders.set('x-amz-date', amzDate)
   for (const [k, v] of Object.entries(extraHeaders)) {
     const lower = k.toLowerCase()
-    if (lower !== 'host') signHeaders.set(lower, v.trim())
+    if (lower !== 'host') signHeaders.set(lower, v.trim().replace(/\s+/g, ' '))
   }
 
   const sortedNames = Array.from(signHeaders.keys()).sort()

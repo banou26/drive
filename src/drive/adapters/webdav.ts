@@ -1,9 +1,11 @@
 import type { HttpTransport } from '../http-transport'
 import type { PutObjectInput, WebDavBackendConfig } from '../types'
 import {
+  createObjectExistsError,
   createRangedHttpReadable,
   formatCorsHint,
   joinLocator,
+  MAX_BUFFERED_ADAPTER_BYTES,
   readInputToBytes,
   type RawStorageAdapter,
 } from './types'
@@ -39,6 +41,7 @@ export const createWebDavAdapter = (
   transport: HttpTransport,
 ): RawStorageAdapter => {
   const auth = buildAuthHeader(config)
+  const allowRelay = config.encrypted && config.authType === 'none'
   const createdDirs = new Set<string>()
 
   const makeHeaders = (extra?: Record<string, string>): Record<string, string> => {
@@ -63,7 +66,7 @@ export const createWebDavAdapter = (
         allowRelay: false,
       })
       void response.body?.cancel().catch(() => {})
-      if (response.ok || response.status === 201 || response.status === 405 || response.status === 301) {
+      if (response.ok || response.status === 201 || response.status === 405) {
         createdDirs.add(current)
         continue
       }
@@ -74,21 +77,55 @@ export const createWebDavAdapter = (
     }
   }
 
+  const checkExists = async (fullLocator: string): Promise<boolean> => {
+    const { response } = await transport.request(encodeDavPath(config.baseUrl, fullLocator), {
+      method: 'GET',
+      headers: makeHeaders({ Range: 'bytes=0-0' }),
+      fresh: true,
+      allowRelay,
+    })
+    void response.body?.cancel().catch(() => {})
+    if (response.status === 200 || response.status === 206 || response.status === 416) return true
+    if (response.status === 404) return false
+    throw new Error(`WebDAV check failed (${response.status})`)
+  }
+
   const putBytes = async (
     fullLocator: string,
+    rawLocator: string,
     bytes: Uint8Array<ArrayBuffer>,
     contentType: string,
     signal?: AbortSignal,
+    createOnly?: boolean,
   ): Promise<void> => {
-    await ensureParentDirs(fullLocator)
-    const { response } = await transport.request(encodeDavPath(config.baseUrl, fullLocator), {
-      method: 'PUT',
-      headers: makeHeaders({ 'content-type': contentType }),
-      body: bytes,
-      signal,
-      allowRelay: false,
+    if (createOnly && (await checkExists(fullLocator))) {
+      throw createObjectExistsError(rawLocator)
+    }
+    const headers = makeHeaders({
+      'content-type': contentType,
+      ...(createOnly ? { 'If-None-Match': '*' } : {}),
     })
+    const sendPut = async (): Promise<Response> => {
+      await ensureParentDirs(fullLocator)
+      const { response } = await transport.request(encodeDavPath(config.baseUrl, fullLocator), {
+        method: 'PUT',
+        headers,
+        body: bytes,
+        signal,
+        allowRelay: false,
+      })
+      return response
+    }
+    let response = await sendPut()
+    if (response.status === 409) {
+      void response.body?.cancel().catch(() => {})
+      createdDirs.clear()
+      response = await sendPut()
+    }
     void response.body?.cancel().catch(() => {})
+    if (createOnly && response.status === 412) {
+      throw createObjectExistsError(rawLocator)
+    }
     if (!response.ok) {
       throw new Error(`WebDAV upload failed (${response.status})`)
     }
@@ -110,6 +147,7 @@ export const createWebDavAdapter = (
           headers: makeHeaders(extra),
           signal: sig,
           fresh: true,
+          allowRelay,
         })
         return response
       },
@@ -121,7 +159,14 @@ export const createWebDavAdapter = (
     putRaw: async (locator, data: PutObjectInput, opts) => {
       const fullLocator = joinLocator(config.prefix, locator)
       const bytes = await readInputToBytes(data, opts?.signal, opts?.onProgress)
-      await putBytes(fullLocator, bytes, opts?.contentType || 'application/octet-stream', opts?.signal)
+      await putBytes(
+        fullLocator,
+        locator,
+        bytes,
+        opts?.contentType || 'application/octet-stream',
+        opts?.signal,
+        opts?.createOnly,
+      )
       return { size: bytes.byteLength }
     },
 
@@ -143,47 +188,42 @@ export const createWebDavAdapter = (
       }
     },
 
-    exists: async (locator) => {
-      const fullLocator = joinLocator(config.prefix, locator)
-      const { response } = await transport.request(encodeDavPath(config.baseUrl, fullLocator), {
-        method: 'GET',
-        headers: makeHeaders({ Range: 'bytes=0-0' }),
-        fresh: true,
-      })
-      void response.body?.cancel().catch(() => {})
-      if (response.status === 200 || response.status === 206 || response.status === 416) return true
-      if (response.status === 404) return false
-      throw new Error(`WebDAV check failed (${response.status})`)
-    },
+    exists: async (locator) => checkExists(joinLocator(config.prefix, locator)),
 
-    moveRaw: async (fromLocator, toLocator) => {
-      if (fromLocator === toLocator) return
+    copyRaw: async (fromLocator, toLocator, opts) => {
+      if (fromLocator === toLocator) {
+        if (opts?.createOnly) throw createObjectExistsError(toLocator)
+        return
+      }
       const fullFrom = joinLocator(config.prefix, fromLocator)
       const fullTo = joinLocator(config.prefix, toLocator)
+      if (opts?.createOnly && (await checkExists(fullTo))) {
+        throw createObjectExistsError(toLocator)
+      }
       await ensureParentDirs(fullTo)
       const destUrl = encodeDavPath(config.baseUrl, fullTo)
       const { response } = await transport.request(encodeDavPath(config.baseUrl, fullFrom), {
-        method: 'MOVE',
-        headers: makeHeaders({ Destination: destUrl, Overwrite: 'T' }),
+        method: 'COPY',
+        headers: makeHeaders({ Destination: destUrl, Overwrite: opts?.createOnly ? 'F' : 'T' }),
         allowRelay: false,
       })
       void response.body?.cancel().catch(() => {})
+      if (opts?.createOnly && response.status === 412) {
+        throw createObjectExistsError(toLocator)
+      }
       if (response.ok || response.status === 201 || response.status === 204) return
 
       if (response.status === 405 || response.status === 501) {
         const readable = await readViaGet(fullFrom)
+        if (readable.size > MAX_BUFFERED_ADAPTER_BYTES) {
+          throw new Error('Object exceeds 256 MiB browser copy limit on WebDAV hosts without COPY support')
+        }
         const buf = new Uint8Array(await readable.arrayBuffer())
-        await putBytes(fullTo, buf, 'application/octet-stream')
-        const del = await transport.request(encodeDavPath(config.baseUrl, fullFrom), {
-          method: 'DELETE',
-          headers: makeHeaders(),
-          allowRelay: false,
-        })
-        void del.response.body?.cancel().catch(() => {})
+        await putBytes(fullTo, toLocator, buf, 'application/octet-stream', undefined, opts?.createOnly)
         return
       }
 
-      throw new Error(`WebDAV move failed (${response.status})`)
+      throw new Error(`WebDAV copy failed (${response.status})`)
     },
 
     testConnection: async () => {
@@ -202,7 +242,12 @@ export const createWebDavAdapter = (
           readVia = prop.via
           if (!prop.response.ok && prop.response.status !== 207) {
             if (prop.response.status === 405) {
-              const fallback = await transport.request(rootUrl, { method: 'GET', headers: makeHeaders(), fresh: true })
+              const fallback = await transport.request(rootUrl, {
+                method: 'GET',
+                headers: makeHeaders(),
+                fresh: true,
+                allowRelay,
+              })
               void fallback.response.body?.cancel().catch(() => {})
               readVia = fallback.via
               if (!fallback.response.ok && fallback.response.status !== 404) {
@@ -213,7 +258,12 @@ export const createWebDavAdapter = (
             }
           }
         } catch (propErr) {
-          const fallback = await transport.request(rootUrl, { method: 'GET', headers: makeHeaders(), fresh: true })
+          const fallback = await transport.request(rootUrl, {
+            method: 'GET',
+            headers: makeHeaders(),
+            fresh: true,
+            allowRelay,
+          })
           void fallback.response.body?.cancel().catch(() => {})
           readVia = fallback.via
           if (!fallback.response.ok && fallback.response.status !== 404) {
@@ -221,9 +271,10 @@ export const createWebDavAdapter = (
           }
         }
 
-        const probeLocator = joinLocator(config.prefix, `.fkn-drive/.probe-${crypto.randomUUID()}`)
+        const probeRel = `.fkn-drive/.probe-${crypto.randomUUID()}`
+        const probeLocator = joinLocator(config.prefix, probeRel)
         try {
-          await putBytes(probeLocator, new Uint8Array(new ArrayBuffer(1)), 'application/octet-stream')
+          await putBytes(probeLocator, probeRel, new Uint8Array(new ArrayBuffer(1)), 'application/octet-stream')
           const del = await transport.request(encodeDavPath(config.baseUrl, probeLocator), {
             method: 'DELETE',
             headers: makeHeaders(),

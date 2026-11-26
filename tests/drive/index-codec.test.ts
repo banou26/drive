@@ -51,8 +51,11 @@ describe('index-codec', () => {
     expect(decodeIndex(encodeIndex(populated))).toEqual(populated)
   })
 
-  test('rejects future schema versions with unsupported-version instead of corrupt', () => {
-    const bytes = new TextEncoder().encode(JSON.stringify({ v: 2, entries: {} }))
+  test('rejects future schema versions (> 2) with unsupported-version while accepting v2', () => {
+    const v2 = new TextEncoder().encode(JSON.stringify({ v: 2, entries: {} }))
+    expect(decodeIndex(v2)).toEqual({ v: 2, entries: {}, tombstones: {} })
+
+    const bytes = new TextEncoder().encode(JSON.stringify({ v: 3, entries: {} }))
     try {
       decodeIndex(bytes)
       expect.unreachable('should throw')
@@ -175,7 +178,7 @@ describe('index-codec', () => {
     expect(isFilePrimaryEncrypted(legacyEntry)).toBe(true)
 
     const multiIndex: DriveIndex = {
-      v: 1,
+      v: 2,
       entries: {
         ext: {
           id: 'ext',
@@ -213,11 +216,19 @@ describe('index-codec', () => {
       },
       tombstones: {},
     }
-    const decoded = decodeIndex(encodeIndex(multiIndex))
+    const encodedMulti = encodeIndex({ ...multiIndex, v: 1 })
+    const rawDecoded = JSON.parse(new TextDecoder().decode(encodedMulti)) as { v: number }
+    expect(rawDecoded.v).toBe(2)
+    const decoded = decodeIndex(encodedMulti)
     expect(decoded).toEqual(multiIndex)
     const decodedEntry = decoded.entries.ext as DriveFileEntry
     expect(isFilePrimaryEncrypted(decodedEntry)).toBe(false)
     expect(getFknReplica(decodedEntry)?.locator).toBe('https://cdn.fkn.app/00000000-0000-4000-8000-000000000009')
+
+    const merged = mergeIndices(createEmptyIndex(), { ...multiIndex, v: 1 }, 200)
+    expect(merged.v).toBe(2)
+    const plainMerged = mergeIndices(createEmptyIndex(), createEmptyIndex(), 200)
+    expect(plainMerged.v).toBe(1)
 
     const badReplica = new TextEncoder().encode(JSON.stringify({
       v: 1,

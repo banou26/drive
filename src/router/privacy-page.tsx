@@ -134,8 +134,9 @@ export const PrivacyPage = ({
           <section>
             <h2>What stays in your browser</h2>
             <p>
-              Drive stores your UI layout and theme preference in localStorage, in-flight upload recovery records in
-              IndexedDB (drive-pending-uploads), and local folder directory handles in IndexedDB (drive-local-handles).
+              Drive stores your UI layout and theme preference in localStorage, local folder directory handles in
+              IndexedDB (drive-local-handles), and in-flight upload recovery records (object locators and upload
+              decryption keys until each upload finishes) in IndexedDB (drive-pending-uploads).
             </p>
           </section>
 
@@ -158,14 +159,15 @@ export const PrivacyPage = ({
           <section>
             <h2>External storage backends</h2>
             <p>
-              External S3 and WebDAV backends default to client-side AES-256-GCM encryption (DKC1) with opaque object
-              names. If you disable encryption on a backend for native browsing, Drive writes plaintext file bytes,
-              folder names, and filenames directly to that destination.
+              External S3, WebDAV, and local folder backends default to client-side AES-256-GCM encryption (DKC1) with
+              opaque object names. If you disable encryption on a backend for native browsing, Drive writes plaintext
+              file bytes, folder names, and filenames directly to that destination.
             </p>
             <p>
               Direct requests from your browser to a configured S3 or WebDAV host expose your IP address to that host.
-              Only when CORS blocks a read-only GET or POST to a public third-party host may Drive fall back to the FKN
-              HTTP relay.
+              Only when CORS blocks a read-only GET to an encrypted public S3 host, or an unauthenticated encrypted
+              public WebDAV host, may Drive fall back to the FKN HTTP relay. Unencrypted files and authenticated WebDAV
+              requests never use the relay. Local folder handles stay in your browser and are never transmitted.
             </p>
           </section>
         </article>

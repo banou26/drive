@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'vite-plus/test'
 
-import { createMemoryLocalHandleStore, type LocalDirectoryHandle, type LocalFileHandle } from '../../src/drive/adapters'
+import { createMemoryLocalHandleStore, makeLocalHandleKey, type LocalDirectoryHandle, type LocalFileHandle } from '../../src/drive/adapters'
+import { encodeBackendsConfig } from '../../src/drive/backends-codec'
 import { decodeIndex, encodeIndex, getFileReplicas, getFknReplica } from '../../src/drive/index-codec'
 import { createMockBackendWithControls } from '../../src/drive/mock-backend'
 import { createDriveStore, type UploadAttachment } from '../../src/drive/store'
@@ -597,8 +598,8 @@ describe('drive store', () => {
     let failPrimaryRead = false
     const primaryDir: MemDir = { name: 'Primary', dirs: new Map(), files: new Map() }
     const mirrorDir: MemDir = { name: 'Mirror', dirs: new Map(), files: new Map() }
-    await handleStore.set('loc-primary', wrapMemDir(primaryDir, { failRead: () => failPrimaryRead }))
-    await handleStore.set('loc-mirror', wrapMemDir(mirrorDir))
+    await handleStore.set(makeLocalHandleKey('banou', 'loc-primary'), wrapMemDir(primaryDir, { failRead: () => failPrimaryRead }))
+    await handleStore.set(makeLocalHandleKey('banou', 'loc-mirror'), wrapMemDir(mirrorDir))
 
     const store = createDriveStore(controls.backend, { handleStore })
     await store.init()
@@ -667,25 +668,41 @@ describe('drive store', () => {
     expect(new Uint8Array(await opened.readable.arrayBuffer())).toEqual(secret)
     failPrimaryRead = false
 
-    // Plaintext rename + folder rename update remote plaintext path in mirror!
+    // Plaintext rename + case-only rename + folder rename update remote plaintext path in mirror!
     await store.renameEntry(entry!.id, 'itinerary.txt')
     expect(mirrorDir.dirs.get('Trips')?.files.has('plan.txt')).toBe(false)
     expect(mirrorDir.dirs.get('Trips')?.files.get('itinerary.txt')).toEqual(secret)
 
-    await store.renameEntry(folder.id, 'Japan')
+    await store.renameEntry(entry!.id, 'Itinerary.txt')
     expect(mirrorDir.dirs.get('Trips')?.files.has('itinerary.txt')).toBe(false)
-    expect(mirrorDir.dirs.get('Japan')?.files.get('itinerary.txt')).toEqual(secret)
+    expect(mirrorDir.dirs.get('Trips')?.files.get('Itinerary.txt')).toEqual(secret)
 
-    // Copy external file to FKN Storage to generate public share replica, then revoke share
+    await store.renameEntry(folder.id, 'Japan')
+    expect(mirrorDir.dirs.get('Trips')?.files.has('Itinerary.txt')).toBe(false)
+    expect(mirrorDir.dirs.get('Japan')?.files.get('Itinerary.txt')).toEqual(secret)
+
+    // Copy external-only file to FKN Storage to generate public share replica, then stop sharing cleanly
     const sharedEntry = await store.copyFileToFknAndShare(entry!.id)
     expect(sharedEntry?.shared).toBe(true)
     const fknRep = getFknReplica(sharedEntry!)
     expect(fknRep).not.toBeNull()
     expect(getFileReplicas(sharedEntry!).map((r) => r.backendId)).toEqual(['loc-primary', 'loc-mirror', FKN_BACKEND_ID])
 
+    // Without fknMirror enabled, stopSharing drops the share-only FKN copy without uploading a second FKN object
+    const unshared = await store.stopSharing(entry!.id)
+    expect(unshared?.shared).toBeUndefined()
+    expect(getFknReplica(unshared!)).toBeNull()
+    expect(await controls.backend.listObjects()).toEqual([])
+
+    // With fknMirror enabled, stopSharing rotates the FKN object cleanly
+    await store.setBackendMirror(FKN_BACKEND_ID, true)
+    const mirroredShared = await store.copyFileToFknAndShare(entry!.id)
+    const oldMirrorFkn = getFknReplica(mirroredShared!)!
+    expect(oldMirrorFkn).not.toBeNull()
     const rotated = await store.stopSharing(entry!.id)
     expect(rotated?.shared).toBeUndefined()
-    expect(getFknReplica(rotated!)?.locator).not.toBe(fknRep!.locator)
+    expect(getFknReplica(rotated!)?.locator).not.toBe(oldMirrorFkn.locator)
+    expect(await controls.backend.listObjects()).toHaveLength(1)
 
     // Permanent delete removes primary, mirror, AND FKN replicas
     await store.deleteForever([entry!.id])
@@ -693,10 +710,286 @@ describe('drive store', () => {
     expect(mirrorDir.dirs.get('Japan')?.files.size).toBe(0)
     expect(await controls.backend.listObjects()).toEqual([])
 
-    // Removing backend clears local handle and resets defaultBackendId back to FKN
+    // Removing backend clears account-scoped local handle and resets defaultBackendId back to FKN
     await store.removeBackend('loc-primary')
-    expect(await handleStore.get('loc-primary')).toBeNull()
+    expect(await handleStore.get(makeLocalHandleKey('banou', 'loc-primary'))).toBeNull()
     expect(store.getSnapshot().backendsConfig.defaultBackendId).toBe(FKN_BACKEND_ID)
     store.destroy()
+  })
+
+  test('writes index v1 for FKN-only accounts and v2 when multi-backend metadata is present', async () => {
+    const controls = createMockBackendWithControls()
+    const handleStore = createMemoryLocalHandleStore()
+    const plainDir: MemDir = { name: 'Plain', dirs: new Map(), files: new Map() }
+    await handleStore.set(makeLocalHandleKey('banou', 'loc-1'), wrapMemDir(plainDir))
+
+    const store = createDriveStore(controls.backend, { handleStore })
+    await store.init()
+
+    const put = await controls.backend.putObject(new Blob(['fkn-only']))
+    await store.attachUploadedFiles([{
+      parentId: null,
+      name: 'fkn.txt',
+      mime: 'text/plain',
+      size: put.size,
+      url: put.url,
+      key: put.key,
+      createdAt: put.created,
+    }])
+    const rawV1 = await controls.backend.readIndex()
+    expect(rawV1.status).toBe('ok')
+    if (rawV1.status === 'ok') expect(rawV1.index.v).toBe(1)
+
+    await store.addBackend({
+      id: 'loc-1',
+      kind: 'local',
+      name: 'Plain',
+      folderName: 'Plain',
+      encrypted: false,
+      mirror: false,
+      createdAt: 1,
+      updatedAt: 1,
+    })
+    const router = store.getRouter()
+    const extUp = await router.uploadToBackend('loc-1', new Blob(['ext']), {
+      relativePath: 'ext.txt',
+      mime: 'text/plain',
+    })
+    await store.attachUploadedFiles([{
+      parentId: null,
+      name: 'ext.txt',
+      mime: 'text/plain',
+      size: extUp.size,
+      url: extUp.url,
+      key: extUp.key,
+      createdAt: extUp.replica.updatedAt,
+      backendId: extUp.replica.backendId,
+      locator: extUp.replica.locator,
+      encrypted: false,
+      storedSize: extUp.replica.storedSize,
+    }])
+    const rawV2 = await controls.backend.readIndex()
+    expect(rawV2.status).toBe('ok')
+    if (rawV2.status === 'ok') expect(rawV2.index.v).toBe(2)
+    store.destroy()
+  })
+
+  test('two-phase plaintext rename rolls back remote copy on index commit failure and restoreEntries syncs moved paths', async () => {
+    const controls = createMockBackendWithControls()
+    const origWrite = controls.backend.writeIndex
+    const spyBackend: DriveBackend = {
+      ...controls.backend,
+      writeIndex: async (bytes, ifUpdatedAt) => origWrite(bytes, ifUpdatedAt),
+    }
+
+    const handleStore = createMemoryLocalHandleStore()
+    const plainDir: MemDir = { name: 'Plain', dirs: new Map(), files: new Map() }
+    await handleStore.set(makeLocalHandleKey('banou', 'loc-plain'), wrapMemDir(plainDir))
+
+    const store = createDriveStore(spyBackend, { handleStore })
+    await store.init()
+    await store.addBackend({
+      id: 'loc-plain',
+      kind: 'local',
+      name: 'Plain',
+      folderName: 'Plain',
+      encrypted: false,
+      mirror: false,
+      createdAt: 1,
+      updatedAt: 1,
+    }, { setAsPrimary: true })
+
+    const folder = await store.createFolder(null, 'Trips')
+    const router = store.getRouter()
+    const up = await router.uploadToBackend('loc-plain', new Blob(['hello']), {
+      relativePath: 'Trips/doc.txt',
+      mime: 'text/plain',
+    })
+    const [file] = await store.attachUploadedFiles([{
+      parentId: folder.id,
+      name: 'doc.txt',
+      mime: 'text/plain',
+      size: up.size,
+      url: up.url,
+      key: up.key,
+      createdAt: up.replica.updatedAt,
+      backendId: up.replica.backendId,
+      locator: up.replica.locator,
+      encrypted: false,
+      storedSize: up.replica.storedSize,
+    }])
+
+    // Trash file, trash parent folder, then restore file -> resolves parent to root and moves Trips/doc.txt to doc.txt
+    await store.trashEntries([file!.id, folder.id])
+    await store.restoreEntries([file!.id])
+    expect(plainDir.dirs.get('Trips')?.files.has('doc.txt') ?? false).toBe(false)
+    expect(new TextDecoder().decode(plainDir.files.get('doc.txt'))).toBe('hello')
+
+    // Simulate index write failure during remote locator update in renameEntry -> rolls back renamed copy
+    let commitCount = 0
+    const origWrite2 = controls.backend.writeIndex
+    spyBackend.writeIndex = async (bytes, ifUpdatedAt) => {
+      commitCount++
+      if (commitCount === 2) throw new Error('Simulated replica index failure')
+      return origWrite2(bytes, ifUpdatedAt)
+    }
+    await expect(store.renameEntry(file!.id, 'renamed.txt')).rejects.toThrow(/Simulated replica index failure/i)
+    expect(plainDir.files.has('doc.txt')).toBe(true)
+    expect(plainDir.files.has('renamed.txt')).toBe(false)
+    store.destroy()
+  })
+
+  test('preserves files and flags backendsError on corrupt/unreachable config until retried or reset', async () => {
+    const controls = createMockBackendWithControls()
+    const customConfigBytes = encodeBackendsConfig({
+      v: 1,
+      defaultBackendId: 's3-1',
+      fknMirror: false,
+      backends: [{
+        id: 's3-1',
+        kind: 's3',
+        name: 'My S3',
+        endpoint: 'https://s3.example.com',
+        bucket: 'b',
+        region: 'auto',
+        accessKeyId: 'A',
+        secretAccessKey: 'S',
+        encrypted: true,
+        mirror: false,
+        createdAt: 1,
+        updatedAt: 1,
+      }],
+      updatedAt: 10,
+    })
+    await controls.backend.writeBackendsConfig(customConfigBytes)
+
+    let failBackendsRead: 'ok' | 'corrupt' | 'unreachable' = 'corrupt'
+    const faultyBackend: DriveBackend = {
+      ...controls.backend,
+      readBackendsConfig: async () => {
+        if (failBackendsRead === 'corrupt') return { status: 'corrupt', message: 'Corrupt backends JSON' }
+        if (failBackendsRead === 'unreachable') return { status: 'unreachable', message: 'Network timeout' }
+        return controls.backend.readBackendsConfig()
+      },
+    }
+
+    const store = createDriveStore(faultyBackend)
+    await store.init()
+    expect(store.getSnapshot().status).toBe('ready')
+    expect(store.getSnapshot().backendsError).toContain('Corrupt backends JSON')
+
+    // Retry once healthy recovers saved S3 config and clears backendsError
+    failBackendsRead = 'ok'
+    await store.refresh()
+    expect(store.getSnapshot().backendsError).toBeNull()
+    expect(store.getSnapshot().backendsConfig.defaultBackendId).toBe('s3-1')
+
+    // Transient unreachable refresh preserves in-memory config instead of resetting to FKN default
+    failBackendsRead = 'unreachable'
+    await store.refresh()
+    expect(store.getSnapshot().backendsError).toContain('Network timeout')
+    expect(store.getSnapshot().backendsConfig.defaultBackendId).toBe('s3-1')
+
+    // Resetting clears corrupt config back to FKN default
+    await store.resetBackendsConfig()
+    expect(store.getSnapshot().backendsError).toBeNull()
+    expect(store.getSnapshot().backendsConfig.defaultBackendId).toBe(FKN_BACKEND_ID)
+    store.destroy()
+  })
+
+  test('syncMirrors cleans up orphaned mirror replica if file is deleted mid-flight and share replaces error replica', async () => {
+    const controls = createMockBackendWithControls()
+    const handleStore = createMemoryLocalHandleStore()
+    const mirrorDir: MemDir = { name: 'Mirror', dirs: new Map(), files: new Map() }
+    await handleStore.set(makeLocalHandleKey('banou', 'loc-mirror'), wrapMemDir(mirrorDir))
+
+    const store = createDriveStore(controls.backend, { handleStore })
+    await store.init()
+    await store.addBackend({
+      id: 'loc-mirror',
+      kind: 'local',
+      name: 'Mirror',
+      folderName: 'Mirror',
+      encrypted: false,
+      mirror: true,
+      createdAt: 1,
+      updatedAt: 1,
+    })
+
+    const put = await controls.backend.putObject(new Blob(['hello']))
+    const [entry] = await store.attachUploadedFiles([{
+      parentId: null,
+      name: 'hello.txt',
+      mime: 'text/plain',
+      size: put.size,
+      url: put.url,
+      key: put.key,
+      createdAt: put.created,
+    }])
+
+    // Delete file concurrently while copyFileToBackend is in progress -> mirror copy must be cleaned up, not orphaned
+    const router = store.getRouter()
+    const origCopy = router.copyFileToBackend
+    let deletedOnce = false
+    router.copyFileToBackend = async (...args) => {
+      const rep = await origCopy(...args)
+      if (!deletedOnce) {
+        deletedOnce = true
+        await store.deleteForever([entry!.id])
+      }
+      return rep
+    }
+    const syncRes = await store.syncMirrors()
+    expect(syncRes.synced).toBe(0)
+    expect(mirrorDir.files.size).toBe(0)
+    router.copyFileToBackend = origCopy
+
+    // Share after an errored FKN replica replaces the error replica cleanly rather than leaving duplicate FKN entry
+    const handleStore2 = createMemoryLocalHandleStore()
+    const primaryDir2: MemDir = { name: 'Ext', dirs: new Map(), files: new Map() }
+    await handleStore2.set(makeLocalHandleKey('banou', 'ext-1'), wrapMemDir(primaryDir2))
+    const store2 = createDriveStore(controls.backend, { handleStore: handleStore2 })
+    await store2.init()
+    await store2.addBackend({
+      id: 'ext-1',
+      kind: 'local',
+      name: 'Ext',
+      folderName: 'Ext',
+      encrypted: false,
+      mirror: false,
+      createdAt: 1,
+      updatedAt: 1,
+    }, { setAsPrimary: true })
+    const extUp = await store2.getRouter().uploadToBackend('ext-1', new Blob(['shared']), {
+      relativePath: 'shared.txt',
+      mime: 'text/plain',
+    })
+    const [extEntry] = await store2.attachUploadedFiles([{
+      parentId: null,
+      name: 'shared.txt',
+      mime: 'text/plain',
+      size: extUp.size,
+      url: extUp.url,
+      key: extUp.key,
+      createdAt: extUp.replica.updatedAt,
+      backendId: 'ext-1',
+      locator: extUp.replica.locator,
+      encrypted: false,
+      storedSize: extUp.replica.storedSize,
+    }])
+    await store2.upsertFileReplica(extEntry!.id, {
+      backendId: FKN_BACKEND_ID,
+      locator: '',
+      encrypted: true,
+      status: 'error',
+      error: 'Temporary fail',
+      updatedAt: Date.now(),
+    })
+    const sharedAfterErr = await store2.copyFileToFknAndShare(extEntry!.id)
+    const fknReplicas = getFileReplicas(sharedAfterErr!).filter((r) => r.backendId === FKN_BACKEND_ID)
+    expect(fknReplicas).toHaveLength(1)
+    expect(fknReplicas[0]?.status).toBe('ready')
+    store.destroy()
+    store2.destroy()
   })
 })

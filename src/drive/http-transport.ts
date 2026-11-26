@@ -35,7 +35,9 @@ const isPrivateIpv4 = (host: string): boolean => {
   if (a === 0 || a === 10 || a === 127) return true
   if (a === 169 && b === 254) return true
   if (a === 172 && b >= 16 && b <= 31) return true
+  if (a === 192 && b === 0 && c === 0) return true
   if (a === 192 && b === 168) return true
+  if (a === 198 && (b === 18 || b === 19)) return true
   if (a === 100 && b >= 64 && b <= 127) return true
   if (a >= 224) return true
   return false
@@ -55,12 +57,23 @@ export const isPublicNonFknUrl = (rawUrl: string): boolean => {
     return false
   }
   if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return false
+  if (typeof location !== 'undefined' && location.protocol === 'https:' && parsed.protocol === 'http:') {
+    return false
+  }
   const host = parsed.hostname.toLowerCase().replace(/^\[|\]$/g, '')
   if (!host || host === 'localhost' || host.endsWith('.localhost') || host.endsWith('.local')) return false
   if (isPrivateIpv4(host)) return false
   if (host.includes(':')) {
-    // Reject loopback, unspecified, ULA, and link-local IPv6 addresses.
-    if (host === '::' || host === '::1' || host.startsWith('fe80:') || host.startsWith('fc') || host.startsWith('fd')) {
+    // Reject loopback, unspecified, ULA, IPv4-mapped, and link-local IPv6 addresses.
+    if (
+      host === '::'
+      || host === '::1'
+      || /^fe[89ab][0-9a-f]:/.test(host)
+      || host.startsWith('fc')
+      || host.startsWith('fd')
+      || host.startsWith('::ffff:')
+      || host.startsWith('0:0:0:0:0:ffff:')
+    ) {
       return false
     }
   }
@@ -71,16 +84,9 @@ export const isPublicNonFknUrl = (rawUrl: string): boolean => {
 export const isCorsOrNetworkError = (error: unknown): boolean =>
   error instanceof TypeError
 
-const cloneRelayBody = async (body: BodyInit | null | undefined): Promise<BodyInit | undefined> => {
-  if (body === undefined || body === null) return undefined
-  if (body instanceof Blob) return body.arrayBuffer()
-  if (typeof body === 'string' || body instanceof ArrayBuffer || ArrayBuffer.isView(body)) return body
-  return undefined
-}
-
 /**
  * Direct-first HTTP transport: always issues direct browser fetch first, falling back to the FKN
- * relay only when CORS/network blocks direct access on relay-eligible public GET/POST calls.
+ * relay only when CORS/network blocks direct access on relay-eligible public GET calls.
  */
 export const createHttpTransport = (
   relayFetch?: (input: string, init?: RequestInit) => Promise<Response>,
@@ -98,7 +104,7 @@ export const createHttpTransport = (
 
       const relayEligible = Boolean(relayFetch)
         && allowRelay
-        && (method === 'GET' || method === 'POST')
+        && method === 'GET'
         && isPublicNonFknUrl(url)
         && !(fetchInit.body instanceof ReadableStream)
 
@@ -106,8 +112,8 @@ export const createHttpTransport = (
         throw new TransportCorsError(
           method,
           url,
-          method === 'GET' || method === 'POST'
-            ? `Direct ${method} request failed (check CORS or network connectivity)`
+          method === 'GET'
+            ? 'Direct GET request failed (check CORS or network connectivity)'
             : `CORS preflight or direct ${method} request was blocked by the storage host`,
         )
       }
@@ -116,11 +122,9 @@ export const createHttpTransport = (
       if (fresh) {
         headers.set('x-drive-nonce', crypto.randomUUID())
       }
-      const relayBody = await cloneRelayBody(fetchInit.body)
       const response = await relayFetch(url, {
         ...fetchInit,
         headers,
-        ...(relayBody !== undefined ? { body: relayBody } : {}),
       })
       return { response, via: 'relay' }
     }

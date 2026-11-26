@@ -121,7 +121,7 @@ export type DriveFileEntry = {
 export type DriveEntry = DriveFolderEntry | DriveFileEntry
 
 export type DriveIndex = {
-  v: 1
+  v: 1 | 2
   entries: Record<string, DriveEntry>
   tombstones?: Record<string, number>
 }

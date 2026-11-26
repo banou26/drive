@@ -2,6 +2,7 @@ import type { HttpTransport } from '../http-transport'
 import type { PutObjectInput, S3BackendConfig } from '../types'
 import { encodeS3KeyPath, signS3Request } from './s3-sigv4'
 import {
+  createObjectExistsError,
   createRangedHttpReadable,
   forEachStreamPart,
   formatCorsHint,
@@ -25,15 +26,20 @@ const escapeXml = (value: string): string =>
     .replaceAll('"', '&quot;')
     .replaceAll("'", '&apos;')
 
-/** Default CORS policy JSON users can copy into S3 / R2 / B2 bucket settings. */
-export const S3_CORS_HINT_JSON = JSON.stringify([
-  {
-    AllowedOrigins: ['https://drive.fkn.app'],
-    AllowedMethods: ['GET', 'PUT', 'POST', 'DELETE', 'HEAD'],
-    AllowedHeaders: ['*'],
-    ExposeHeaders: ['ETag', 'Content-Range', 'Content-Length'],
-  },
-], null, 2)
+/** Default CORS policy JSON users can copy into S3 / R2 / B2 bucket settings for the active origin. */
+export const buildS3CorsHintJson = (
+  origin = typeof location !== 'undefined' ? location.origin : 'https://drive.fkn.app',
+): string =>
+  JSON.stringify([
+    {
+      AllowedOrigins: [origin],
+      AllowedMethods: ['GET', 'PUT', 'POST', 'DELETE', 'HEAD'],
+      AllowedHeaders: ['*'],
+      ExposeHeaders: ['ETag', 'Content-Range', 'Content-Length'],
+    },
+  ], null, 2)
+
+export const S3_CORS_HINT_JSON = buildS3CorsHintJson('https://drive.fkn.app')
 
 export const createS3Adapter = (
   config: S3BackendConfig,
@@ -62,6 +68,36 @@ export const createS3Adapter = (
     }
   }
 
+  const checkKeyExists = async (key: string): Promise<boolean> => {
+    const signed = await signS3Request({
+      config,
+      method: 'GET',
+      key,
+      extraHeaders: { range: 'bytes=0-0' },
+    })
+    const { response } = await transport.request(signed.url, {
+      method: 'GET',
+      headers: signed.headers,
+      fresh: true,
+      allowRelay: config.encrypted,
+    })
+    if (response.status === 200 || response.status === 206 || response.status === 416) {
+      void response.body?.cancel().catch(() => {})
+      return true
+    }
+    if (response.status === 404) {
+      void response.body?.cancel().catch(() => {})
+      return false
+    }
+    if (response.status === 403) {
+      const xml = await response.text().catch(() => '')
+      if (extractXmlTag(xml, 'Code') === 'NoSuchKey') return false
+    } else {
+      void response.body?.cancel().catch(() => {})
+    }
+    throw new Error(`S3 check failed (${response.status})`)
+  }
+
   return {
     kind: 's3',
 
@@ -72,12 +108,14 @@ export const createS3Adapter = (
 
       if (total <= partThreshold) {
         const bytes = await readInputToBytes(data, opts?.signal, opts?.onProgress)
+        const extraHeaders: Record<string, string> = { 'content-type': contentType }
+        if (opts?.createOnly) extraHeaders['if-none-match'] = '*'
         const signed = await signS3Request({
           config,
           method: 'PUT',
           key,
           body: bytes,
-          extraHeaders: { 'content-type': contentType },
+          extraHeaders,
         })
         const { response } = await transport.request(signed.url, {
           method: 'PUT',
@@ -87,10 +125,17 @@ export const createS3Adapter = (
           allowRelay: false,
         })
         const bodyText = await response.text().catch(() => '')
+        if (opts?.createOnly && response.status === 412) {
+          throw createObjectExistsError(locator)
+        }
         if (!response.ok) {
           throw new Error(`S3 upload failed (${response.status}): ${extractXmlTag(bodyText, 'Message') ?? response.status}`)
         }
         return { size: bytes.byteLength }
+      }
+
+      if (opts?.createOnly && (await checkKeyExists(key))) {
+        throw createObjectExistsError(locator)
       }
 
       const initSigned = await signS3Request({
@@ -153,13 +198,15 @@ export const createS3Adapter = (
         const completeXml = `<CompleteMultipartUpload>${parts
           .map((p) => `<Part><PartNumber>${p.partNumber}</PartNumber><ETag>${escapeXml(p.etag)}</ETag></Part>`)
           .join('')}</CompleteMultipartUpload>`
+        const completeHeaders: Record<string, string> = { 'content-type': 'application/xml' }
+        if (opts?.createOnly) completeHeaders['if-none-match'] = '*'
         const completeSigned = await signS3Request({
           config,
           method: 'POST',
           key,
           query: [['uploadId', uploadId]],
           body: completeXml,
-          extraHeaders: { 'content-type': 'application/xml' },
+          extraHeaders: completeHeaders,
         })
         const { response } = await transport.request(completeSigned.url, {
           method: 'POST',
@@ -169,6 +216,9 @@ export const createS3Adapter = (
           allowRelay: false,
         })
         const completeBody = await response.text().catch(() => '')
+        if (opts?.createOnly && response.status === 412) {
+          throw createObjectExistsError(locator)
+        }
         if (!response.ok) {
           throw new Error(`S3 multipart finish failed (${response.status}): ${extractXmlTag(completeBody, 'Message') ?? ''}`)
         }
@@ -198,6 +248,7 @@ export const createS3Adapter = (
             headers: signed.headers,
             signal: sig,
             fresh: true,
+            allowRelay: config.encrypted,
           })
           return response
         },
@@ -218,36 +269,24 @@ export const createS3Adapter = (
       }
     },
 
-    exists: async (locator) => {
-      const key = fullKey(locator)
-      const signed = await signS3Request({
-        config,
-        method: 'GET',
-        key,
-        extraHeaders: { range: 'bytes=0-0' },
-      })
-      const { response } = await transport.request(signed.url, {
-        method: 'GET',
-        headers: signed.headers,
-        fresh: true,
-      })
-      void response.body?.cancel().catch(() => {})
-      if (response.status === 200 || response.status === 206 || response.status === 416) return true
-      if (response.status === 404) return false
-      throw new Error(`S3 check failed (${response.status})`)
-    },
+    exists: async (locator) => checkKeyExists(fullKey(locator)),
 
-    moveRaw: async (fromLocator, toLocator) => {
-      if (fromLocator === toLocator) return
+    copyRaw: async (fromLocator, toLocator, opts) => {
+      if (fromLocator === toLocator) {
+        if (opts?.createOnly) throw createObjectExistsError(toLocator)
+        return
+      }
       const fromKey = fullKey(fromLocator)
       const toKey = fullKey(toLocator)
+      const extraHeaders: Record<string, string> = {
+        'x-amz-copy-source': `/${encodeS3KeyPath(`${config.bucket}/${fromKey}`)}`,
+      }
+      if (opts?.createOnly) extraHeaders['if-none-match'] = '*'
       const signedCopy = await signS3Request({
         config,
         method: 'PUT',
         key: toKey,
-        extraHeaders: {
-          'x-amz-copy-source': `/${encodeS3KeyPath(`${config.bucket}/${fromKey}`)}`,
-        },
+        extraHeaders,
       })
       const { response } = await transport.request(signedCopy.url, {
         method: 'PUT',
@@ -255,17 +294,12 @@ export const createS3Adapter = (
         allowRelay: false,
       })
       const copyBody = await response.text().catch(() => '')
-      if (!response.ok) {
-        throw new Error(`S3 copy failed (${response.status}): ${extractXmlTag(copyBody, 'Message') ?? ''}`)
+      if (opts?.createOnly && response.status === 412) {
+        throw createObjectExistsError(toLocator)
       }
-
-      const signedDel = await signS3Request({ config, method: 'DELETE', key: fromKey })
-      const del = await transport.request(signedDel.url, {
-        method: 'DELETE',
-        headers: signedDel.headers,
-        allowRelay: false,
-      })
-      void del.response.body?.cancel().catch(() => {})
+      if (!response.ok || /<Error[\s>]/i.test(copyBody)) {
+        throw new Error(`S3 copy failed (${response.status}): ${extractXmlTag(copyBody, 'Message') ?? extractXmlTag(copyBody, 'Code') ?? ''}`)
+      }
     },
 
     testConnection: async () => {
@@ -286,6 +320,7 @@ export const createS3Adapter = (
           method: 'GET',
           headers: signedList.headers,
           fresh: true,
+          allowRelay: config.encrypted,
         })
         const listBody = await listed.response.text().catch(() => '')
         if (!listed.response.ok) {
