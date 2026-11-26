@@ -18,5 +18,6 @@
     "allowJs": true,
     "types": ["vite-plus/client", "node"]
   },
-  "include": ["src", "tests", "scripts", "*.ts"]
+  "include": ["src", "tests", "scripts", "*.ts"],
+  "exclude": ["src/sw"]
 }

@@ -1,9 +1,9 @@
 import { execFileSync } from 'node:child_process'
 import { existsSync } from 'node:fs'
+
 import { defineConfig, devices } from '@playwright/test'
 
 const PORT = process.env.DRIVE_TEST_PORT || '4581'
-const BASE_URL = process.env.DRIVE_TEST_BASE_URL
 
 const detectChromePath = (): string | undefined => {
   if (process.env.DRIVE_CHROME) return process.env.DRIVE_CHROME
@@ -18,7 +18,7 @@ const detectChromePath = (): string | undefined => {
 }
 
 export default defineConfig({
-  testDir: './tests',
+  testDir: './tests/e2e',
   testMatch: '**/*.spec.ts',
   workers: 1,
   timeout: 60_000,
@@ -26,18 +26,17 @@ export default defineConfig({
   reporter: 'line',
   outputDir: 'test-results',
   use: {
-    baseURL: BASE_URL ?? `http://127.0.0.1:${PORT}`,
+    baseURL: `http://127.0.0.1:${PORT}`,
     locale: 'en-US',
+    actionTimeout: 10_000,
+    navigationTimeout: 15_000,
   },
-  webServer: BASE_URL
-    ? undefined
-    : {
-        command: `./node_modules/.bin/serve -s -C -p ${PORT} build-test`,
-        env: { NO_UPDATE_CHECK: '1' },
-        url: `http://127.0.0.1:${PORT}`,
-        reuseExistingServer: false,
-        timeout: 30_000,
-      },
+  webServer: {
+    command: `node tests/e2e/server.mjs build-test ${PORT}`,
+    url: `http://127.0.0.1:${PORT}`,
+    reuseExistingServer: false,
+    timeout: 30_000,
+  },
   projects: [
     {
       name: 'chromium',

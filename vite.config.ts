@@ -1,53 +1,98 @@
-import { copyFileSync, mkdirSync } from 'node:fs'
-import { readFile } from 'node:fs/promises'
+import { createHash } from 'node:crypto'
+import { readFile, writeFile } from 'node:fs/promises'
 import { resolve } from 'node:path'
+
+import type { Plugin, Rollup } from 'vite-plus'
 
 import { brokerFrameScript } from '@fkn/lib/broker-frame'
 import preact from '@preact/preset-vite'
-import type { Plugin } from 'vite-plus'
-import { defineConfig, lazyPlugins } from 'vite-plus'
+import { build, defineConfig, lazyPlugins } from 'vite-plus'
 
-type SwResponse = { setHeader: (name: string, value: string) => void, end: (body: string) => void }
+type Reply = { setHeader: (name: string, value: string) => void, end: (body: string) => void }
+
+type Pattern = { group?: string[], regex?: string, message: string }
+
+const restrictedImports = (patterns: Pattern[]): ['error', { patterns: Pattern[] }] => ['error', { patterns }]
+
+const LIB_ONLY_IN_FKN: Pattern = { regex: '^@fkn/lib(/|$)', message: 'Only src/platform/fkn.ts imports @fkn/lib.' }
+const NO_TESTS: Pattern = { regex: '(^|/)tests/', message: 'Shipping code does not import from tests/.' }
 
 const brokerFrame = (mock: boolean): Plugin => ({
   name: 'drive-broker-frame',
-  transformIndexHtml: () => {
-    if (mock) return []
-    return [{ tag: 'script', children: brokerFrameScript, injectTo: 'body-prepend' }]
-  },
+  transformIndexHtml: () => (mock ? [] : [{ tag: 'script', children: brokerFrameScript, injectTo: 'body-prepend' }]),
 })
 
-// /sw.js is copied and stamped after build, so dev needs to serve the raw worker directly from src/
-const serveSwInDev = (): Plugin => ({
-  name: 'drive-serve-sw-in-dev',
-  apply: 'serve',
-  configureServer(server) {
-    server.middlewares.use((req, res, next) => {
-      if ((req.url ?? '').split('?')[0] !== '/sw.js') return next()
-      readFile(new URL('./src/sw.js', import.meta.url), 'utf8')
-        .then((body) => {
-          const reply = res as unknown as SwResponse
-          reply.setHeader('content-type', 'text/javascript')
-          reply.setHeader('cache-control', 'no-store')
-          reply.end(body)
-        })
-        .catch(() => next())
-    })
-  },
-})
+const buildWorker = async (outDir: string, write: boolean): Promise<string> => {
+  const result = await build({
+    configFile: false,
+    logLevel: 'warn',
+    build: {
+      write,
+      outDir,
+      emptyOutDir: false,
+      copyPublicDir: false,
+      target: 'esnext',
+      lib: { entry: resolve('src/sw/sw.ts'), formats: ['iife'], name: 'driveWorker', fileName: () => 'sw.js' },
+    },
+  })
+  const output = (Array.isArray(result) ? result[0] : result) as Rollup.RollupOutput
+  return output.output[0].code
+}
 
-const copyHeaders = (): Plugin => {
+const csp = (scriptHash: string | null) =>
+  [
+    'default-src \'self\'',
+    `script-src 'self'${scriptHash ? ` 'sha256-${scriptHash}'` : ''}`,
+    'style-src \'self\' \'unsafe-inline\'',
+    'img-src \'self\' data:',
+    'media-src \'self\'',
+    'connect-src \'self\'',
+    'frame-src https://fkn.app',
+    'worker-src \'self\'',
+    'manifest-src \'self\'',
+    'object-src \'none\'',
+    'base-uri \'none\'',
+    'form-action \'none\'',
+    'frame-ancestors \'none\'',
+  ].join('; ')
+
+const headers = (scriptHash: string | null) => `/*
+  X-Frame-Options: DENY
+  Referrer-Policy: no-referrer
+  X-Content-Type-Options: nosniff
+  Content-Security-Policy: ${csp(scriptHash)}
+
+/assets/*
+  Cache-Control: public, max-age=31536000, immutable
+
+/sw.js
+  Cache-Control: no-store
+`
+
+const serviceWorker = (): Plugin => {
   let outDir = 'build'
   return {
-    name: 'drive-copy-headers',
-    apply: 'build',
-    configResolved(config) {
-      outDir = config.build.outDir
+    name: 'drive-service-worker',
+    configResolved: config => {
+      outDir = resolve(config.root, config.build.outDir)
     },
-    writeBundle() {
-      const target = resolve(outDir)
-      mkdirSync(target, { recursive: true })
-      copyFileSync(resolve('src/_headers'), resolve(target, '_headers'))
+    configureServer: server => {
+      server.middlewares.use((req, res, next) => {
+        if ((req.url ?? '').split('?')[0] !== '/sw.js') return next()
+        buildWorker(outDir, false).then(code => {
+          const reply = res as unknown as Reply
+          reply.setHeader('content-type', 'text/javascript')
+          reply.setHeader('cache-control', 'no-store')
+          reply.end(code)
+        }, next)
+      })
+    },
+    writeBundle: async () => {
+      await buildWorker(outDir, true)
+      const html = await readFile(resolve(outDir, 'index.html'), 'utf8')
+      const inline = /<script>([\s\S]*?)<\/script>/.exec(html)?.[1]
+      const scriptHash = inline === undefined ? null : createHash('sha256').update(inline).digest('base64')
+      await writeFile(resolve(outDir, '_headers'), headers(scriptHash))
     },
   }
 }
@@ -68,6 +113,52 @@ export default defineConfig(() => {
       } as const,
       options: { typeAware: true, typeCheck: true },
       overrides: [
+        {
+          files: ['src/**'],
+          rules: { 'no-restricted-imports': restrictedImports([LIB_ONLY_IN_FKN, NO_TESTS]) },
+        },
+        {
+          files: ['src/platform/fkn.ts'],
+          rules: { 'no-restricted-imports': restrictedImports([NO_TESTS]) },
+        },
+        {
+          files: ['src/platform/index.ts'],
+          rules: { 'no-restricted-imports': restrictedImports([LIB_ONLY_IN_FKN]) },
+        },
+        {
+          files: ['src/domain/**'],
+          rules: {
+            'no-restricted-imports': restrictedImports([
+              { group: ['*', '!./**'], message: 'src/domain imports only src/domain.' },
+            ]),
+          },
+        },
+        {
+          files: ['src/crypto/**'],
+          rules: {
+            'no-restricted-imports': restrictedImports([
+              { group: ['*', '!./**'], message: 'src/crypto imports only src/crypto.' },
+            ]),
+          },
+        },
+        {
+          files: ['src/sw/**'],
+          rules: {
+            'no-restricted-imports': restrictedImports([
+              { group: ['*', '!./**', '!../domain/**'], message: 'src/sw imports only src/sw and src/domain.' },
+            ]),
+          },
+        },
+        {
+          files: ['src/ui/**'],
+          rules: {
+            'no-restricted-imports': restrictedImports([
+              LIB_ONLY_IN_FKN,
+              NO_TESTS,
+              { regex: '/platform/(fkn|errors)$', message: 'src/ui reaches the platform through its port.' },
+            ]),
+          },
+        },
         {
           files: ['tests/**', '**/*.spec.ts', '**/*.test.ts', 'scripts/**'],
           rules: {
@@ -92,24 +183,15 @@ export default defineConfig(() => {
     },
     optimizeDeps: {
       exclude: ['@fkn/lib'],
-      include: [
-        '@fkn/lib > ip-address',
-        'react',
-        'react-dom',
-        'lucide-react',
-      ],
+      include: ['@fkn/lib > ip-address', 'react', 'react-dom'],
     },
     build: {
       target: 'esnext',
       outDir: 'build',
-      rollupOptions: {
-        input: { main: resolve(__dirname, 'index.html') },
-      },
     },
     plugins: lazyPlugins(() => [
       brokerFrame(mock),
-      serveSwInDev(),
-      copyHeaders(),
+      serviceWorker(),
       preact({ jsxImportSource: '@emotion/react' }),
     ]),
     test: {

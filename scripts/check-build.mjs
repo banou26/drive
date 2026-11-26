@@ -1,0 +1,40 @@
+import { createHash } from 'node:crypto'
+import { existsSync, readdirSync, readFileSync } from 'node:fs'
+import { join } from 'node:path'
+
+import { brokerFrameScript } from '@fkn/lib/broker-frame'
+
+const dir = process.argv[2] ?? 'build'
+const fake = process.argv.includes('--fake')
+const failures = []
+const check = (ok, line) => {
+  if (!ok) failures.push(`${dir}: ${line}`)
+}
+
+const files = existsSync(dir) ? readdirSync(dir, { recursive: true, withFileTypes: true }).filter(entry => entry.isFile()) : []
+const text = files
+  .filter(entry => /\.(?:js|html)$/.test(entry.name))
+  .map(entry => readFileSync(join(entry.parentPath, entry.name), 'utf8'))
+  .join('\n')
+const read = name => (existsSync(join(dir, name)) ? readFileSync(join(dir, name), 'utf8') : '')
+const html = read('index.html')
+const headers = read('_headers')
+const worker = read('sw.js')
+const hash = `'sha256-${createHash('sha256').update(brokerFrameScript).digest('base64')}'`
+
+check(html !== '', 'index.html is missing')
+if (fake) {
+  check(text.includes('__driveFake'), 'the fake marker __driveFake is missing')
+  check(!html.includes(brokerFrameScript), 'the broker frame script is inlined')
+  check(!headers.includes('sha256-'), 'the policy allows an inline script hash')
+} else {
+  check(!text.includes('__driveFake'), 'the fake marker __driveFake is present')
+  check(html.includes(brokerFrameScript), 'the broker frame script is not inlined')
+  check(headers.includes(hash), 'the policy does not allow the broker frame script hash')
+}
+check(headers.includes('Content-Security-Policy: default-src \'self\''), '_headers has no policy')
+check(worker.includes('/__dl/') && worker.includes('/__media/'), 'sw.js does not carry the worker protocol')
+check(!/\bimport\s*[\s("'{*]|\bimportScripts\b/.test(worker), 'sw.js imports another file')
+
+for (const failure of failures) console.error(failure)
+process.exit(failures.length > 0 ? 1 : 0)
