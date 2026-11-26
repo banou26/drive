@@ -238,10 +238,18 @@ export const createUploadQueue = (
           try {
             const upserted = await store.upsertFileReplica(committedId, uploaded.replica, { onlyIfMissingReady: true })
             if (!upserted.applied) {
-              await router.deleteReplica(uploaded.replica).catch(() => {})
+              await store.discardUnreferencedUpload({
+                url: uploaded.url,
+                backendId: uploaded.replica.backendId,
+                locator: uploaded.replica.locator,
+              }).catch(() => {})
             }
           } catch (upsertErr) {
-            await router.deleteReplica(uploaded.replica).catch(() => {})
+            await store.discardUnreferencedUpload({
+              url: uploaded.url,
+              backendId: uploaded.replica.backendId,
+              locator: uploaded.replica.locator,
+            }).catch(() => {})
             throw upsertErr
           }
         } catch (err) {
@@ -318,7 +326,6 @@ export const createUploadQueue = (
           if (match) {
             toMirror.push({ rec, committedId: match.id, relativePath: match.relativePath })
           } else if (rec) {
-            rec.pendingAttachment = undefined
             rec.item.status = 'error'
             rec.item.error = 'Upload was not recorded in Drive index'
           }

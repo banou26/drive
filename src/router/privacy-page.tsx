@@ -166,8 +166,10 @@ export const PrivacyPage = ({
             <p>
               Direct requests from your browser to a configured S3 or WebDAV host expose your IP address to that host.
               Only when CORS blocks a read-only GET to an encrypted public S3 host, or an unauthenticated encrypted
-              public WebDAV host, may Drive fall back to the FKN HTTP relay. Unencrypted files and authenticated WebDAV
-              requests never use the relay. Local folder handles stay in your browser and are never transmitted.
+              public WebDAV host, may Drive fall back to the FKN HTTP relay. For encrypted S3 GET fallbacks, the relay
+              receives that request&apos;s AWS SigV4 headers (access key ID and single-request signature, never your secret
+              access key). Unencrypted files and authenticated WebDAV requests never use the relay. Local folder handles
+              stay in your browser and are never transmitted.
             </p>
           </section>
         </article>

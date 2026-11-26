@@ -811,15 +811,31 @@ export const createDriveStore = (
           try {
             const committed = await upsertFileReplica(fileId, prepared.nextReplica)
             if (committed.applied) await prepared.commitCleanup()
-            else await prepared.rollback()
+            else if (await isReplicaUnreferencedRemote(prepared.nextReplica)) await prepared.rollback()
           } catch (error) {
-            await prepared.rollback()
+            if (await isReplicaUnreferencedRemote(prepared.nextReplica)) {
+              await prepared.rollback()
+            }
             throw error
           }
         }))
       }
     }
     await Promise.all(tasks)
+  }
+
+  const isReplicaUnreferencedRemote = async (
+    ref: { backendId: string, locator: string },
+  ): Promise<boolean> => {
+    const myGen = generation
+    return withIndexLock(async () => {
+      if (myGen !== generation) return false
+      const read = await backend.readIndex().catch(() => null)
+      if (myGen !== generation || !read) return false
+      if (read.status === 'missing') return true
+      if (read.status !== 'ok') return false
+      return !collectReferencedReplicaKeys(read.index).has(replicaRefKey(ref.backendId, ref.locator))
+    }).catch(() => false)
   }
 
   const recordPendingUpload = async (attachment: UploadAttachment): Promise<void> => {
@@ -1040,7 +1056,6 @@ export const createDriveStore = (
       (current, now) => {
         const entries = { ...current.entries }
         const restoredIds: string[] = []
-        const reparentedIds: string[] = []
         for (const id of ids) {
           const existing = entries[id]
           if (!existing || existing.trashedAt === undefined) continue
@@ -1049,10 +1064,9 @@ export const createDriveStore = (
           delete restored.trashedAt
           entries[id] = restored
           restoredIds.push(id)
-          if (parentId !== existing.parentId) reparentedIds.push(id)
         }
-        const affectedFileIds = reparentedIds.length > 0
-          ? collectSubtree(entries, reparentedIds)
+        const affectedFileIds = restoredIds.length > 0
+          ? collectSubtree(entries, restoredIds)
               .filter((e): e is DriveFileEntry => e.kind === 'file')
               .map((e) => e.id)
           : []
@@ -1239,8 +1253,10 @@ export const createDriveStore = (
 
     const entryReplicas = getFileReplicas(entry)
     const primaryReplica = entryReplicas[0]
-    const hasOtherReadyReplica = entryReplicas.some((r) => r.backendId !== FKN_BACKEND_ID && r.status === 'ready')
-    if (fknReplica && primaryReplica && primaryReplica.backendId !== FKN_BACKEND_ID && !snapshot.backendsConfig.fknMirror && hasOtherReadyReplica) {
+    const primaryReadyExternal = Boolean(
+      primaryReplica && primaryReplica.backendId !== FKN_BACKEND_ID && primaryReplica.status === 'ready',
+    )
+    if (fknReplica && primaryReadyExternal && !snapshot.backendsConfig.fknMirror) {
       const { updated: removedShareEntry, removedFknUrl } = await mutateIndex<{
         updated: DriveFileEntry | null
         removedFknUrl: string | null
@@ -1422,12 +1438,24 @@ export const createDriveStore = (
         try {
           const committed = await upsertFileReplica(freshFile.id, replica, { onlyIfMissingReady: true })
           if (!committed.applied) {
-            await router.deleteReplica(replica).catch(() => {})
+            await discardUnreferencedUpload({
+              url: replica.backendId === FKN_BACKEND_ID
+                ? replica.locator
+                : makeExternalEntryUrl(replica.backendId, replica.locator),
+              backendId: replica.backendId,
+              locator: replica.locator,
+            }).catch(() => {})
           } else {
             synced++
           }
         } catch (upsertErr) {
-          await router.deleteReplica(replica).catch(() => {})
+          await discardUnreferencedUpload({
+            url: replica.backendId === FKN_BACKEND_ID
+              ? replica.locator
+              : makeExternalEntryUrl(replica.backendId, replica.locator),
+            backendId: replica.backendId,
+            locator: replica.locator,
+          }).catch(() => {})
           throw upsertErr
         }
       } catch (err) {
