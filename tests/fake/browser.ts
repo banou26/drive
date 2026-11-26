@@ -37,6 +37,29 @@ const seedOps = (count: number, now: number): { writer: string, ops: Op[] } => {
   return { writer, ops }
 }
 
+/** `parents` folders at the root, `folder-0001` and up, each holding `children` folders, as one log segment. */
+const folderOps = (parents: number, children: number, now: number): { writer: string, ops: Op[] } => {
+  const writer = newWriterId()
+  const clock = createClock(writer)
+  const ops: Op[] = []
+  const folder = (id: string, name: string, parentId: string | null) => {
+    const s = () => clock.next(now)
+    ops.push(
+      { s: s(), e: 'folder', id, g: 'born', v: now },
+      { s: s(), e: 'folder', id, g: 'name', v: name },
+      { s: s(), e: 'folder', id, g: 'parent', v: parentId },
+    )
+  }
+  for (let parent = 1; parent <= parents; parent++) {
+    const id = `seed-folder-${parent}`
+    folder(id, `folder-${String(parent).padStart(4, '0')}`, null)
+    for (let child = 1; child <= children; child++) {
+      folder(`${id}-${child}`, `inner-${String(parent).padStart(4, '0')}-${String(child).padStart(3, '0')}`, id)
+    }
+  }
+  return { writer, ops }
+}
+
 /** One file at the root over a stored object, as the ops an upload of it commits. */
 const fileOps = (name: string, object: { url: string, size: number, key: string, mime: string }, now: number): { writer: string, ops: Op[] } => {
   const writer = newWriterId()
@@ -129,6 +152,7 @@ export const createBrowserPlatform = async (): Promise<Platform> => {
       filePaths: () => server.filePaths(current()),
       objectUrls: () => server.objectUrls(current()),
       seed: (count: number) => writeSegment(seedOps(count, server.time())),
+      seedFolders: (parents: number, children: number) => writeSegment(folderOps(parents, children, server.time())),
       /** A file at the root over a synthetic object whose bytes are `headHex`, then `offset % 251`. */
       seedSynthetic: async (name: string, size: number, headHex: string, counted = true) => {
         const key = randomKey()

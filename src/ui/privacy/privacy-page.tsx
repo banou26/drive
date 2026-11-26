@@ -85,6 +85,15 @@ const PrivacyPage = () => {
           Uploads and downloads go between your browser and FKN storage, which is delivered through Cloudflare. Cloudflare
           sees your IP address.
         </p>
+        <h2>Share links</h2>
+        <p>
+          A share link holds the address of a file's encrypted bytes and, after the #, the key that opens them and the
+          file's name. Browsers do not send the part after the # to any server.
+        </p>
+        <p>
+          Anyone who has the link can download and open the file until you stop sharing it or delete it for good. Stopping
+          stores the file again under a new key and removes the old copy.
+        </p>
         <h2>Deleting</h2>
         <p>Files in the trash are deleted for good after 30 days. Deleting a file for good removes its encrypted bytes.</p>
         <h2>Contact</h2>

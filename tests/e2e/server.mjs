@@ -12,6 +12,9 @@ const TYPES = {
   '.svg': 'image/svg+xml',
   '.webmanifest': 'application/manifest+json',
   '.json': 'application/json',
+  '.wasm': 'application/wasm',
+  '.woff2': 'font/woff2',
+  '.otf': 'font/otf',
 }
 
 const rules = readFileSync(join(root, '_headers'), 'utf8')

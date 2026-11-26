@@ -63,7 +63,7 @@ export const liveNodes = (view: LibraryView): readonly Node[] =>
     return found
   })
 
-const liveIds = (view: LibraryView): ReadonlySet<Id> =>
+export const liveIds = (view: LibraryView): ReadonlySet<Id> =>
   cached(view, 'live-ids', () => new Set(liveNodes(view).map(node => node.id)))
 
 export const isLiveFolder = (view: LibraryView, id: Id): boolean => {
@@ -96,6 +96,13 @@ export const searchRows = (view: LibraryView, query: string, sort: Sort): readon
   return cached(view, `search:${sortKey(sort)}:${wanted}`, () =>
     sorted(view, liveNodes(view).filter(node => node.name.toLowerCase().includes(wanted)), sort))
 }
+
+/** Live files with a share link, dated by when it was made. */
+export const sharedRows = (view: LibraryView, sort: Sort): readonly Row[] =>
+  cached(view, `shared:${sortKey(sort)}`, () =>
+    liveNodes(view)
+      .flatMap(node => (isFile(node) && node.sharedAt !== null ? [rowOf(view, node, node.sharedAt)] : []))
+      .sort(compareRows(sort)))
 
 export const trashRows = (view: LibraryView, sort: Sort): readonly Row[] =>
   cached(view, `trash:${sortKey(sort)}`, () =>

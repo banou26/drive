@@ -66,6 +66,6 @@ test('a plain load names the product Drive', async ({ page }) => {
   await boot(page)
   const rail = page.getByRole('navigation', { name: 'Sections' })
   await expect(rail.getByText('Drive', { exact: true })).toBeVisible()
-  await expect(rail.getByRole('link')).toHaveText(['Files', 'Trash', 'Storage', /of/, 'Privacy'])
+  await expect(rail.getByRole('link')).toHaveText(['Files', 'Shared', 'Trash', 'Storage', /of/, 'Privacy'])
   await expect(page).toHaveTitle('Files - Drive')
 })

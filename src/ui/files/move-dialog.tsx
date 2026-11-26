@@ -1,40 +1,80 @@
 import type { KeyboardEvent } from 'react'
-import type { Id, LibraryView } from '../../domain/types'
+import type { Id } from '../../domain/types'
+import type { TreeRow } from './move-tree'
 
 import { css } from '@emotion/react'
-import { Folder } from 'lucide-react'
-import { useMemo, useRef, useState } from 'react'
+import { ChevronDown, ChevronRight, Folder } from 'lucide-react'
+import { useLayoutEffect, useMemo, useState } from 'react'
 
-import { childrenOf, parentOf, subtreeOf } from '../../domain/tree'
-import { isFile } from '../../domain/types'
+import { parentOf } from '../../domain/tree'
 import { useLibrary, useSession } from '../context'
 import Button from '../shared/button'
 import Dialog, { dialogActions, dialogError } from '../shared/dialog'
 import { applied, messageOf } from '../shared/message'
-import { compareRows } from './listing'
+import { useVirtual } from '../shared/use-virtual'
+import { pathTo, treeRows } from './move-tree'
 
-const treeStyle = css`
+const OPTION_HEIGHT = 32
+
+const scrollStyle = css`
   max-height: 320px;
-  margin: 0;
-  padding: 4px;
   overflow-y: auto;
   border: 1px solid var(--border);
   border-radius: 6px;
+`
+
+const treeStyle = css`
+  position: relative;
+  margin: 0;
+  padding: 0;
+  outline: none;
   list-style: none;
+
+  li {
+    position: absolute;
+    right: 0;
+    left: 0;
+    display: flex;
+    align-items: center;
+    height: ${OPTION_HEIGHT}px;
+    padding-right: 8px;
+  }
+
+  &:focus-visible [data-cursor] {
+    box-shadow: inset 0 0 0 2px var(--focus);
+  }
+`
+
+const toggleStyle = css`
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+
+  &:hover {
+    background: var(--hover-wash);
+    color: var(--text);
+  }
 `
 
 const optionStyle = css`
   display: flex;
+  flex: 1;
   align-items: center;
   gap: 8px;
-  width: 100%;
-  height: 32px;
-  padding-right: 8px;
-  border: 0;
+  min-width: 0;
+  height: 28px;
+  padding: 0 8px;
   border-radius: 6px;
-  background: transparent;
   font-size: 14px;
-  text-align: left;
   white-space: nowrap;
   cursor: pointer;
 
@@ -43,7 +83,7 @@ const optionStyle = css`
     text-overflow: ellipsis;
   }
 
-  &:hover:not(:disabled) {
+  &:hover:not([aria-disabled='true']) {
     background: var(--hover-wash);
   }
 
@@ -52,47 +92,63 @@ const optionStyle = css`
     color: var(--accent);
   }
 
-  &:disabled {
+  &[aria-disabled='true'] {
     color: var(--muted);
     cursor: default;
   }
 `
 
-type Option = { id: Id | null, name: string, depth: number }
-
-/** Every live folder that can take `ids`, depth first, with the moved nodes and everything under them left out. */
-export const moveTargets = (view: LibraryView, ids: readonly Id[]): Option[] => {
-  const excluded = new Set(subtreeOf(view, ids))
-  const byName = compareRows({ key: 'name', dir: 'asc' })
-  const walk = (parentId: Id | null, depth: number): Option[] =>
-    childrenOf(view, parentId)
-      .filter(node => !isFile(node) && node.trashedAt === null && !excluded.has(node.id))
-      .map(node => ({ node, date: 0, size: null }))
-      .sort(byName)
-      .flatMap(({ node }) => [{ id: node.id, name: node.name, depth }, ...walk(node.id, depth + 1)])
-  return [{ id: null, name: 'Files', depth: 0 }, ...walk(null, 1)]
-}
+const optionId = (row: TreeRow) => `move-${row.id ?? 'root'}`
 
 const MoveDialog = ({ ids, onClose }: { ids: readonly Id[], onClose: () => void }) => {
   const { actions } = useSession()
   const { view } = useLibrary()
-  const list = useRef<HTMLUListElement>(null)
-  const options = useMemo(() => moveTargets(view, ids), [view, ids])
   const parents = new Set(ids.map(id => parentOf(view, id)))
   const here = parents.size === 1 ? [...parents][0] : undefined
+  const [expanded, setExpanded] = useState(() => pathTo(view, here))
+  const rows = useMemo(() => treeRows(view, ids, expanded), [view, ids, expanded])
   const [target, setTarget] = useState<Id | null | undefined>(undefined)
+  const [cursorId, setCursor] = useState<Id | null | undefined>(undefined)
   const [error, setError] = useState<string | null>(null)
-  const enabled = options.filter(option => option.id !== here)
-  const current = enabled.find(option => option.id === target) ?? enabled[0]
+  const { ref, start, end } = useVirtual(rows.length, OPTION_HEIGHT, 0)
+  const cursor = Math.max(0, rows.findIndex(row => row.id === (cursorId === undefined ? target : cursorId)))
+
+  useLayoutEffect(() => {
+    const element = ref.current
+    if (!element) return
+    const top = cursor * OPTION_HEIGHT
+    if (top < element.scrollTop) element.scrollTop = top
+    else if (top + OPTION_HEIGHT > element.scrollTop + element.clientHeight) element.scrollTop = top + OPTION_HEIGHT - element.clientHeight
+  }, [cursor, ref])
+
+  const toggle = (row: TreeRow, open = !expanded.has(row.id)) => {
+    const next = new Set(expanded)
+    if (open) next.add(row.id)
+    else next.delete(row.id)
+    setExpanded(next)
+  }
+
+  const choose = (row: TreeRow) => {
+    setCursor(row.id)
+    if (row.id !== here) setTarget(row.id)
+  }
 
   const onKeyDown = (event: KeyboardEvent<HTMLUListElement>) => {
-    const step = event.key === 'ArrowDown' ? 1 : event.key === 'ArrowUp' ? -1 : 0
-    if (step === 0 || !current) return
+    const row = rows[cursor]
+    if (!row) return
+    if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+      const next = rows[Math.min(rows.length - 1, Math.max(0, cursor + (event.key === 'ArrowDown' ? 1 : -1)))]
+      if (next) choose(next)
+    } else if (event.key === 'ArrowRight' && row.expandable) {
+      toggle(row, true)
+    } else if (event.key === 'ArrowLeft') {
+      toggle(row, false)
+    } else if (event.key === ' ') {
+      choose(row)
+    } else {
+      return
+    }
     event.preventDefault()
-    const next = enabled[Math.min(enabled.length - 1, Math.max(0, enabled.indexOf(current) + step))]
-    if (!next) return
-    setTarget(next.id)
-    list.current?.querySelector<HTMLElement>(`[data-index="${options.indexOf(next)}"]`)?.focus()
   }
 
   const move = async () => {
@@ -105,29 +161,54 @@ const MoveDialog = ({ ids, onClose }: { ids: readonly Id[], onClose: () => void 
     }
   }
 
+  const current = rows[cursor]
+
   return (
     <Dialog title="Move to" onClose={onClose}>
-      <ul ref={list} css={treeStyle} role="radiogroup" aria-label="Folder" onKeyDown={onKeyDown}>
-        {options.map((option, index) => (
-          <li key={option.id ?? ''}>
-            <button
-              type="button"
-              role="radio"
-              data-index={index}
-              aria-checked={option.id === target}
-              aria-disabled={option.id === here}
-              disabled={option.id === here}
-              tabIndex={option === current ? 0 : -1}
-              css={optionStyle}
-              style={{ paddingLeft: 8 + option.depth * 16 }}
-              onClick={() => setTarget(option.id)}
-            >
-              <Folder size={16} aria-hidden />
-              <span>{option.name}</span>
-            </button>
-          </li>
-        ))}
-      </ul>
+      <div ref={ref} css={scrollStyle}>
+        <ul
+          css={treeStyle}
+          role="radiogroup"
+          aria-label="Folder"
+          tabIndex={0}
+          aria-activedescendant={current && cursor >= start && cursor < end ? optionId(current) : undefined}
+          style={{ height: rows.length * OPTION_HEIGHT }}
+          onKeyDown={onKeyDown}
+        >
+          {rows.slice(start, end).map((row, offset) => {
+            const index = start + offset
+            const open = expanded.has(row.id)
+            return (
+              <li key={row.id ?? ''} style={{ top: index * OPTION_HEIGHT, paddingLeft: 4 + row.depth * 16 }}>
+                {row.expandable ? (
+                  <button
+                    type="button"
+                    css={toggleStyle}
+                    tabIndex={-1}
+                    aria-label={`${open ? 'Collapse' : 'Expand'} ${row.name}`}
+                    aria-expanded={open}
+                    onClick={() => toggle(row)}
+                  >
+                    {open ? <ChevronDown size={16} aria-hidden /> : <ChevronRight size={16} aria-hidden />}
+                  </button>
+                ) : <span css={{ width: 24, flex: 'none' }} />}
+                <div
+                  id={optionId(row)}
+                  role="radio"
+                  aria-checked={row.id === target}
+                  aria-disabled={row.id === here}
+                  data-cursor={index === cursor || undefined}
+                  css={optionStyle}
+                  onClick={() => choose(row)}
+                >
+                  <Folder size={16} aria-hidden />
+                  <span>{row.name}</span>
+                </div>
+              </li>
+            )
+          })}
+        </ul>
+      </div>
       {error ? <p role="alert" css={dialogError}>{error}</p> : null}
       <div css={dialogActions}>
         <Button onClick={onClose}>Cancel</Button>

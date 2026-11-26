@@ -1,4 +1,4 @@
-import type { Backend } from '../backends/port'
+import type { Backend, ByteSource } from '../backends/port'
 import type { Id } from '../domain/types'
 import type { Channel, Library, Locks } from '../library/library'
 import type { AccountInfo, Platform, Quota } from '../platform/port'
@@ -8,9 +8,11 @@ import type { Presence, Uploads } from '../transfer/uploads'
 import type { Actions } from './actions'
 
 import { createFknBackend } from '../backends/fkn'
+import { openContent } from '../backends/open'
 import { trashRoots } from '../domain/tree'
-import { FKN_BACKEND } from '../domain/types'
+import { FKN_BACKEND, isFile } from '../domain/types'
 import { createLibrary } from '../library/library'
+import { platformError } from '../platform/port'
 import { collect } from '../transfer/collect'
 import { downloadFile, downloadSelection } from '../transfer/download'
 import { purge, sweepTrash } from '../transfer/purge'
@@ -29,6 +31,8 @@ export type Session = {
   quota: QuotaStore
   actions: Actions
   download: { file: (id: Id) => Promise<void>, selection: (ids: readonly Id[]) => Promise<void> }
+  /** Ranged reads of a file's content. */
+  open: (id: Id) => Promise<ByteSource>
   purge: (ids: readonly Id[]) => Promise<void>
   share: (id: Id) => Promise<void>
   stopSharing: (id: Id) => Promise<void>
@@ -134,6 +138,12 @@ export const createSession = (options: SessionOptions): Session => {
     quota,
     actions,
     download: { file: id => downloadFile(parts, id), selection: ids => downloadSelection(parts, ids) },
+    open: id => {
+      const view = library.view()
+      const node = view.nodes.get(id)
+      const content = node && isFile(node) ? view.contents.get(node.contentId) : undefined
+      return content ? openContent(backends, content) : Promise.reject(platformError('not-found', 'This file is gone.'))
+    },
     purge: ids => purge(parts, ids),
     share: actions.share,
     stopSharing: id => stopSharing(parts, id),

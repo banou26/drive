@@ -1,0 +1,119 @@
+// A share link opens one file with no account, carries its key only in the fragment, and stopping it stores the file
+// again so the old link opens nothing. The share page never starts the app, so it creates no library.
+import type { BrowserContext, Page } from '@playwright/test'
+
+import { readFileSync } from 'node:fs'
+
+import { boot, diskFile, expect, fake, row, rowMenu, shell, test, upload, uploadRow } from './fixture'
+import { png } from './make-media'
+
+const LINK = /^http:\/\/127\.0\.0\.1:\d+\/s\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})#([A-Za-z0-9_-]{43})\.[A-Za-z0-9_-]+$/
+
+const IMAGE = png(8, 6, [10, 120, 200])
+
+const shareDialog = (page: Page) => page.getByRole('dialog', { name: 'Share' })
+
+/** Uploads `name` and creates its link from the row menu, leaving the Share dialog open. Answers the link. */
+const shared = async (page: Page, context: BrowserContext, name: string, content: Buffer) => {
+  await context.grantPermissions(['clipboard-read', 'clipboard-write'], { origin: new URL(page.url()).origin })
+  await upload(page, [diskFile(name, content)])
+  await expect(uploadRow(page, name)).toContainText('Done')
+  await rowMenu(page, name, 'Share')
+  await expect(shareDialog(page)).toContainText('Anyone with the link can open this file.')
+  await shareDialog(page).getByRole('button', { name: 'Create link' }).click()
+  await shareDialog(page).getByRole('button', { name: 'Copy' }).click()
+  await expect(shareDialog(page).getByRole('button', { name: 'Copied' })).toBeVisible()
+  const link = await page.evaluate(() => navigator.clipboard.readText())
+  await expect(shareDialog(page).getByRole('textbox', { name: 'Link' })).toHaveValue(link)
+  return link
+}
+
+const opensImage = async (page: Page, name: string) => {
+  await expect(page.getByRole('heading', { name, level: 1 })).toBeVisible()
+  await expect.poll(() => page.getByRole('img', { name }).evaluate((image: HTMLImageElement) => image.naturalWidth), { timeout: 10_000 }).toBe(8)
+}
+
+test('a link opens the file with no account, downloads it, and its report link carries no key', async ({ page, context }) => {
+  await shell(page)
+  const link = await shared(page, context, 'sky.png', IMAGE)
+  const [, uuid, key] = LINK.exec(link) ?? []
+  expect(uuid).toBeDefined()
+  await fake(page, 'signOut')
+
+  const other = await context.newPage()
+  await boot(other, link)
+  await opensImage(other, 'sky.png')
+  await expect(other).toHaveTitle('sky.png - Drive')
+  const report = await other.getByRole('link', { name: 'Report this file' }).getAttribute('href')
+  expect(report).toContain(uuid)
+  expect(report).not.toContain(key)
+  const saved = other.waitForEvent('download', { timeout: 15_000 })
+  await other.getByRole('button', { name: 'Download', exact: true }).click()
+  const file = await saved
+  expect(file.suggestedFilename()).toBe('sky.png')
+  expect(readFileSync(await file.path())).toEqual(IMAGE)
+})
+
+test('the share page never starts the app, so no library is created', async ({ page, context }) => {
+  const link = `/s/${crypto.randomUUID()}#${'A'.repeat(43)}.${Buffer.from('gone.txt').toString('base64url')}`
+  await page.goto(link, { timeout: 15_000 })
+  await expect(page.getByText('This file is no longer available.')).toBeVisible()
+  await expect(page.getByRole('link', { name: 'Report this file' })).toHaveCount(0)
+  const other = await context.newPage()
+  await other.goto(link, { timeout: 15_000 })
+  await expect(other.getByText('This file is no longer available.')).toBeVisible()
+  expect(await fake(other, 'filePaths')).toEqual([])
+})
+
+test('stopping a share stores the file again, and the old link opens nothing', async ({ page, context }) => {
+  await shell(page)
+  const link = await shared(page, context, 'sky.png', IMAGE)
+  const before = await fake(page, 'objectUrls')
+  expect(before).toHaveLength(1)
+  await shareDialog(page).getByRole('button', { name: 'Stop sharing' }).click()
+  await expect(shareDialog(page).getByRole('button', { name: 'Create link' })).toBeVisible({ timeout: 15_000 })
+  await expect.poll(() => fake(page, 'objectUrls')).toHaveLength(1)
+  expect(await fake(page, 'objectUrls')).not.toEqual(before)
+  await page.keyboard.press('Escape')
+
+  const other = await context.newPage()
+  await boot(other, link)
+  await expect(other.getByText('This file is no longer available.')).toBeVisible()
+
+  await row(page, 'sky.png').dblclick()
+  await expect.poll(() => page.getByRole('dialog', { name: 'sky.png' }).getByRole('img').evaluate((image: HTMLImageElement) => image.naturalWidth)).toBe(8)
+  await page.keyboard.press('Escape')
+  await page.getByRole('navigation', { name: 'Sections' }).getByRole('link', { name: 'Shared' }).click()
+  await expect(page.getByText('Nothing is shared')).toBeVisible()
+})
+
+test('the Shared section lists a shared file until its link is stopped from the row menu', async ({ page, context }) => {
+  await shell(page)
+  await shared(page, context, 'sky.png', IMAGE)
+  await page.keyboard.press('Escape')
+  await page.getByRole('navigation', { name: 'Sections' }).getByRole('link', { name: 'Shared' }).click()
+  await expect(page).toHaveTitle('Shared - Drive')
+  await rowMenu(page, 'sky.png', 'Stop sharing')
+  await expect(page.getByText('Nothing is shared')).toBeVisible({ timeout: 15_000 })
+})
+
+test('with too little room, stopping fails and the old link keeps working', async ({ page, context }) => {
+  await shell(page)
+  const link = await shared(page, context, 'sky.png', Buffer.concat([IMAGE, Buffer.alloc(20_000)]))
+  await fake(page, 'setQuotaLimit', 25_000)
+  await shareDialog(page).getByRole('button', { name: 'Stop sharing' }).click()
+  await expect(shareDialog(page).getByRole('alert')).toHaveText('Not enough storage to stop sharing.')
+  await expect(shareDialog(page).getByRole('button', { name: 'Stop sharing' })).toBeEnabled()
+
+  const other = await context.newPage()
+  await boot(other, link)
+  await opensImage(other, 'sky.png')
+})
+
+test('a link without a key, with a short key, or with a path that is not a uuid is not valid', async ({ page }) => {
+  const id = crypto.randomUUID()
+  for (const path of [`/s/${id}`, `/s/not-a-uuid#${'A'.repeat(43)}`, `/s/${id}#short`]) {
+    await page.goto(path, { timeout: 15_000 })
+    await expect(page.getByText('This link is not valid.')).toBeVisible()
+  }
+})

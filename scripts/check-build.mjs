@@ -37,6 +37,9 @@ if (fake) {
 check(headers.includes('Content-Security-Policy: default-src \'self\''), '_headers has no policy')
 check(worker.includes('/__dl/') && worker.includes('/__media/'), 'sw.js does not carry the worker protocol')
 check(!/\bimport\s*[\s("'{*]|\bimportScripts\b/.test(worker), 'sw.js imports another file')
+for (const name of ['libav-worker.js', 'libav.wasm', 'libav-jspi.wasm']) check(existsSync(join(dir, 'player', name)), `player/${name} is missing`)
+const entry = /<script type="module"[^>]*src="\/(assets\/index-[\w-]+\.js)"/.exec(html)?.[1]
+check(entry !== undefined && !read(entry).includes('makeRemuxer'), 'the entry chunk carries the video player')
 
 for (const failure of failures) console.error(failure)
 process.exit(failures.length > 0 ? 1 : 0)

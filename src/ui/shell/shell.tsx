@@ -7,6 +7,7 @@ import { useOpenFolder } from '../files/use-open-folder'
 import Routes from '../routes'
 import Button from '../shared/button'
 import TransfersPanel from '../transfers/transfers-panel'
+import Viewer from '../viewer/viewer'
 import Drawer from './drawer'
 import Rail from './rail'
 import TopBar from './top-bar'
@@ -113,6 +114,7 @@ const Shell = () => {
       </div>
       {panel && jobs.length > 0 ? <TransfersPanel onHide={() => setPanel(false)} /> : null}
       {drawer ? <Drawer onClose={() => setDrawer(false)} /> : null}
+      <Viewer />
       {newFolder ? <NewFolderDialog parentId={folderId} onClose={() => setNewFolder(false)} /> : null}
     </div>
   )

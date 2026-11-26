@@ -1,7 +1,7 @@
 // Downloads stream through the service worker, one file as itself and a selection as a zip of its paths.
 import { readFileSync } from 'node:fs'
 
-import { diskFile, expect, newFolder, row, shell, test, upload, uploadRow, zipNames } from './fixture'
+import { diskFile, expect, newFolder, row, rowMenu, shell, test, upload, uploadRow, zipNames } from './fixture'
 
 test('a file downloads as its own bytes and a selection as a zip of its paths', async ({ page }) => {
   await shell(page)
@@ -10,7 +10,7 @@ test('a file downloads as its own bytes and a selection as a zip of its paths', 
   await expect(uploadRow(page, 'data.bin')).toContainText('Done')
 
   const single = page.waitForEvent('download', { timeout: 15_000 })
-  await row(page, 'data.bin').dblclick()
+  await rowMenu(page, 'data.bin', 'Download')
   const file = await single
   expect(file.suggestedFilename()).toBe('data.bin')
   expect(readFileSync(await file.path())).toEqual(bytes)

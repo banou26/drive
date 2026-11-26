@@ -29,4 +29,5 @@ const start = async () => {
   )
 }
 
-void start()
+if (location.pathname.startsWith('/s/')) void import('./share').then(module => module.default())
+else void start()

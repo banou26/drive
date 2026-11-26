@@ -67,6 +67,7 @@ type Fake = {
   objectUrls: () => string[]
   filePaths: () => string[]
   seed: (count: number) => Promise<void>
+  seedFolders: (parents: number, children: number) => Promise<void>
   seedSynthetic: (name: string, size: number, headHex: string, counted?: boolean) => Promise<void>
   openMedia: (name: string) => Promise<string>
 }

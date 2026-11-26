@@ -8,12 +8,19 @@ import { pickFiles } from '../files/pick'
 import Button from '../shared/button'
 import IconButton from '../shared/icon-button'
 
+export const JOB_HEIGHT = 56
+
 const style = css`
+  position: absolute;
+  right: 0;
+  left: 0;
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto auto;
+  align-content: center;
   align-items: center;
   column-gap: 8px;
-  padding: 8px 8px 8px 16px;
+  height: ${JOB_HEIGHT}px;
+  padding: 0 8px 0 16px;
   border-top: 1px solid var(--border);
   font-size: 14px;
 `
@@ -69,11 +76,11 @@ export const stateOf = (job: UploadJob): string => {
   }
 }
 
-const TransferRow = ({ job }: { job: UploadJob }) => {
+const TransferRow = ({ job, index }: { job: UploadJob, index: number }) => {
   const { uploads } = useSession()
   const share = job.phase === 'done' || job.phase === 'stored' ? 1 : job.size > 0 ? job.loaded / job.size : 0
   return (
-    <li css={style} aria-label={job.name}>
+    <li css={style} style={{ top: index * JOB_HEIGHT }} aria-label={job.name}>
       <span css={nameStyle} title={job.name}>{job.name}</span>
       <span css={[stateStyle, job.phase === 'failed' && failedStyle]}>{stateOf(job)}</span>
       <span css={{ display: 'flex', gap: 4 }}>

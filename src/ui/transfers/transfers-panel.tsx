@@ -5,7 +5,8 @@ import { useState } from 'react'
 import { useSession, useUploads } from '../context'
 import Button from '../shared/button'
 import IconButton from '../shared/icon-button'
-import TransferRow from './transfer-row'
+import { useVirtual } from '../shared/use-virtual'
+import TransferRow, { JOB_HEIGHT } from './transfer-row'
 
 const style = css`
   position: fixed;
@@ -60,10 +61,15 @@ const pausedStyle = css`
   }
 `
 
+const scrollStyle = css`
+  min-height: 0;
+  overflow-y: auto;
+`
+
 const listStyle = css`
+  position: relative;
   margin: 0;
   padding: 0;
-  overflow-y: auto;
   list-style: none;
 `
 
@@ -80,6 +86,7 @@ const TransfersPanel = ({ onHide }: { onHide: () => void }) => {
   const session = useSession()
   const { jobs, pause } = useUploads()
   const [collapsed, setCollapsed] = useState(false)
+  const { ref, start, end } = useVirtual(jobs.length, JOB_HEIGHT, 0)
   const done = jobs.filter(job => job.phase === 'done').length
   const active = jobs.some(job => ACTIVE.has(job.phase))
 
@@ -113,11 +120,11 @@ const TransfersPanel = ({ onHide }: { onHide: () => void }) => {
           <Button kind="quiet" onClick={resume}>Resume</Button>
         </div>
       ) : null}
-      {collapsed ? null : (
-        <ul css={listStyle}>
-          {jobs.map(job => <TransferRow key={job.id} job={job} />)}
+      <div ref={ref} css={scrollStyle} hidden={collapsed}>
+        <ul css={listStyle} style={{ height: jobs.length * JOB_HEIGHT }}>
+          {jobs.slice(start, end).map((job, offset) => <TransferRow key={job.id} job={job} index={start + offset} />)}
         </ul>
-      )}
+      </div>
     </section>
   )
 }

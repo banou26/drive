@@ -8,7 +8,7 @@ import { brokerFrameScript } from '@fkn/lib/broker-frame'
 import preact from '@preact/preset-vite'
 import { build, defineConfig, lazyPlugins } from 'vite-plus'
 
-type Reply = { setHeader: (name: string, value: string) => void, end: (body: string) => void }
+type Reply = { setHeader: (name: string, value: string) => void, end: (body: string | Buffer) => void }
 
 type Pattern = { group?: string[], regex?: string, message: string }
 
@@ -39,13 +39,14 @@ const buildWorker = async (outDir: string, write: boolean): Promise<string> => {
   return output.output[0].code
 }
 
+// The video player compiles libav and jassub wasm (`wasm-unsafe-eval`) and plays through a MediaSource url (`blob:`).
 const csp = (scriptHash: string | null) =>
   [
     'default-src \'self\'',
-    `script-src 'self'${scriptHash ? ` 'sha256-${scriptHash}'` : ''}`,
+    `script-src 'self' 'wasm-unsafe-eval'${scriptHash ? ` 'sha256-${scriptHash}'` : ''}`,
     'style-src \'self\' \'unsafe-inline\'',
     'img-src \'self\' data:',
-    'media-src \'self\'',
+    'media-src \'self\' blob:',
     'connect-src \'self\'',
     'frame-src \'self\' https://fkn.app',
     'worker-src \'self\'',
@@ -68,6 +69,35 @@ const headers = (scriptHash: string | null) => `/*
 /sw.js
   Cache-Control: no-store
 `
+
+const PLAYER_ASSETS: Record<string, string> = {
+  'libav-worker.js': 'libav-wasm/build/worker.js',
+  'libav.wasm': 'libav-wasm/build/libav.wasm',
+  'libav-jspi.wasm': 'libav-wasm/build/libav-jspi.wasm',
+}
+
+const playerFile = (name: string) => readFile(resolve('node_modules', PLAYER_ASSETS[name] ?? ''))
+
+/** libav's worker and both wasm builds under `/player/`, which the video player is told to load them from. */
+const playerAssets = (): Plugin => ({
+  name: 'drive-player-assets',
+  configureServer: server => {
+    server.middlewares.use((req, res, next) => {
+      const name = /^\/player\/([^/]+)$/.exec((req.url ?? '').split('?')[0] ?? '')?.[1]
+      if (!name || !(name in PLAYER_ASSETS)) return next()
+      playerFile(name).then(body => {
+        const reply = res as unknown as Reply
+        reply.setHeader('content-type', name.endsWith('.wasm') ? 'application/wasm' : 'text/javascript')
+        reply.end(body)
+      }, next)
+    })
+  },
+  generateBundle: async function () {
+    for (const name of Object.keys(PLAYER_ASSETS)) {
+      this.emitFile({ type: 'asset', fileName: `player/${name}`, source: await playerFile(name) })
+    }
+  },
+})
 
 const serviceWorker = (): Plugin => {
   let outDir = 'build'
@@ -243,6 +273,7 @@ export default defineConfig(() => {
     plugins: lazyPlugins(() => [
       brokerFrame(mock),
       serviceWorker(),
+      playerAssets(),
       preact({ jsxImportSource: '@emotion/react' }),
     ]),
     test: {
