@@ -20,6 +20,8 @@ const read = name => (existsSync(join(dir, name)) ? readFileSync(join(dir, name)
 const html = read('index.html')
 const headers = read('_headers')
 const worker = read('sw.js')
+const policy = /Content-Security-Policy: (.*)/.exec(headers)?.[1] ?? ''
+const directives = policy.split(';').map(directive => directive.trim())
 const hash = `'sha256-${createHash('sha256').update(brokerFrameScript).digest('base64')}'`
 
 check(html !== '', 'index.html is missing')
@@ -33,6 +35,8 @@ if (fake) {
   check(!text.includes('__driveApp'), 'the test hook __driveApp is present')
   check(html.includes(brokerFrameScript), 'the broker frame script is not inlined')
   check(headers.includes(hash), 'the policy does not allow the broker frame script hash')
+  check(directives.includes('connect-src \'self\' https:'), 'the policy does not have connect-src \'self\' https:')
+  check(!policy.split(/[\s;]+/).some(source => source.startsWith('http:')), 'the policy allows an http: source')
 }
 check(headers.includes('Content-Security-Policy: default-src \'self\''), '_headers has no policy')
 check(worker.includes('/__dl/') && worker.includes('/__media/'), 'sw.js does not carry the worker protocol')

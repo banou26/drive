@@ -40,14 +40,15 @@ const buildWorker = async (outDir: string, write: boolean): Promise<string> => {
 }
 
 // The video player compiles libav and jassub wasm (`wasm-unsafe-eval`) and plays through a MediaSource url (`blob:`).
-const csp = (scriptHash: string | null) =>
+// Storage the person adds is reached from the browser at any https host; the test build also reaches servers on this machine.
+const csp = (scriptHash: string | null, mock: boolean) =>
   [
     'default-src \'self\'',
     `script-src 'self' 'wasm-unsafe-eval'${scriptHash ? ` 'sha256-${scriptHash}'` : ''}`,
     'style-src \'self\' \'unsafe-inline\'',
     'img-src \'self\' data:',
     'media-src \'self\' blob:',
-    'connect-src \'self\'',
+    `connect-src 'self' https:${mock ? ' http://127.0.0.1:* http://localhost:*' : ''}`,
     'frame-src \'self\' https://fkn.app',
     'worker-src \'self\'',
     'manifest-src \'self\'',
@@ -57,11 +58,11 @@ const csp = (scriptHash: string | null) =>
     'frame-ancestors \'none\'',
   ].join('; ')
 
-const headers = (scriptHash: string | null) => `/*
+const headers = (scriptHash: string | null, mock: boolean) => `/*
   X-Frame-Options: DENY
   Referrer-Policy: no-referrer
   X-Content-Type-Options: nosniff
-  Content-Security-Policy: ${csp(scriptHash)}
+  Content-Security-Policy: ${csp(scriptHash, mock)}
 
 /assets/*
   Cache-Control: public, max-age=31536000, immutable
@@ -99,7 +100,7 @@ const playerAssets = (): Plugin => ({
   },
 })
 
-const serviceWorker = (): Plugin => {
+const serviceWorker = (mock: boolean): Plugin => {
   let outDir = 'build'
   return {
     name: 'drive-service-worker',
@@ -122,7 +123,7 @@ const serviceWorker = (): Plugin => {
       const html = await readFile(resolve(outDir, 'index.html'), 'utf8')
       const inline = /<script>([\s\S]*?)<\/script>/.exec(html)?.[1]
       const scriptHash = inline === undefined ? null : createHash('sha256').update(inline).digest('base64')
-      await writeFile(resolve(outDir, '_headers'), headers(scriptHash))
+      await writeFile(resolve(outDir, '_headers'), headers(scriptHash, mock))
     },
   }
 }
@@ -283,7 +284,7 @@ export default defineConfig(() => {
     },
     plugins: lazyPlugins(() => [
       brokerFrame(mock),
-      serviceWorker(),
+      serviceWorker(mock),
       playerAssets(),
       preact({ jsxImportSource: '@emotion/react' }),
     ]),

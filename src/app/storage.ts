@@ -6,9 +6,12 @@ import type { Parts } from '../transfer/purge'
 
 import { SETTINGS_ID } from '../domain/ops'
 import { FKN_BACKEND, isFile } from '../domain/types'
+import { createMemoryLocalHandles } from '../backends/local-handles'
 import { testBackend } from '../backends/registry'
 import { pool } from '../library/sync'
 import { liveContents, targetsOf } from '../transfer/policy'
+
+export type { TestResult }
 
 export type StorageStatus = 'ready' | 'needs-folder' | 'needs-permission'
 
@@ -30,7 +33,8 @@ export type StorageCommands = {
    * A sole copy is kept, and so is an FKN copy a share link points at. Refused for a target of the current settings.
    */
   evacuate: (id: string) => Promise<{ removed: number, kept: number }>
-  test: (entry: BackendEntry) => Promise<TestResult>
+  /** Tries a storage before it is saved. `folder` stands in for a local storage's folder on this device. */
+  test: (entry: BackendEntry, folder?: FileSystemDirectoryHandle) => Promise<TestResult>
   /** Whether this device can use the storage: a local folder needs a folder chosen here and access to it. */
   status: (id: Id) => Promise<StorageStatus>
   linkFolder: (id: Id, handle: FileSystemDirectoryHandle) => Promise<void>
@@ -83,7 +87,7 @@ export const createStorage = (parts: Parts, deps: {
       if (view.storage.primary === id) return refuse('The default storage cannot be removed.')
       const sole = liveContents(view).filter(content =>
         content.replicas.length > 0 && content.replicas.every(replica => replica.backendId === id)).length
-      if (sole > 0) return refuse('Some files are kept only on this storage.', { count: sole })
+      if (sole > 0) return refuse(`${sole} ${sole === 1 ? 'file exists' : 'files exist'} only on this storage.`, { count: sole })
       return library.commit([
         { e: 'backend', id, g: 'dead', v: true },
         ...[...view.contents.values()]
@@ -114,7 +118,12 @@ export const createStorage = (parts: Parts, deps: {
       })
       return { removed: dropped.length, kept }
     },
-    test: entry => testBackend(entry, deps),
+    test: async (entry, folder) => {
+      if (!folder) return testBackend(entry, deps)
+      const handles = createMemoryLocalHandles()
+      await handles.set(entry.id, folder)
+      return testBackend(entry, { ...deps, handles })
+    },
     status: async id => {
       if (entryOf(id)?.kind !== 'local') return 'ready'
       if (!await deps.handles.get(id)) return 'needs-folder'

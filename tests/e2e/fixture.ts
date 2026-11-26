@@ -1,5 +1,5 @@
 // Every journey runs on a fresh context, and fails if any page in it logged an error or broke the built policy.
-import type { Page } from '@playwright/test'
+import type { ConsoleMessage, Page } from '@playwright/test'
 
 import { mkdtempSync, utimesSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -13,6 +13,15 @@ type Options = {
 }
 
 type Fixtures = { problems: string[] }
+
+// The browser logs every 4xx a fetch receives, and a storage server answers 404 to an existence check and 401 or 403 to
+// refused credentials, which the app reads as answers. Only those, and only from a host other than the app's own.
+const storageAnswer = (message: ConsoleMessage) => {
+  const at = message.location().url
+  const page = message.page()?.url() ?? ''
+  return /^Failed to load resource: the server responded with a status of 40[134] /.test(message.text())
+    && URL.canParse(at) && URL.canParse(page) && new URL(at).origin !== new URL(page).origin
+}
 
 export const test = base.extend<Options & Fixtures>({
   nativePicker: [false, { option: true }],
@@ -34,7 +43,7 @@ export const test = base.extend<Options & Fixtures>({
       })
     }
     context.on('console', message => {
-      if (message.type() === 'error') problems.push(`console: ${message.text()}`)
+      if (message.type() === 'error' && !storageAnswer(message)) problems.push(`console: ${message.text()}`)
     })
     context.on('weberror', error => problems.push(`page: ${error.error().message}`))
     context.on('page', page => {
@@ -65,6 +74,7 @@ type Fake = {
   hold: (member: string) => unknown
   failNext: (member: string, code: string) => void
   objectUrls: () => string[]
+  dropObject: (url: string) => Promise<void>
   filePaths: () => string[]
   seed: (count: number) => Promise<void>
   seedFolders: (parents: number, children: number) => Promise<void>

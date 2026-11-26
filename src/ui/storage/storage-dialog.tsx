@@ -1,0 +1,179 @@
+import type { BackendConfig, BackendEntry } from '../../domain/types'
+import type { FormField, SignIn, StorageForm } from './form'
+
+import { showDirectoryPicker } from '@banou/ponyfill'
+import { css } from '@emotion/react'
+import { useState } from 'react'
+
+import { useSession } from '../context'
+import Button from '../shared/button'
+import Dialog, { dialogActions, dialogError, dialogFoot } from '../shared/dialog'
+import { messageOf } from '../shared/message'
+import { testLine } from './describe'
+import { Check, fieldsStyle, noteStyle, ProblemLine, SelectField, TextField } from './fields'
+import { checkForm, emptyForm, formOf } from './form'
+
+const folderStyle = css`
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+  font-size: 14px;
+
+  span {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+`
+
+type Problem = { field: FormField | 'folder', message: string }
+
+const KIND_OPTIONS: Array<{ value: StorageForm['kind'], label: string }> = [
+  { value: 's3', label: 'S3' },
+  { value: 'webdav', label: 'WebDAV' },
+  { value: 'local', label: 'Folder on this device' },
+]
+
+const SIGN_INS: Array<{ value: SignIn, label: string }> = [
+  { value: 'none', label: 'None' },
+  { value: 'password', label: 'Password' },
+  { value: 'token', label: 'Token' },
+]
+
+export const canPickFolder = () => typeof (globalThis as { showDirectoryPicker?: unknown }).showDirectoryPicker === 'function'
+
+const cancelled = (error: unknown) => error instanceof DOMException && error.name === 'AbortError'
+
+type Props = { entry: BackendEntry | null, onClose: () => void }
+
+/** Adds a storage, or edits one. Save checks the fields, then tests the storage, and keeps it only when the test passes. */
+const StorageDialog = ({ entry, onClose }: Props) => {
+  const session = useSession()
+  const [form, setForm] = useState<StorageForm>(() => (entry ? formOf(entry) : emptyForm('s3')))
+  const [folder, setFolder] = useState<FileSystemDirectoryHandle | null>(null)
+  const [problem, setProblem] = useState<Problem | null>(null)
+  const [line, setLine] = useState<{ text: string, ok: boolean } | null>(null)
+  const [busy, setBusy] = useState(false)
+
+  const set = (change: Partial<StorageForm>) => {
+    setForm(current => ({ ...current, ...change }))
+    setProblem(null)
+    setLine(null)
+  }
+
+  const field = (key: FormField, label: string, options: { type?: 'password', verbatim?: boolean, placeholder?: string } = {}) => (
+    <TextField
+      label={label}
+      field={key}
+      value={form[key]}
+      problem={problem}
+      onInput={value => set({ [key]: value })}
+      {...options}
+    />
+  )
+
+  const tested = async (): Promise<BackendConfig | null> => {
+    const checked = checkForm(form)
+    const missing = form.kind === 'local' && !entry && !folder ? { field: 'folder' as const, message: 'Choose a folder.' } : null
+    if ('field' in checked || missing) {
+      setProblem('field' in checked ? checked : missing)
+      return null
+    }
+    // A folder storage edited on a device that has no folder for it has nothing to test here.
+    if (form.kind === 'local' && entry && !folder && await session.storage.status(entry.id) === 'needs-folder') {
+      return checked.config
+    }
+    setBusy(true)
+    setLine(null)
+    const result = await session.storage.test({ ...checked.config, id: entry?.id ?? 'new' }, folder ?? undefined)
+      .catch(() => ({ ok: false, reason: 'unreachable' }) as const)
+    setBusy(false)
+    setLine({ text: testLine(result, form.kind), ok: result.ok })
+    return result.ok ? checked.config : null
+  }
+
+  const save = async () => {
+    const config = await tested()
+    if (!config) return
+    setBusy(true)
+    try {
+      if (entry) await session.storage.update(entry.id, config)
+      const id = entry?.id ?? await session.storage.add(config)
+      if (folder) await session.storage.linkFolder(id, folder)
+      onClose()
+    } catch (error) {
+      setLine({ text: messageOf(error), ok: false })
+      setBusy(false)
+    }
+  }
+
+  const choose = async () => {
+    try {
+      const picked = await showDirectoryPicker({ mode: 'readwrite' })
+      setFolder(picked)
+      setProblem(null)
+      setLine(null)
+    } catch (error) {
+      if (!cancelled(error)) setLine({ text: messageOf(error), ok: false })
+    }
+  }
+
+  const kinds = KIND_OPTIONS.filter(option => option.value !== 'local' || canPickFolder() || entry?.kind === 'local')
+
+  return (
+    <Dialog title={entry ? 'Edit storage' : 'Add storage'} onClose={onClose}>
+      <form
+        css={fieldsStyle}
+        onSubmit={event => {
+          event.preventDefault()
+          void save()
+        }}
+      >
+        <SelectField label="Kind" value={form.kind} options={kinds} disabled={entry !== null} onChange={kind => set({ kind })} />
+        {field('name', 'Name', { verbatim: false })}
+        {form.kind === 's3' ? (
+          <>
+            {field('endpoint', 'Endpoint', { placeholder: 'https://' })}
+            {field('region', 'Region')}
+            {field('bucket', 'Bucket')}
+            {field('accessKeyId', 'Access key ID')}
+            {field('secretAccessKey', 'Secret access key', { type: 'password' })}
+            {field('prefix', 'Folder (optional)')}
+            <Check label="Path-style addresses" checked={form.pathStyle} onChange={pathStyle => set({ pathStyle })} />
+          </>
+        ) : null}
+        {form.kind === 'webdav' ? (
+          <>
+            {field('url', 'Address', { placeholder: 'https://' })}
+            <SelectField label="Sign-in" value={form.signIn} options={SIGN_INS} onChange={signIn => set({ signIn })} />
+            {form.signIn === 'password' ? field('username', 'Username') : null}
+            {form.signIn === 'password' ? field('password', 'Password', { type: 'password' }) : null}
+            {form.signIn === 'token' ? field('token', 'Token', { type: 'password' }) : null}
+          </>
+        ) : null}
+        {form.kind === 'local' ? (
+          <div>
+            <div css={folderStyle}>
+              <Button onClick={() => void choose()}>Choose folder</Button>
+              {folder ? <span>{folder.name}</span> : null}
+            </div>
+            <ProblemLine field="folder" problem={problem} />
+          </div>
+        ) : null}
+        <Check label="Encrypt files" checked={form.encrypted} disabled={entry !== null} onChange={encrypted => set({ encrypted })} />
+        {form.encrypted ? null : <p css={noteStyle}>File contents, names and folders will be readable on this storage.</p>}
+        <div css={dialogFoot}>
+          {line ? <p role="status" css={line.ok ? noteStyle : dialogError}>{line.text}</p> : null}
+          <div css={dialogActions}>
+            <Button disabled={busy} onClick={() => void tested()}>Test</Button>
+            <Button onClick={onClose}>Cancel</Button>
+            <Button kind="primary" type="submit" disabled={busy}>Save</Button>
+          </div>
+        </div>
+      </form>
+    </Dialog>
+  )
+}
+
+export default StorageDialog

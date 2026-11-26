@@ -1,12 +1,16 @@
+import type { StorageStatus } from '../../app/storage'
+import type { BackendEntry } from '../../domain/types'
+
 import { css } from '@emotion/react'
 import { useEffect, useState } from 'react'
 
-import { useLibrary, useQuota, useSession } from '../context'
+import { useLibrary, useSession } from '../context'
 import { usageOf } from '../files/listing'
 import Button from '../shared/button'
 import ConfirmDialog from '../shared/confirm-dialog'
 import { formatSize } from '../shared/format'
-import Meter from '../shared/meter'
+import StorageDialog from './storage-dialog'
+import StorageRow from './storage-row'
 
 const style = css`
   display: flex;
@@ -22,13 +26,20 @@ const style = css`
     font-size: 18px;
     font-weight: 600;
   }
+`
 
-  p {
-    margin: 0;
-    color: var(--muted);
-    font-size: 14px;
-    font-variant-numeric: tabular-nums;
-  }
+const headStyle = css`
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+`
+
+const rowsStyle = css`
+  margin: 0;
+  padding: 0;
+  border-top: 1px solid var(--border);
+  list-style: none;
 `
 
 const listStyle = css`
@@ -58,12 +69,33 @@ const listStyle = css`
   }
 `
 
+/** Whether this device can use each added storage, asked again when the storages change or `refresh` is called. */
+const useStatuses = (backends: ReadonlyMap<string, BackendEntry>) => {
+  const { storage } = useSession()
+  const [statuses, setStatuses] = useState<ReadonlyMap<string, StorageStatus>>(new Map())
+  const [turn, setTurn] = useState(0)
+  useEffect(() => {
+    let live = true
+    void (async () => {
+      const ids = [...backends.keys()]
+      const found = await Promise.all(ids.map(id => storage.status(id).catch(() => 'ready' as const)))
+      if (live) setStatuses(new Map(ids.map((id, at) => [id, found[at] ?? 'ready'])))
+    })()
+    return () => {
+      live = false
+    }
+  }, [storage, backends, turn])
+  return { statuses, refresh: () => setTurn(current => current + 1) }
+}
+
 const StoragePage = () => {
   const session = useSession()
   const { view } = useLibrary()
-  const quota = useQuota()
   const usage = usageOf(view)
+  const { statuses, refresh } = useStatuses(view.backends)
   const [confirm, setConfirm] = useState(false)
+  const [editing, setEditing] = useState<BackendEntry | 'new' | null>(null)
+  const added = [...view.backends.values()].sort((a, b) => a.name.localeCompare(b.name) || a.id.localeCompare(b.id))
 
   useEffect(() => {
     void session.quota.refresh().catch(() => {})
@@ -71,13 +103,16 @@ const StoragePage = () => {
 
   return (
     <section css={style}>
-      <h1>Storage</h1>
-      {quota ? (
-        <>
-          <Meter used={quota.usedBytes} limit={quota.limitBytes} label="Storage used" />
-          <p>{`${formatSize(quota.usedBytes)} of ${formatSize(quota.limitBytes)} used`}</p>
-        </>
-      ) : null}
+      <div css={headStyle}>
+        <h1>Storage</h1>
+        <Button onClick={() => setEditing('new')}>Add storage</Button>
+      </div>
+      <ul css={rowsStyle}>
+        <StorageRow entry={null} status="ready" onEdit={setEditing} onStatus={refresh} />
+        {added.map(entry => (
+          <StorageRow key={entry.id} entry={entry} status={statuses.get(entry.id) ?? 'ready'} onEdit={setEditing} onStatus={refresh} />
+        ))}
+      </ul>
       <dl css={listStyle}>
         <dt>Files</dt>
         <dd>{usage.files}</dd>
@@ -89,6 +124,15 @@ const StoragePage = () => {
           {usage.trash > 0 ? <Button onClick={() => setConfirm(true)}>Empty trash</Button> : null}
         </dd>
       </dl>
+      {editing ? (
+        <StorageDialog
+          entry={editing === 'new' ? null : editing}
+          onClose={() => {
+            setEditing(null)
+            refresh()
+          }}
+        />
+      ) : null}
       {confirm ? (
         <ConfirmDialog
           title="Empty trash"

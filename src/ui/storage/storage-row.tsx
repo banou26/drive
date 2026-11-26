@@ -1,0 +1,172 @@
+import type { StorageStatus } from '../../app/storage'
+import type { BackendEntry } from '../../domain/types'
+
+import { showDirectoryPicker } from '@banou/ponyfill'
+import { css } from '@emotion/react'
+import { Ellipsis } from 'lucide-react'
+import { useState, useSyncExternalStore } from 'react'
+
+import { FKN_BACKEND } from '../../domain/types'
+import { useLibrary, useQuota, useSession } from '../context'
+import Button from '../shared/button'
+import ConfirmDialog from '../shared/confirm-dialog'
+import { formatSize } from '../shared/format'
+import IconButton from '../shared/icon-button'
+import Menu from '../shared/menu'
+import MenuItem from '../shared/menu-item'
+import { messageOf } from '../shared/message'
+import Meter from '../shared/meter'
+import { describeStorage, testLine } from './describe'
+
+const rowStyle = css`
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 12px 0;
+  border-bottom: 1px solid var(--border);
+`
+
+const mainStyle = css`
+  display: grid;
+  flex: 1;
+  gap: 4px;
+  min-width: 0;
+  font-size: 14px;
+`
+
+const nameStyle = css`
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  column-gap: 8px;
+
+  strong {
+    font-weight: 500;
+  }
+
+  span {
+    color: var(--muted);
+    font-size: 13px;
+  }
+`
+
+const lineStyle = css`
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  color: var(--muted);
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+`
+
+const cancelled = (error: unknown) => error instanceof DOMException && error.name === 'AbortError'
+
+type Confirm = 'remove' | 'evacuate'
+
+type Props = { entry: BackendEntry | null, status: StorageStatus, onEdit: (entry: BackendEntry) => void, onStatus: () => void }
+
+/** One storage: what it is, its state on this device, and its commands. `entry` is `null` for FKN storage. */
+const StorageRow = ({ entry, status, onEdit, onStatus }: Props) => {
+  const session = useSession()
+  const { view } = useLibrary()
+  const quota = useQuota()
+  const reconcile = useSyncExternalStore(session.reconciler.subscribe, session.reconciler.view)
+  const [anchor, setAnchor] = useState<HTMLElement | null>(null)
+  const [note, setNote] = useState<string | null>(null)
+  const [confirm, setConfirm] = useState<Confirm | null>(null)
+  const id = entry?.id ?? FKN_BACKEND
+  const lines = describeStorage(entry, view.storage, reconcile.backends.get(id), status, reconcile.running)
+  const primary = view.storage.primary === id
+  const mirrored = entry ? entry.mirror : view.storage.fknMirror
+  const { storage } = session
+
+  const run = (work: Promise<unknown>) => {
+    setNote(null)
+    work.catch((error: unknown) => setNote(messageOf(error)))
+  }
+
+  const choose = async () => {
+    try {
+      await storage.linkFolder(id, await showDirectoryPicker({ mode: 'readwrite' }))
+      onStatus()
+    } catch (error) {
+      if (!cancelled(error)) setNote(messageOf(error))
+    }
+  }
+
+  const act = () => {
+    if (lines.action === 'Choose folder') return void choose()
+    run(storage.allow(id).then(onStatus))
+  }
+
+  const keep = (on: boolean) => run(entry ? storage.setMirror(id, on) : storage.setFknMirror(on))
+
+  const test = (target: BackendEntry) => {
+    setNote(null)
+    void storage.test(target).then(result => setNote(testLine(result)), (error: unknown) => setNote(messageOf(error)))
+  }
+
+  const evacuate = () => {
+    const work = storage.evacuate(id)
+    work.then(({ removed, kept }) => setNote(`${removed} removed, ${kept} kept.`), () => {})
+    return work
+  }
+
+  return (
+    <li css={rowStyle} aria-label={lines.name}>
+      <div css={mainStyle}>
+        <div css={nameStyle}>
+          <strong>{lines.name}</strong>
+          <span>{lines.details}</span>
+        </div>
+        {lines.state || lines.action ? (
+          <div css={lineStyle}>
+            {lines.state ? <span>{lines.state}</span> : null}
+            {lines.action ? <Button onClick={act}>{lines.action}</Button> : null}
+          </div>
+        ) : null}
+        {!entry && quota ? (
+          <>
+            <Meter used={quota.usedBytes} limit={quota.limitBytes} label="Storage used" />
+            <div css={lineStyle}>{`${formatSize(quota.usedBytes)} of ${formatSize(quota.limitBytes)} used`}</div>
+          </>
+        ) : null}
+        {note ? <div css={lineStyle} role="status">{note}</div> : null}
+      </div>
+      <IconButton icon={Ellipsis} label="More" aria-haspopup="menu" onClick={event => setAnchor(event.currentTarget)} />
+      {anchor ? (
+        <Menu anchor={anchor} label={lines.name} onClose={() => setAnchor(null)}>
+          {primary ? null : <MenuItem onSelect={() => run(storage.setPrimary(id))}>Make default</MenuItem>}
+          {primary ? null : (
+            <MenuItem onSelect={() => keep(!mirrored)}>{mirrored ? 'Stop keeping a copy here' : 'Keep a copy here'}</MenuItem>
+          )}
+          {entry ? <MenuItem onSelect={() => onEdit(entry)}>Edit</MenuItem> : null}
+          {entry ? <MenuItem onSelect={() => test(entry)}>Test</MenuItem> : null}
+          {reconcile.backends.has(id) ? null : <MenuItem onSelect={() => setConfirm('evacuate')}>Remove copies</MenuItem>}
+          {entry ? <MenuItem onSelect={() => setConfirm('remove')}>Remove</MenuItem> : null}
+        </Menu>
+      ) : null}
+      {confirm === 'evacuate' ? (
+        <ConfirmDialog
+          title="Remove copies"
+          sentence="Copies on this storage will be deleted. Files that exist only here are kept."
+          confirm="Remove copies"
+          onConfirm={evacuate}
+          onClose={() => setConfirm(null)}
+        />
+      ) : null}
+      {confirm === 'remove' ? (
+        <ConfirmDialog
+          title="Remove storage"
+          sentence="This storage will be removed. Its files are left where they are."
+          confirm="Remove"
+          onConfirm={() => storage.remove(id)}
+          onClose={() => setConfirm(null)}
+        />
+      ) : null}
+    </li>
+  )
+}
+
+export default StorageRow

@@ -85,6 +85,23 @@ const PrivacyPage = () => {
           Uploads and downloads go between your browser and FKN storage, which is delivered through Cloudflare. Cloudflare
           sees your IP address.
         </p>
+        <h2>Storage you add</h2>
+        <p>
+          If you add storage of your own (an S3 bucket, a WebDAV server or a folder on this device), its address and
+          credentials are kept in your encrypted library and nowhere else. Files there are encrypted in your browser unless
+          you turn encryption off for that storage. With encryption off, file contents, names and folders are readable on
+          it.
+        </p>
+        <p>
+          Your browser talks to that storage directly, so it sees your IP address. If an S3 host does not allow a read from
+          the browser, the read is made through the FKN relay as a link that opens one file for a few minutes. Only
+          encrypted files are read this way. Your S3 secret key and your WebDAV passwords and tokens are never sent through
+          the relay.
+        </p>
+        <p>
+          A folder on this device is reached through your browser's file access. The browser keeps the handle to it, and
+          other devices choose a folder of their own.
+        </p>
         <h2>Share links</h2>
         <p>
           A share link holds the address of a file's encrypted bytes and, after the #, the key that opens them and the

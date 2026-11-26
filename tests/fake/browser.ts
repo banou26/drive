@@ -151,6 +151,11 @@ export const createBrowserPlatform = async (): Promise<Platform> => {
       advance: server.advance,
       filePaths: () => server.filePaths(current()),
       objectUrls: () => server.objectUrls(current()),
+      /** Loses a stored object behind the app's back, as a failing storage would. */
+      dropObject: async (url: string) => {
+        server.state.objects.delete(url)
+        await server.save()
+      },
       seed: (count: number) => writeSegment(seedOps(count, server.time())),
       seedFolders: (parents: number, children: number) => writeSegment(folderOps(parents, children, server.time())),
       /** A file at the root over a synthetic object whose bytes are `headHex`, then `offset % 251`. */

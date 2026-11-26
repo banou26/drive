@@ -32,6 +32,19 @@ export const dialogActions = css`
   margin-top: 20px;
 `
 
+// Keeps a long dialog's result line and buttons at its bottom edge, over the dialog's own 20px padding.
+export const dialogFoot = css`
+  position: sticky;
+  bottom: -20px;
+  margin: 8px -20px -20px;
+  padding: 4px 20px 20px;
+  background: var(--elevated);
+
+  & > div {
+    margin-top: 12px;
+  }
+`
+
 export const dialogField = css`
   width: 100%;
   height: 36px;
@@ -48,7 +61,7 @@ export const dialogError = css`
   font-size: 13px;
 `
 
-const FOCUSABLE = 'button:not(:disabled), input:not(:disabled), a[href], [tabindex]:not([tabindex="-1"])'
+const FOCUSABLE = 'button:not(:disabled), input:not(:disabled), select:not(:disabled), a[href], [tabindex]:not([tabindex="-1"])'
 
 type Props = { title: string, onClose: () => void, onOpen?: (dialog: HTMLDialogElement) => void, children: ReactNode }
 
