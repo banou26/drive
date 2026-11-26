@@ -8,6 +8,7 @@ import { FKN_BACKEND } from '../../src/domain/types'
 import { collect } from '../../src/transfer/collect'
 import { createMemoryJobStore } from '../../src/transfer/journal'
 import { ACCOUNT, gate, world } from '../library/helpers'
+import { dav, pathsOf, storageWorld } from './storage-rig'
 
 const WEEK = 7 * 24 * 60 * 60 * 1000
 
@@ -25,7 +26,7 @@ const setup = async () => {
       modifiedAt: 1, addedAt: 1, phase: 'stored', loaded: 1, attempts: 0, error: null, stored,
     },
   })
-  return { ...shared, platform, writes, library, backends, journal, put, jobOf, parts: { library, backends, journal } }
+  return { ...shared, platform, writes, library, backends, journal, put, jobOf, parts: { library, backends: () => backends, journal } }
 }
 
 describe('collect', () => {
@@ -88,5 +89,23 @@ describe('collect', () => {
     env.writes.release()
     await pending
     expect(await collect(env.parts, env.server.time() + 2 * WEEK)).toBe(1)
+  })
+})
+
+describe('collect on added storage', () => {
+  test('removes an old unreferenced object from encrypted storage and never touches readable storage', async () => {
+    const w = storageWorld()
+    const d = await w.device()
+    const sealed = await d.storage.add(dav('Box', true))
+    const plain = await d.storage.add(dav('Disk', false))
+    await d.addFile('f1', 'a.txt', 'kept', [sealed, plain])
+    const orphan = await d.backends().get(sealed)!.put(new Blob(['orphan']))
+    w.storeOf(plain).objects.set('notes.txt', { bytes: new Uint8Array([1]), modified: 0 })
+    const before = pathsOf(w.storeOf(plain))
+    expect(pathsOf(w.storeOf(sealed))).toHaveLength(2)
+    expect(await collect({ ...d.parts, journal: createMemoryJobStore() }, Date.now() + WEEK + 60_000)).toBe(1)
+    expect(w.storeOf(sealed).objects.has(orphan.replica.locator)).toBe(false)
+    expect(pathsOf(w.storeOf(sealed))).toHaveLength(1)
+    expect(pathsOf(w.storeOf(plain))).toEqual(before)
   })
 })

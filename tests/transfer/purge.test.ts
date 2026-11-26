@@ -29,7 +29,7 @@ const setup = async () => {
     { e: 'file', id, g: 'parent', v: parent },
     { e: 'file', id, g: 'body', v: { contentId, modifiedAt: 1 } },
   ]
-  return { ...shared, platform, writes, library, backends, stored, node, objects: () => shared.server.objectUrls(ACCOUNT) }
+  return { ...shared, platform, writes, library, backends: () => backends, stored, node, objects: () => shared.server.objectUrls(ACCOUNT) }
 }
 
 describe('purge', () => {
@@ -64,7 +64,7 @@ describe('purge', () => {
     expect(parts.library.view().nodes.has('inside')).toBe(false)
     expect(parts.library.view().contents.has('shared')).toBe(true)
     expect(parts.objects()).toHaveLength(1)
-    expect(await textOf(parts.library, parts.backends, 'out.txt')).toBe('both')
+    expect(await textOf(parts.library, parts.backends(), 'out.txt')).toBe('both')
   })
 
   test('a purge of nothing commits nothing', async () => {

@@ -1,6 +1,6 @@
-import type { Backend } from '../backends/port'
+import type { Health } from '../backends/open'
 import type { Content, Id, LibraryView, Node } from '../domain/types'
-import type { Library } from '../library/library'
+import type { Parts } from './purge'
 import type { DownloadSource } from './streams'
 
 import { openContent } from '../backends/open'
@@ -12,7 +12,7 @@ import { zipStream } from './zip'
 
 export type Save = (name: string, source: DownloadSource) => Promise<void>
 
-export type DownloadParts = { library: Library, backends: ReadonlyMap<string, Backend>, save?: Save }
+export type DownloadParts = Parts & { save?: Save, health?: Health }
 
 export type ZipPlan = { name: string, entries: Array<{ path: string, modifiedAt: number, content: Content }> }
 
@@ -82,7 +82,7 @@ export const downloadFile = (parts: DownloadParts, fileId: Id): Promise<void> =>
   if (!node || !content) return missing()
   return (parts.save ?? download)(node.name, {
     size: content.size,
-    read: signal => lazy(async () => (await openContent(parts.backends, content, signal)).read(0, content.size, signal)),
+    read: signal => lazy(async () => (await openContent(parts.backends(), content, signal, parts.health)).read(0, content.size, signal)),
   })
 }
 
@@ -99,7 +99,7 @@ export const downloadSelection = (parts: DownloadParts, ids: readonly Id[]): Pro
     read: signal => zipStream(plan.entries.map(entry => ({
       path: entry.path,
       modifiedAt: entry.modifiedAt,
-      open: () => openContent(parts.backends, entry.content, signal),
+      open: () => openContent(parts.backends(), entry.content, signal, parts.health),
     })), signal),
   })
 }

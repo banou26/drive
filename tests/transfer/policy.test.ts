@@ -1,0 +1,149 @@
+// The reconciler, uploads and reads all act on these answers, so each one is pinned as a table over hand-built views.
+import type { Health } from '../../src/backends/open'
+import type { BackendEntry, Content, FileNode, FolderNode, LibraryView, Replica, StorageSettings } from '../../src/domain/types'
+
+import { describe, expect, test } from 'vite-plus/test'
+
+import { createExternalBackend } from '../../src/backends/external'
+import { createFknBackend } from '../../src/backends/fkn'
+import { createHealth } from '../../src/backends/open'
+import { DEFAULT_STORAGE } from '../../src/domain/types'
+import { emptyView } from '../../src/domain/view'
+import { liveContents, misplacedCopies, missingCopies, placeOf, readOrder, targetsOf } from '../../src/transfer/policy'
+import { createMemoryStore } from '../fake/raw'
+
+const folder = (id: string, name: string, parentId: string | null = null, trashedAt: number | null = null): FolderNode =>
+  ({ id, parentId, name, createdAt: 1, starred: false, trashedAt, sharedAt: null })
+
+const file = (id: string, name: string, contentId: string, parentId: string | null = null, trashedAt: number | null = null): FileNode =>
+  ({ ...folder(id, name, parentId, trashedAt), contentId, modifiedAt: 1 })
+
+const replica = (backendId: string, locator = `${backendId}-object`, encrypted = true): Replica =>
+  ({ backendId, locator, encrypted, storedSize: 3 })
+
+const content = (id: string, ...replicas: Replica[]): Content => ({ id, size: 3, mime: 'text/plain', key: 'k', replicas })
+
+const entry = (id: string, options: { mirror?: boolean, encrypted?: boolean } = {}): BackendEntry =>
+  ({ id, kind: 'webdav', name: id, url: 'https://dav.example.test/', auth: null, encrypted: options.encrypted ?? true, mirror: options.mirror ?? false })
+
+const viewOf = (parts: {
+  nodes?: ReadonlyArray<FileNode | FolderNode>
+  contents?: readonly Content[]
+  backends?: readonly BackendEntry[]
+  storage?: Partial<StorageSettings>
+}): LibraryView => ({
+  ...emptyView(),
+  nodes: new Map((parts.nodes ?? []).map(node => [node.id, node])),
+  contents: new Map((parts.contents ?? []).map(each => [each.id, each])),
+  backends: new Map((parts.backends ?? []).map(each => [each.id, each])),
+  storage: { ...DEFAULT_STORAGE, ...parts.storage },
+})
+
+describe('targetsOf', () => {
+  test.for([
+    ['FKN alone by default', viewOf({}), ['fkn']],
+    ['an added primary alone', viewOf({ backends: [entry('b1')], storage: { primary: 'b1' } }), ['b1']],
+    ['an added primary and the FKN mirror', viewOf({ backends: [entry('b1')], storage: { primary: 'b1', fknMirror: true } }), ['b1', 'fkn']],
+    ['mirrors by id after the primary', viewOf({ backends: [entry('b2', { mirror: true }), entry('b1', { mirror: true })] }), ['fkn', 'b1', 'b2']],
+    ['a primary that also mirrors, once', viewOf({ backends: [entry('b1', { mirror: true })], storage: { primary: 'b1' } }), ['b1']],
+    ['FKN as primary and mirror, once', viewOf({ storage: { fknMirror: true } }), ['fkn']],
+    ['a primary that no longer exists reads as FKN', viewOf({ backends: [entry('b1', { mirror: true })], storage: { primary: 'gone', fknMirror: true } }), ['fkn', 'b1']],
+  ] as const)('%s', ([, view, targets]) => {
+    expect(targetsOf(view)).toEqual(targets)
+  })
+})
+
+const tree = [
+  folder('d1', 'Docs'),
+  folder('d2', 'Old', 'd1'),
+  folder('t1', 'Trashed', null, 5),
+  file('f1aaaaaaaaaa', 'a.txt', 'c1'),
+  file('f9', 'b.txt', 'c1'),
+  file('f2bbbbbbbbbb', 'deep.txt', 'c2', 'd2'),
+  file('f3', 'gone.txt', 'c3', null, 5),
+  file('f4', 'inside.txt', 'c4', 't1'),
+  file('f5', 'later.txt', 'c4'),
+  file('f6', 'only-trash.txt', 'c5', 't1'),
+]
+
+const treeView = viewOf({ nodes: tree, contents: ['c1', 'c2', 'c3', 'c4', 'c5', 'c6'].map(id => content(id, replica('fkn'))) })
+
+describe('placeOf', () => {
+  test.for([
+    ['the smallest id of two files decides', 'c1', { path: 'a.txt', tag: 'f1aaaaaa' }],
+    ['the effective ancestors give the path', 'c2', { path: 'Docs/Old/deep.txt', tag: 'f2bbbbbb' }],
+    ['a trashed file gives none', 'c3', null],
+    ['a file in a trashed folder is passed over for an untrashed one', 'c4', { path: 'later.txt', tag: 'f5' }],
+    ['a content only under a trashed folder has none', 'c5', null],
+    ['a content no file references has none', 'c6', null],
+  ] as const)('%s', ([, id, place]) => {
+    expect(placeOf(treeView, id)).toEqual(place)
+  })
+})
+
+describe('liveContents', () => {
+  test('only contents an untrashed file references', () => {
+    expect(liveContents(treeView).map(each => each.id).sort()).toEqual(['c1', 'c2', 'c4'])
+  })
+})
+
+describe('missingCopies', () => {
+  const nodes = [file('f1', 'a.txt', 'c1'), file('f2', 'b.txt', 'c2'), file('f3', 'c.txt', 'c3', null, 5)]
+  test.for([
+    ['nothing while every copy is on FKN', {}, []],
+    ['each live content without a copy on a new mirror', { backends: [entry('m', { mirror: true })] }, ['c1:m']],
+    ['FKN mirror with an added primary', { backends: [entry('p')], storage: { primary: 'p', fknMirror: true } }, ['c1:p', 'c2:p']],
+    ['a primary that no longer exists wants FKN only', { storage: { primary: 'gone' } }, []],
+  ] as const)('%s', ([, settings, missing]) => {
+    const view = viewOf({
+      nodes,
+      contents: [content('c1', replica('fkn')), content('c2', replica('fkn'), replica('m')), content('c3', replica('fkn'))],
+      ...settings,
+    })
+    expect(missingCopies(view).map(each => `${each.content.id}:${each.target}`)).toEqual(missing)
+  })
+})
+
+describe('misplacedCopies', () => {
+  const readable = entry('r', { encrypted: false })
+  const backends = new Map([
+    ['fkn', createFknBackend({} as never)],
+    ['r', createExternalBackend(readable, createMemoryStore().store)],
+    ['e', createExternalBackend(entry('e'), createMemoryStore().store)],
+  ])
+  const nodes = [folder('d', 'Docs'), file('f1aaaaaaaa', 'a.txt', 'c1', 'd'), file('f2', 'b.txt', 'c2'), file('f3', 'c.txt', 'c3', null, 5)]
+  test.for([
+    ['a copy at the plain path is in place', replica('r', 'Docs/a.txt', false), []],
+    ['a copy at the tagged path is in place', replica('r', 'Docs/a (f1aaaaaa).txt', false), []],
+    ['a copy at an old path is misplaced', replica('r', 'a.txt', false), ['c1:r:Docs/a.txt']],
+    ['an encrypted copy has no place', replica('e', 'objects/x'), []],
+    ['an FKN copy has no place', replica('fkn'), []],
+  ] as const)('%s', ([, copy, misplaced]) => {
+    const view = viewOf({ nodes, backends: [readable, entry('e')], contents: [content('c1', copy), content('c3', replica('r', 'old.txt', false))] })
+    expect(misplacedCopies(view, backends).map(each => `${each.content.id}:${each.replica.backendId}:${each.place.path}`)).toEqual(misplaced)
+  })
+})
+
+describe('readOrder', () => {
+  const mixed = content('c', replica('r0', 'a.txt', false), replica('fkn'), replica('b1'))
+  const failing = (...ids: string[]): Health => ({ mark: () => {}, failing: id => ids.includes(id) })
+  test.for([
+    ['FKN and encrypted copies before readable ones', [], ['fkn', 'b1', 'r0']],
+    ['a failing FKN after the other encrypted copy', ['fkn'], ['b1', 'fkn', 'r0']],
+    ['a failing encrypted copy still before a readable one', ['b1'], ['fkn', 'b1', 'r0']],
+    ['a failing readable copy last', ['r0'], ['fkn', 'b1', 'r0']],
+    ['all failing keeps the groups', ['fkn', 'b1', 'r0'], ['fkn', 'b1', 'r0']],
+  ] as const)('%s', ([, ids, order]) => {
+    expect(readOrder(mixed, failing(...ids)).map(each => each.backendId)).toEqual(order)
+  })
+
+  test('a mark lasts 60 s', () => {
+    let now = 1_000
+    const health = createHealth(() => now)
+    health.mark('fkn')
+    now += 59_999
+    expect(health.failing('fkn')).toBe(true)
+    now += 1
+    expect(health.failing('fkn')).toBe(false)
+  })
+})

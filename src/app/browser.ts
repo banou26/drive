@@ -1,6 +1,7 @@
 import type { Platform } from '../platform/port'
 import type { App } from './app'
 
+import { createIdbLocalHandles } from '../backends/local-handles'
 import { browserChannel, browserLocks } from '../library/browser'
 import { browserPresence } from '../transfer/browser'
 import { createIdbJobStore } from '../transfer/journal'
@@ -17,6 +18,7 @@ export const startApp = (platform: Platform): App => {
     locks: navigator.locks ? browserLocks : undefined,
     presence: browserPresence(),
     jobs: createIdbJobStore,
+    handles: createIdbLocalHandles,
   })
   const visible = () => document.visibilityState === 'visible'
   const sync = () => void app.sync().catch(() => {})

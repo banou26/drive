@@ -11,7 +11,8 @@ import { FKN_BACKEND } from '../domain/types'
 import { errorCode } from '../platform/port'
 import { transition } from './job'
 import { fileOf } from './journal'
-import { creation, planAdd } from './plan'
+import { creation, placeOfJob, planAdd } from './plan'
+import { targetsOf } from './policy'
 
 export type { Picked } from './plan'
 
@@ -43,7 +44,8 @@ export type Uploads = {
 
 export type UploadsOptions = {
   library: Library
-  backends: ReadonlyMap<string, Backend>
+  /** The backends the library's current view names. Uploads go to its primary. */
+  backends: () => ReadonlyMap<string, Backend>
   journal: JobStore
   tabId: string
   presence: Presence
@@ -76,7 +78,7 @@ export const createUploads = (options: UploadsOptions): Uploads => {
   const listeners = new Set<() => void>()
   const sources = new Map<Id, Blob>()
   const handles = new Map<Id, FileSystemFileHandle>()
-  const flights = new Map<Id, AbortController>()
+  const flights = new Map<Id, { abort: AbortController, backendId: string }>()
   const committing = new Set<Id>()
   let jobs: UploadJob[] = []
   let pause: Pause = null
@@ -152,16 +154,16 @@ export const createUploads = (options: UploadsOptions): Uploads => {
     if (latest?.phase === 'stored' && latest.stored) await commit({ ...latest, stored: latest.stored })
   }
 
-  const failed = (id: Id, error: unknown) => {
+  const failed = (id: Id, error: unknown, backendId: string) => {
     const code = errorCode(error) ?? 'unavailable'
-    if (!PAUSES.has(code)) return void apply(id, { type: 'failed', code })
+    if (backendId !== FKN_BACKEND || !PAUSES.has(code)) return void apply(id, { type: 'failed', code })
     apply(id, { type: 'held' })
     setPause(code as Exclude<Pause, null>)
   }
 
   const start = (job: UploadJob, source: Blob, backend: Backend) => {
     const abort = new AbortController()
-    flights.set(job.id, abort)
+    flights.set(job.id, { abort, backendId: backend.id })
     apply(job.id, { type: 'start' })
     const onProgress = (loaded: number) => {
       const before = find(job.id)
@@ -170,7 +172,7 @@ export const createUploads = (options: UploadsOptions): Uploads => {
       jobs = jobs.map(existing => (existing.id === job.id ? next : existing))
       progressTimer ??= schedule(publish, PROGRESS_MS)
     }
-    backend.put(source, { signal: abort.signal, onProgress }).then(
+    backend.put(source, { place: placeOfJob(library.view(), job), signal: abort.signal, onProgress }).then(
       stored => {
         flights.delete(job.id)
         if (abort.signal.aborted && !closed) void backend.remove(stored.replica).catch(() => {})
@@ -179,15 +181,14 @@ export const createUploads = (options: UploadsOptions): Uploads => {
       },
       (error: unknown) => {
         flights.delete(job.id)
-        if (!abort.signal.aborted && !closed) failed(job.id, error)
+        if (!abort.signal.aborted && !closed) failed(job.id, error, backend.id)
         pump()
       },
     )
   }
 
   const pump = () => {
-    const backend = backends.get(FKN_BACKEND)
-    while (!closed && backend && pause === null && flights.size < PARALLEL) {
+    while (!closed && pause === null && flights.size < PARALLEL) {
       const job = jobs.find(candidate => candidate.phase === 'queued' && !flights.has(candidate.id))
       if (!job) return
       const source = sources.get(job.id)
@@ -195,8 +196,10 @@ export const createUploads = (options: UploadsOptions): Uploads => {
         apply(job.id, { type: 'lost' })
         continue
       }
-      const quota = options.quota()
-      const flying = [...flights.keys()].reduce((sum, id) => sum + sealedSize(find(id)?.size ?? 0), 0)
+      const backend = backends().get(targetsOf(library.view())[0] ?? FKN_BACKEND)
+      if (!backend) return
+      const quota = backend.id === FKN_BACKEND ? options.quota() : null
+      const flying = [...flights].reduce((sum, [id, flight]) => sum + (flight.backendId === FKN_BACKEND ? sealedSize(find(id)?.size ?? 0) : 0), 0)
       if (quota && sealedSize(job.size) + flying > quota.remaining - RESERVE) return setPause('quota')
       start(job, source, backend)
     }
@@ -211,12 +214,12 @@ export const createUploads = (options: UploadsOptions): Uploads => {
   const cancel = (id: Id) => {
     const job = find(id)
     if (!job || !apply(id, { type: 'cancel' })) return
-    flights.get(id)?.abort()
+    flights.get(id)?.abort.abort()
     sources.delete(id)
     handles.delete(id)
     const stored = job.phase === 'stored' ? job.stored : null
     if (stored) {
-      const remove = () => backends.get(stored.replica.backendId)?.remove(stored.replica).catch(() => {})
+      const remove = () => backends().get(stored.replica.backendId)?.remove(stored.replica).catch(() => {})
       // Its creation batch is already queued, so the bytes go only once a later batch deleting the file is stored.
       if (committing.has(id)) {
         void library.commit([
@@ -301,7 +304,7 @@ export const createUploads = (options: UploadsOptions): Uploads => {
     recover,
     close: () => {
       closed = true
-      for (const abort of flights.values()) abort.abort()
+      for (const flight of flights.values()) flight.abort.abort()
       rateTimer?.()
       progressTimer?.()
       listeners.clear()

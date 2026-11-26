@@ -2,6 +2,7 @@ import type { Draft } from '../../src/domain/ops'
 import type { Id, LibraryView } from '../../src/domain/types'
 import type { Channel, Library, LibraryOptions } from '../../src/library/library'
 import type { Platform } from '../../src/platform/port'
+import type { FakeServerOptions } from '../fake/server'
 
 import { afterEach } from 'vite-plus/test'
 
@@ -22,8 +23,8 @@ afterEach(() => {
 })
 
 /** One fake server, and devices and libraries on it that all read its clock. */
-export const world = () => {
-  const server = createFakeServer()
+export const world = (options: FakeServerOptions = {}) => {
+  const server = createFakeServer(options)
   const device = (account: string | null = ACCOUNT, locked = false) => createFakePlatform(server, { account, locked })
   const open = (files: Files, options: Partial<LibraryOptions> = {}) => {
     const library = createLibrary({ files, now: server.time, flushDelay: 0, ...options })

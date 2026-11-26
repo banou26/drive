@@ -1,0 +1,195 @@
+// The reconciler makes copies nobody asked for by name, so it must never copy what is gone, never lose a working copy,
+// and never hammer a storage that refuses it.
+import type { Backend } from '../../src/backends/port'
+
+import { describe, expect, test } from 'vite-plus/test'
+
+import { FKN_BACKEND } from '../../src/domain/types'
+import { platformError } from '../../src/platform/port'
+import { purge } from '../../src/transfer/purge'
+import { ACCOUNT } from '../library/helpers'
+import { dav, pathsOf, replicaOn, storageWorld } from './storage-rig'
+
+describe('copies to the targets', () => {
+  test('a mirror switched on gets every live content and present reaches wanted', async () => {
+    const w = storageWorld()
+    const d = await w.device()
+    await d.addFile('f1', 'a.txt', 'one', [FKN_BACKEND])
+    await d.addFile('f2', 'b.txt', 'two', [FKN_BACKEND])
+    const mirror = await d.storage.add(dav('Mirror', true))
+    expect(d.reconciler().view().backends.has(mirror)).toBe(false)
+    await d.storage.setMirror(mirror, true)
+    expect(d.reconciler().view().backends.get(mirror)).toEqual({ wanted: 2, present: 0, misplaced: 0, error: null })
+    await d.pass()
+    expect(d.reconciler().view().backends.get(mirror)).toEqual({ wanted: 2, present: 2, misplaced: 0, error: null })
+    expect(pathsOf(w.storeOf(mirror))).toHaveLength(2)
+    expect(replicaOn(d.library, 'c-f1', mirror)?.locator).toMatch(/^objects\//)
+  })
+
+  test('the FKN mirror copies from an added primary, and FKN alone then reads it', async () => {
+    const w = storageWorld()
+    const d = await w.device()
+    const primary = await d.storage.add(dav('Box', true))
+    await d.storage.setPrimary(primary)
+    await d.addFile('f1', 'a.txt', 'kept on the box', [primary])
+    expect(w.server.objectUrls(ACCOUNT)).toEqual([])
+    await d.storage.setFknMirror(true)
+    await d.pass()
+    expect(w.server.objectUrls(ACCOUNT)).toHaveLength(1)
+    d.wraps.set(primary, backend => ({ ...backend, open: () => Promise.reject(platformError('unavailable', 'off')) }))
+    expect(await d.read('a.txt')).toBe('kept on the box')
+  })
+
+  test('a trashed content gets no copy', async () => {
+    const w = storageWorld()
+    const d = await w.device()
+    await d.addFile('f1', 'a.txt', 'one', [FKN_BACKEND])
+    await d.library.commit([{ e: 'file', id: 'f1', g: 'trash', v: 5 }])
+    const mirror = await d.storage.add(dav('Mirror', true, true))
+    await d.pass()
+    expect(replicaOn(d.library, 'c-f1', mirror)).toBeUndefined()
+    expect(pathsOf(w.storeOf(mirror))).toEqual([])
+    expect(d.reconciler().view().backends.get(mirror)).toEqual({ wanted: 0, present: 0, misplaced: 0, error: null })
+  })
+
+  test.for(['deleted', 'trashed', 'on a storage removed'] as const)('a content %s while its copy is made leaves no replica and the copy is removed', async which => {
+    const w = storageWorld()
+    const d = await w.device()
+    await d.addFile('f1', 'a.txt', 'one', [FKN_BACKEND])
+    const mirror = await d.storage.add(dav('Mirror', true, true))
+    let arrive = () => {}
+    let release = () => {}
+    const arrived = new Promise<void>(resolve => {
+      arrive = resolve
+    })
+    const released = new Promise<void>(resolve => {
+      release = resolve
+    })
+    d.wraps.set(mirror, backend => ({
+      ...backend,
+      put: async (data, options) => {
+        const stored = await backend.put(data, options)
+        arrive()
+        await released
+        return stored
+      },
+    }))
+    d.reconciler().kick()
+    const passing = d.fire(2_000)
+    await arrived
+    expect(pathsOf(w.storeOf(mirror))).toHaveLength(1)
+    if (which === 'deleted') await purge(d.parts, ['f1'])
+    else if (which === 'trashed') await d.library.commit([{ e: 'file', id: 'f1', g: 'trash', v: 5 }])
+    else await d.storage.remove(mirror)
+    release()
+    await passing
+    expect(replicaOn(d.library, 'c-f1', mirror)).toBeUndefined()
+    expect(pathsOf(w.storeOf(mirror))).toEqual([])
+  })
+})
+
+describe('kicks', () => {
+  test('kicks that keep coming do not push the pass further away', async () => {
+    const w = storageWorld()
+    const d = await w.device()
+    d.reconciler().kick()
+    d.reconciler().kick()
+    d.reconciler().kick()
+    expect(d.timers.filter(timer => timer.live && timer.ms === 2_000)).toHaveLength(1)
+    expect(d.timers.filter(timer => timer.ms === 2_000)).toHaveLength(1)
+    await d.fire(2_000)
+    d.reconciler().kick()
+    expect(d.timers.filter(timer => timer.live && timer.ms === 2_000)).toHaveLength(1)
+  })
+})
+
+describe('reads', () => {
+  test('a lost FKN object falls over to the mirror, which goes first for the next 60 s', async () => {
+    const w = storageWorld()
+    const d = await w.device()
+    const mirror = await d.storage.add(dav('Mirror', true, true))
+    await d.addFile('f1', 'a.txt', 'safe twice', [FKN_BACKEND, mirror])
+    let fknOpens = 0
+    d.wraps.set(FKN_BACKEND, backend => ({
+      ...backend,
+      open: (...args: Parameters<Backend['open']>) => {
+        fknOpens++
+        return backend.open(...args)
+      },
+    }))
+    w.server.state.objects.delete(replicaOn(d.library, 'c-f1', FKN_BACKEND)!.locator)
+    expect(await d.read('a.txt')).toBe('safe twice')
+    expect(fknOpens).toBe(1)
+    await w.server.advance(59_999)
+    expect(await d.read('a.txt')).toBe('safe twice')
+    expect(fknOpens).toBe(1)
+    await w.server.advance(1)
+    expect(await d.read('a.txt')).toBe('safe twice')
+    expect(fknOpens).toBe(2)
+  })
+})
+
+describe('failures', () => {
+  test('a failing backend backs off, reports its error, and recovers', async () => {
+    const w = storageWorld()
+    const d = await w.device()
+    await d.addFile('f1', 'a.txt', 'one', [FKN_BACKEND])
+    const mirror = await d.storage.add(dav('Mirror', true, true))
+    let puts = 0
+    d.wraps.set(mirror, backend => ({
+      ...backend,
+      put: (...args: Parameters<Backend['put']>) => {
+        puts++
+        return backend.put(...args)
+      },
+    }))
+    w.storeOf(mirror).state.fail = 'unavailable'
+    await d.pass()
+    expect(puts).toBe(1)
+    expect(d.reconciler().view().backends.get(mirror)).toEqual({ wanted: 1, present: 0, misplaced: 0, error: 'unavailable' })
+    await d.pass()
+    expect(puts).toBe(1)
+    expect(d.timers.filter(timer => timer.live).map(timer => timer.ms)).toEqual([60_000])
+    w.storeOf(mirror).state.fail = null
+    await w.server.advance(60_000)
+    await d.fire(60_000)
+    expect(puts).toBe(1)
+    expect(d.timers.filter(timer => timer.live).map(timer => timer.ms)).toEqual([240_000])
+    await w.server.advance(240_000)
+    await d.fire(240_000)
+    expect(puts).toBe(2)
+    expect(d.reconciler().view().backends.get(mirror)).toEqual({ wanted: 1, present: 1, misplaced: 0, error: null })
+  })
+
+  test('a second failure of the same copy waits twice as long', async () => {
+    const w = storageWorld()
+    const d = await w.device()
+    await d.addFile('f1', 'a.txt', 'one', [FKN_BACKEND])
+    const mirror = await d.storage.add(dav('Mirror', true, true))
+    d.wraps.set(mirror, backend => ({ ...backend, put: () => Promise.reject(platformError('invalid', 'no')) }))
+    await d.pass()
+    expect(d.timers.filter(timer => timer.live).map(timer => timer.ms)).toEqual([300_000])
+    await w.server.advance(300_000)
+    await d.fire(300_000)
+    expect(d.timers.filter(timer => timer.live).map(timer => timer.ms)).toEqual([600_000])
+    expect(d.reconciler().view().backends.get(mirror)?.error).toBe(null)
+  })
+
+  test('nothing happens while another context holds the lock', async () => {
+    const w = storageWorld()
+    const names: string[] = []
+    const d = await w.device({
+      locks: {
+        tryRun: async name => {
+          names.push(name)
+          return null
+        },
+      },
+    })
+    await d.addFile('f1', 'a.txt', 'one', [FKN_BACKEND])
+    const mirror = await d.storage.add(dav('Mirror', true, true))
+    await d.pass()
+    expect(names).toEqual([`drive:reconcile:${d.library.libraryId()}`])
+    expect(pathsOf(w.storeOf(mirror))).toEqual([])
+  })
+})

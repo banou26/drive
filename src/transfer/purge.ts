@@ -7,7 +7,8 @@ import { expiredTrash, subtreeOf } from '../domain/tree'
 import { isFile } from '../domain/types'
 import { pool } from '../library/sync'
 
-export type Parts = { library: Library, backends: ReadonlyMap<string, Backend> }
+/** The library and the backends its current view names. */
+export type Parts = { library: Library, backends: () => ReadonlyMap<string, Backend> }
 
 const REMOVERS = 5
 
@@ -32,7 +33,8 @@ export const purge = async ({ library, backends }: Parts, ids: readonly Id[]): P
   if (drafts.length === 0) return
   const replicas = [...contents].flatMap(id => view.contents.get(id)?.replicas ?? [])
   await library.commit(drafts)
-  await pool(replicas, REMOVERS, replica => backends.get(replica.backendId)?.remove(replica).catch(() => {}) ?? Promise.resolve())
+  const stores = backends()
+  await pool(replicas, REMOVERS, replica => stores.get(replica.backendId)?.remove(replica).catch(() => {}) ?? Promise.resolve())
 }
 
 /** Purges what has sat in the trash for the whole retention period. */

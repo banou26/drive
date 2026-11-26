@@ -99,7 +99,7 @@ export const rig = async (options: {
   const start = (extra: Partial<UploadsOptions> = {}) => {
     const uploads = createUploads({
       library,
-      backends,
+      backends: () => backends,
       journal,
       tabId: options.tabId ?? 'tab-a',
       presence: options.presence ?? nobody,

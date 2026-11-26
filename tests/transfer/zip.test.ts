@@ -151,7 +151,7 @@ const library = async () => {
   const save = async (name: string, source: DownloadSource) => {
     saved.push({ name, source })
   }
-  return { parts: { library: lib, backends, save }, saved }
+  return { parts: { library: lib, backends: () => backends, save }, saved }
 }
 
 describe('downloading a selection', () => {

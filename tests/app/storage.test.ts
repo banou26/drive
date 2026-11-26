@@ -1,0 +1,149 @@
+// Removing a storage or emptying one cannot be undone, so each command refuses whenever it would leave a file with no
+// copy, or a share link with nothing behind it.
+import type { Draft } from '../../src/domain/ops'
+import type { Library } from '../../src/library/library'
+
+import { describe, expect, test } from 'vite-plus/test'
+
+import { createStorage } from '../../src/app/storage'
+import { createMemoryLocalHandles } from '../../src/backends/local-handles'
+import { FKN_BACKEND } from '../../src/domain/types'
+import { ACCOUNT, KEY } from '../library/helpers'
+import { dav, pathsOf, replicaOn, storageWorld } from '../transfer/storage-rig'
+
+const setup = async () => {
+  const w = storageWorld()
+  const d = await w.device()
+  return { w, d }
+}
+
+describe('settings', () => {
+  test('a storage keeps its kind and its mode, and a gone one is refused', async () => {
+    const { d } = await setup()
+    const id = await d.storage.add(dav('Box', true))
+    await expect(d.storage.update(id, dav('Box', false))).rejects.toThrow('keeps its kind and its mode')
+    await expect(d.storage.update(id, { kind: 'local', name: 'Box', encrypted: true, mirror: false })).rejects.toThrow('keeps its kind and its mode')
+    await expect(d.storage.update('gone', dav('Box', true))).rejects.toThrow('gone')
+    await expect(d.storage.setPrimary('gone')).rejects.toThrow('gone')
+    await expect(d.storage.setMirror('gone', true)).rejects.toThrow('gone')
+    await d.storage.update(id, dav('Renamed', true))
+    await d.storage.setMirror(id, true)
+    expect(d.library.view().backends.get(id)).toMatchObject({ name: 'Renamed', mirror: true, encrypted: true })
+    await d.storage.setPrimary(id)
+    await d.storage.setFknMirror(true)
+    expect(d.library.view().storage).toEqual({ primary: id, fknMirror: true })
+  })
+})
+
+describe('remove', () => {
+  test('refuses the primary', async () => {
+    const { d } = await setup()
+    const id = await d.storage.add(dav('Box', true))
+    await d.storage.setPrimary(id)
+    await expect(d.storage.remove(id)).rejects.toThrow('default storage')
+  })
+
+  test('refuses while live contents have their only copy there, and says how many', async () => {
+    const { d } = await setup()
+    const id = await d.storage.add(dav('Box', true))
+    await d.addFile('f1', 'a.txt', 'one', [id])
+    await d.addFile('f2', 'b.txt', 'two', [id])
+    await d.addFile('f3', 'c.txt', 'three', [id, FKN_BACKEND])
+    await d.addFile('f4', 'd.txt', 'four', [id])
+    await d.library.commit([{ e: 'file', id: 'f4', g: 'trash', v: 5 }])
+    await expect(d.storage.remove(id)).rejects.toMatchObject({ count: 2 })
+    expect(d.library.view().backends.has(id)).toBe(true)
+  })
+
+  test('forgets the storage and its copies in one commit and leaves the remote objects', async () => {
+    const { w, d } = await setup()
+    const id = await d.storage.add(dav('Box', true))
+    await d.addFile('f1', 'a.txt', 'one', [id, FKN_BACKEND])
+    await d.addFile('f2', 'b.txt', 'two', [id])
+    await d.library.commit([{ e: 'file', id: 'f2', g: 'trash', v: 5 }])
+    const before = pathsOf(w.storeOf(id))
+    await d.storage.remove(id)
+    expect(d.library.view().backends.has(id)).toBe(false)
+    expect(replicaOn(d.library, 'c-f1', id)).toBeUndefined()
+    expect(replicaOn(d.library, 'c-f2', id)).toBeUndefined()
+    expect(pathsOf(w.storeOf(id))).toEqual(before)
+    expect(before).toHaveLength(2)
+    expect(await d.read('a.txt')).toBe('one')
+  })
+})
+
+describe('evacuate', () => {
+  test('refuses a target of the settings', async () => {
+    const { d } = await setup()
+    const mirror = await d.storage.add(dav('Mirror', true, true))
+    await expect(d.storage.evacuate(FKN_BACKEND)).rejects.toThrow('still in use')
+    await expect(d.storage.evacuate(mirror)).rejects.toThrow('still in use')
+  })
+
+  test('drops FKN copies held elsewhere, keeps sole copies and the copies share links point at', async () => {
+    const { w, d } = await setup()
+    const primary = await d.storage.add(dav('Box', true))
+    await d.addFile('f1', 'a.txt', 'both', [FKN_BACKEND, primary])
+    await d.addFile('f2', 'b.txt', 'fkn only', [FKN_BACKEND])
+    await d.addFile('f3', 'c.txt', 'shared', [FKN_BACKEND, primary])
+    await d.library.commit([{ e: 'file', id: 'f3', g: 'share', v: 1 }])
+    await d.storage.setPrimary(primary)
+    const dropped = replicaOn(d.library, 'c-f1', FKN_BACKEND)!.locator
+    expect(await d.storage.evacuate(FKN_BACKEND)).toEqual({ removed: 1, kept: 2 })
+    expect(replicaOn(d.library, 'c-f1', FKN_BACKEND)).toBeUndefined()
+    expect(replicaOn(d.library, 'c-f2', FKN_BACKEND)).toBeDefined()
+    expect(replicaOn(d.library, 'c-f3', FKN_BACKEND)).toBeDefined()
+    expect(w.server.objectUrls(ACCOUNT)).not.toContain(dropped)
+    expect(w.server.objectUrls(ACCOUNT)).toHaveLength(2)
+    expect(await d.read('a.txt')).toBe('both')
+  })
+
+  test('commits at most 200 drops at once', async () => {
+    const { d } = await setup()
+    const other = await d.storage.add(dav('Other', true))
+    const drafts: Draft[] = Array.from({ length: 201 }, (_, index): Draft[] => [
+      { e: 'content', id: `c${index}`, g: 'blob', v: { size: 1, mime: 'text/plain', key: KEY } },
+      { e: 'content', id: `c${index}`, g: 'replica', k: FKN_BACKEND, v: { locator: `https://cdn.fkn.app/${index}`, encrypted: true, storedSize: 1 } },
+      { e: 'content', id: `c${index}`, g: 'replica', k: other, v: { locator: `objects/${index}`, encrypted: true, storedSize: 1 } },
+    ]).flat()
+    await d.library.commit(drafts)
+    const sizes: number[] = []
+    const library: Library = { ...d.library, commit: batch => {
+      sizes.push(batch.length)
+      return d.library.commit(batch)
+    } }
+    const storage = createStorage({ library, backends: d.backends }, { relay: d.platform.relay, handles: createMemoryLocalHandles() })
+    expect(await storage.evacuate(other)).toEqual({ removed: 201, kept: 0 })
+    expect(sizes).toEqual([200, 1])
+    expect([...d.library.view().contents.values()].every(content => content.replicas.length === 1)).toBe(true)
+  })
+})
+
+describe('local folders', () => {
+  test('a folder is chosen, then allowed, before the storage is ready, and each step asks for a pass', async () => {
+    const { d } = await setup()
+    const handles = createMemoryLocalHandles()
+    let changed = 0
+    const storage = createStorage(d.parts, { relay: d.platform.relay, handles, changed: () => void changed++ })
+    const id = await storage.add({ kind: 'local', name: 'Disk', encrypted: false, mirror: false })
+    const box = await storage.add(dav('Box', true))
+    expect(await storage.status(box)).toBe('ready')
+    expect(await storage.status(id)).toBe('needs-folder')
+    expect(await storage.test({ id, kind: 'local', name: 'Disk', encrypted: false, mirror: false })).toEqual({ ok: false, reason: 'denied' })
+    let state: PermissionState = 'prompt'
+    const handle = {
+      kind: 'directory',
+      queryPermission: async () => state,
+      requestPermission: async () => {
+        state = 'granted'
+        return state
+      },
+    } as unknown as FileSystemDirectoryHandle
+    await storage.linkFolder(id, handle)
+    expect(changed).toBe(1)
+    expect(await storage.status(id)).toBe('needs-permission')
+    expect(await storage.allow(id)).toBe(true)
+    expect(changed).toBe(2)
+    expect(await storage.status(id)).toBe('ready')
+  })
+})

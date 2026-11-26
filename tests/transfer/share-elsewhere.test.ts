@@ -1,0 +1,71 @@
+// A share link reaches only an FKN copy, so sharing a file kept elsewhere makes one first, and ending the link drops a
+// copy the settings never asked FKN to keep.
+import { afterEach, describe, expect, test, vi } from 'vite-plus/test'
+
+import { createActions } from '../../src/app/actions'
+import { parseShare } from '../../src/domain/share-codec'
+import { FKN_BACKEND, isFile } from '../../src/domain/types'
+import { prepareShare, stopSharing } from '../../src/transfer/reshare'
+import { linkOf } from '../../src/ui/sharing/share-link'
+import { createFakePlatform } from '../fake/platform'
+import { ACCOUNT } from '../library/helpers'
+import { dav, replicaOn, storageWorld } from './storage-rig'
+
+afterEach(() => {
+  vi.unstubAllGlobals()
+})
+
+const setup = async (fknMirror: boolean) => {
+  const w = storageWorld()
+  const d = await w.device()
+  const primary = await d.storage.add(dav('Box', true))
+  await d.storage.setPrimary(primary)
+  await d.storage.setFknMirror(fknMirror)
+  await d.addFile('f1', 'a.txt', 'shared bytes', [primary])
+  const share = async () => {
+    await prepareShare(d.parts, 'f1', d.health)
+    await createActions(d.library, { now: w.server.time }).share('f1')
+  }
+  const sharedAt = () => {
+    const node = d.library.view().nodes.get('f1')
+    return node && isFile(node) ? node.sharedAt : undefined
+  }
+  return { w, d, primary, share, sharedAt }
+}
+
+describe('sharing a file kept elsewhere', () => {
+  test('makes the FKN copy first, and the link opens with no account', async () => {
+    const { w, d, share, sharedAt } = await setup(false)
+    expect(replicaOn(d.library, 'c-f1', FKN_BACKEND)).toBeUndefined()
+    await share()
+    expect(sharedAt()).not.toBe(null)
+    vi.stubGlobal('location', { origin: 'https://drive.example' })
+    const url = new URL(linkOf(d.library.view(), 'f1')!)
+    const link = parseShare(url.pathname, url.hash)!
+    const blob = await createFakePlatform(w.server, { account: null }).objects.get(link.locator, link.key)
+    expect(await new Response(blob.stream()).text()).toBe('shared bytes')
+  })
+
+  test('ending the link drops the FKN copy without storing it again when FKN is not a target', async () => {
+    const { w, d, share, sharedAt } = await setup(false)
+    await share()
+    expect(w.server.objectUrls(ACCOUNT)).toHaveLength(1)
+    await stopSharing(d.parts, 'f1')
+    expect(sharedAt()).toBe(null)
+    expect(replicaOn(d.library, 'c-f1', FKN_BACKEND)).toBeUndefined()
+    expect(w.server.objectUrls(ACCOUNT)).toEqual([])
+    expect(await d.read('a.txt')).toBe('shared bytes')
+  })
+
+  test('ending the link stores the FKN copy again under a key of its own when FKN mirrors', async () => {
+    const { w, d, share, sharedAt } = await setup(true)
+    await share()
+    const old = replicaOn(d.library, 'c-f1', FKN_BACKEND)!
+    await stopSharing(d.parts, 'f1')
+    const now = replicaOn(d.library, 'c-f1', FKN_BACKEND)!
+    expect(sharedAt()).toBe(null)
+    expect(now.locator).not.toBe(old.locator)
+    expect(now.key).toMatch(/^[A-Za-z0-9_-]{43}$/)
+    expect(w.server.objectUrls(ACCOUNT)).toEqual([now.locator])
+  })
+})

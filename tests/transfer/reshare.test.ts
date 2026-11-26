@@ -44,7 +44,7 @@ const setup = async () => {
     writes,
     library,
     backends,
-    parts: { library, backends },
+    parts: { library, backends: () => backends },
     old: { locator: replica.locator, key },
     content,
     sharedAt: () => {
@@ -107,7 +107,7 @@ describe('stopSharing', () => {
     const writes = gate(rig.platform.files, 'write', path => path.startsWith('v2/log/'))
     const library = rig.open(writes.files)
     await library.sync()
-    const stopping = stopSharing({ library, backends: rig.backends }, 'f1')
+    const stopping = stopSharing({ library, backends: () => rig.backends }, 'f1')
     await writes.arrived
     expect(rig.server.state.objects.has(rig.old.locator)).toBe(true)
     expect(rig.objects()).toHaveLength(2)

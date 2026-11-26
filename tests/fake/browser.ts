@@ -91,7 +91,7 @@ const openNamed = async (name: string): Promise<string> => {
   const node = [...view?.nodes.values() ?? []].find(each => isFile(each) && each.name === name)
   const content = node && isFile(node) ? view?.contents.get(node.contentId) : undefined
   if (!session || !content) throw new Error(`No file named ${name}`)
-  const source = await openContent(session.backends, content)
+  const source = await openContent(session.backends(), content)
   const head = new Uint8Array(await new Response(source.read(0, Math.min(SNIFF_BYTES, source.size))).arrayBuffer())
   const kind = kindOf(name, source.size, head)
   if (!('mime' in kind)) throw new Error(`${name} is not shown inline`)

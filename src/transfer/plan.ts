@@ -1,9 +1,9 @@
-import type { Stored } from '../backends/port'
+import type { Place, Stored } from '../backends/port'
 import type { Draft } from '../domain/ops'
 import type { Id, LibraryView } from '../domain/types'
 import type { UploadJob } from './job'
 
-import { childrenOf, isTrashed } from '../domain/tree'
+import { childrenOf, isTrashed, pathOf } from '../domain/tree'
 import { isFile } from '../domain/types'
 
 /** A file the person picked or dropped. `path` names the folders under the target that hold it, outermost first. */
@@ -74,6 +74,12 @@ export type Committable = UploadJob & { stored: Stored }
 const liveFolder = (view: LibraryView, id: Id) => {
   const node = view.nodes.get(id)
   return node !== undefined && !isFile(node) && !isTrashed(view, id)
+}
+
+/** Where a job's file lands on storage that keeps readable names: under its folder, or the root when that is gone. */
+export const placeOfJob = (view: LibraryView, job: UploadJob): Place => {
+  const folders = job.parentId !== null && liveFolder(view, job.parentId) ? pathOf(view, job.parentId).map(node => node.name) : []
+  return { path: [...folders, job.name].join('/'), tag: job.nodeId.slice(0, 8) }
 }
 
 /** The batch that makes an uploaded file visible. Its ids were fixed at add, so committing it again changes nothing. */
