@@ -1,55 +1,33 @@
 // The test build boots on the fake under the built Content Security Policy, with the service worker in control.
-import type { Page } from '@playwright/test'
-
-import { expect, test } from '@playwright/test'
-
-const within = <T>(promise: Promise<T>, label: string, ms = 10_000): Promise<T> =>
-  Promise.race([
-    promise,
-    new Promise<never>((_, reject) => setTimeout(() => reject(new Error(`${label} took over ${ms} ms`)), ms)),
-  ])
-
-const watch = async (page: Page) => {
-  const consoleErrors: string[] = []
-  page.on('console', message => {
-    if (message.type() === 'error') consoleErrors.push(message.text())
-  })
-  page.on('pageerror', error => consoleErrors.push(error.message))
-  await page.addInitScript(() => {
-    const seen: string[] = []
-    Object.assign(window, { __violations: seen })
-    document.addEventListener('securitypolicyviolation', event => seen.push(event.violatedDirective))
-  })
-  return consoleErrors
-}
-
-const violations = (page: Page) =>
-  within(page.evaluate(() => (window as unknown as { __violations: string[] }).__violations), 'read violations')
-
-const boot = async (page: Page) => {
-  await page.goto('/', { timeout: 15_000 })
-  await page.waitForFunction(() => navigator.serviceWorker.controller !== null, null, { timeout: 15_000 })
-}
+import { boot, expect, fake, shell, test, within } from './fixture'
 
 test('boots signed in on the fake with no policy violation and no console error', async ({ page }) => {
-  const consoleErrors = await watch(page)
-  await boot(page)
-  await expect(page.getByText('tester')).toBeVisible({ timeout: 10_000 })
-  await expect(page.getByRole('button', { name: 'Sign out' })).toBeVisible({ timeout: 10_000 })
-  expect(await violations(page)).toEqual([])
-  expect(consoleErrors).toEqual([])
+  await shell(page)
+  await page.getByRole('button', { name: 'tester' }).click()
+  await expect(page.getByRole('menuitem', { name: 'Sign out' })).toBeVisible()
 })
 
-test('an injected inline script does not run and raises a policy violation', async ({ page }) => {
-  await watch(page)
+test('an injected inline script does not run and the fixture sees the violation', async ({ page, problems }) => {
   await boot(page)
   await within(page.evaluate(() => {
     const script = document.createElement('script')
     script.textContent = 'window.__inlineRan = true'
     document.body.appendChild(script)
   }), 'inject script')
-  await expect.poll(() => violations(page), { timeout: 10_000 }).toContain('script-src-elem')
+  await expect.poll(() => problems.join('\n'), { timeout: 10_000 }).toContain('policy: script-src-elem')
   expect(await within(page.evaluate(() => '__inlineRan' in window), 'read flag')).toBe(false)
+  problems.length = 0
+})
+
+test('an image from another origin raises a violation the fixture sees', async ({ page, problems }) => {
+  await shell(page)
+  await within(page.evaluate(() => {
+    const image = document.createElement('img')
+    image.src = 'https://example.com/pixel.png'
+    document.body.appendChild(image)
+  }), 'inject image')
+  await expect.poll(() => problems.join('\n'), { timeout: 10_000 }).toContain('policy: img-src https://example.com/pixel.png')
+  problems.length = 0
 })
 
 test('the service worker controls the page and /sw.js is never cached', async ({ page }) => {
@@ -60,19 +38,19 @@ test('the service worker controls the page and /sw.js is never cached', async ({
   expect(response.headers()['cache-control']).toBe('no-store')
 })
 
-test('the worker answers 404 under /__media/ and /__dl/', async ({ page }) => {
+test('the worker answers 404 under /__media/ and /__dl/', async ({ page, problems }) => {
   await boot(page)
   const status = (path: string) => within(page.evaluate(async url => (await fetch(url)).status, path), `fetch ${path}`)
   expect(await status('/__media/x')).toBe(404)
   expect(await status('/__dl/x')).toBe(404)
   expect((await page.request.get('/__media/x', { timeout: 10_000 })).status()).toBe(200)
+  expect(problems).toEqual(Array(2).fill('console: Failed to load resource: the server responded with a status of 404 ()'))
+  problems.length = 0
 })
 
 test('signing out on the fake shows Sign in', async ({ page }) => {
-  await boot(page)
-  await expect(page.getByText('tester')).toBeVisible({ timeout: 10_000 })
-  await within(page.evaluate(() =>
-    (globalThis as unknown as { __driveFake: { signOut: () => Promise<void> } }).__driveFake.signOut()), 'sign out')
-  await expect(page.getByRole('button', { name: 'Sign in' })).toBeVisible({ timeout: 10_000 })
-  await expect(page.getByText('tester')).toBeHidden({ timeout: 10_000 })
+  await shell(page)
+  await fake(page, 'signOut')
+  await expect(page.getByRole('button', { name: 'Sign in' })).toBeVisible()
+  await expect(page.getByRole('button', { name: 'tester' })).toBeHidden()
 })

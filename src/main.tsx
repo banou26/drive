@@ -3,8 +3,9 @@ import { createRoot } from 'react-dom/client'
 
 import { startApp } from './app/browser'
 import { loadPlatform } from './platform'
-import App from './ui/app'
-import { globalThemeCss } from './ui/theme'
+import { AppContext } from './ui/context'
+import Root from './ui/root'
+import { applyTheme, getThemePref, globalThemeCss } from './ui/theme'
 
 window.addEventListener('vite:preloadError', () => window.location.reload())
 
@@ -12,16 +13,18 @@ if ('serviceWorker' in navigator) {
   navigator.serviceWorker.register('/sw.js', { updateViaCache: 'none' }).catch(() => {})
 }
 
+applyTheme(getThemePref())
+
 const start = async () => {
   const app = startApp(await loadPlatform())
   const root = document.createElement('div')
   root.id = 'drive-root'
   document.body.appendChild(root)
   createRoot(root).render(
-    <>
+    <AppContext.Provider value={app}>
       <Global styles={globalThemeCss} />
-      <App app={app} />
-    </>,
+      <Root />
+    </AppContext.Provider>,
   )
 }
 

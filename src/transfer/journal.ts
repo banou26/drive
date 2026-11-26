@@ -42,12 +42,13 @@ const done = (transaction: IDBTransaction): Promise<void> =>
  * The IndexedDB database `drive:<libraryId>`, the only state Drive keeps on the device. It holds file names, which the
  * privacy page names. Falls back to memory when there is no IndexedDB or the database cannot be opened.
  */
-export const createIdbJobStore = (libraryId: string): JobStore => {
+export const createIdbJobStore = (libraryId: string, factory: IDBFactory | undefined = globalThis.indexedDB): JobStore => {
   let opened: Promise<IDBDatabase | null> | null = null
   const fallback = createMemoryJobStore()
   const db = () => {
     opened ??= (async () => {
-      const req = globalThis.indexedDB.open(`drive:${libraryId}`, 1)
+      if (!factory) return null
+      const req = factory.open(`drive:${libraryId}`, 1)
       req.onupgradeneeded = () => req.result.createObjectStore(STORE)
       return request(req)
     })().catch(() => null)
@@ -68,7 +69,13 @@ export const createIdbJobStore = (libraryId: string): JobStore => {
       return request(database.transaction(STORE, 'readonly').objectStore(STORE).getAll() as IDBRequest<StoredJob[]>)
     },
     put: async stored => {
-      if (!await write(store => store.put(stored, stored.job.id))) await fallback.put(stored)
+      const keep = (value: StoredJob) => write(store => store.put(value, value.job.id))
+      // A handle the browser cannot store throws on clone; the job is still worth keeping without it.
+      const kept = await keep(stored).catch((error: unknown) => {
+        if (!stored.handle) throw error
+        return keep({ job: stored.job })
+      })
+      if (!kept) await fallback.put(stored)
     },
     remove: async id => {
       if (!await write(store => store.delete(id))) await fallback.remove(id)

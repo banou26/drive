@@ -1,0 +1,115 @@
+import type { KeyboardEvent, ReactNode } from 'react'
+
+import { css } from '@emotion/react'
+import { useEffect, useId, useLayoutEffect, useRef } from 'react'
+import { createPortal } from 'react-dom'
+
+const style = css`
+  width: min(400px, calc(100vw - 32px));
+  max-height: calc(100vh - 64px);
+  padding: 20px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--elevated);
+  color: var(--text);
+  box-shadow: var(--shadow);
+
+  &::backdrop {
+    background: color-mix(in srgb, var(--bg) 60%, transparent);
+  }
+
+  h2 {
+    margin: 0 0 16px;
+    font-size: 16px;
+    font-weight: 600;
+  }
+`
+
+export const dialogActions = css`
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 20px;
+`
+
+export const dialogField = css`
+  width: 100%;
+  height: 36px;
+  padding: 0 10px;
+  border: 1px solid var(--border-ctrl);
+  border-radius: 6px;
+  background: var(--bg);
+  font-size: 14px;
+`
+
+export const dialogError = css`
+  margin: 8px 0 0;
+  color: var(--danger);
+  font-size: 13px;
+`
+
+const FOCUSABLE = 'button:not(:disabled), input:not(:disabled), a[href], [tabindex]:not([tabindex="-1"])'
+
+type Props = { title: string, onClose: () => void, onOpen?: (dialog: HTMLDialogElement) => void, children: ReactNode }
+
+/** A modal over the native `<dialog>`: Escape closes it, Tab stays inside, and focus goes back to the opener. */
+const Dialog = ({ title, onClose, onOpen, children }: Props) => {
+  const ref = useRef<HTMLDialogElement>(null)
+  const titleId = useId()
+  const closing = useRef(false)
+  const close = useRef(onClose)
+  const opened = useRef(onOpen)
+  useEffect(() => {
+    close.current = onClose
+  })
+
+  useLayoutEffect(() => {
+    const dialog = ref.current
+    if (!dialog) return
+    const opener = document.activeElement instanceof HTMLElement ? document.activeElement : null
+    dialog.showModal()
+    opened.current?.(dialog)
+    return () => {
+      closing.current = true
+      dialog.close()
+      if (opener?.isConnected) opener.focus()
+    }
+  }, [])
+
+  const trap = (event: KeyboardEvent<HTMLDialogElement>) => {
+    if (event.key !== 'Tab' || !ref.current) return
+    const focusable = [...ref.current.querySelectorAll<HTMLElement>(FOCUSABLE)]
+    const first = focusable[0]
+    const last = focusable.at(-1)
+    if (!first || !last) return
+    if (event.shiftKey && document.activeElement === first) {
+      event.preventDefault()
+      last.focus()
+    } else if (!event.shiftKey && document.activeElement === last) {
+      event.preventDefault()
+      first.focus()
+    }
+  }
+
+  return createPortal(
+    <dialog
+      ref={ref}
+      css={style}
+      aria-labelledby={titleId}
+      onKeyDown={trap}
+      onCancel={event => {
+        event.preventDefault()
+        close.current()
+      }}
+      onClose={() => {
+        if (!closing.current) close.current()
+      }}
+    >
+      <h2 id={titleId}>{title}</h2>
+      {children}
+    </dialog>,
+    document.body,
+  )
+}
+
+export default Dialog

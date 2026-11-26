@@ -1,0 +1,56 @@
+// The ponyfill's input fallback answers handles that refuse to be stored, by design, and an upload whose entry was lost
+// with its handle could not be offered again after a reload.
+import type { UploadJob } from '../../src/transfer/job'
+
+import { describe, expect, test } from 'vite-plus/test'
+
+import { createIdbJobStore } from '../../src/transfer/journal'
+import { fakeIndexedDB } from './idb'
+
+const job = (id: string): UploadJob => ({
+  id,
+  owner: 'tab',
+  nodeId: `n-${id}`,
+  contentId: `c-${id}`,
+  parentId: null,
+  name: `${id}.txt`,
+  size: 3,
+  mime: 'text/plain',
+  modifiedAt: 1,
+  addedAt: 1,
+  phase: 'queued',
+  loaded: 0,
+  attempts: 0,
+  error: null,
+  stored: null,
+})
+
+const uncloneable = () => ({ kind: 'file', name: 'a.txt', getFile: async () => new File(['abc'], 'a.txt') }) as unknown as FileSystemFileHandle
+
+describe('createIdbJobStore', () => {
+  test('a handle holding its methods as own properties cannot be cloned, as the ponyfill makes it', () => {
+    expect(() => structuredClone(uncloneable())).toThrow()
+  })
+
+  test('a job whose handle cannot be stored is stored without it', async () => {
+    const factory = fakeIndexedDB()
+    await createIdbJobStore('lib', factory).put({ job: job('a'), handle: uncloneable() })
+    expect(await createIdbJobStore('lib', factory).all()).toEqual([{ job: job('a') }])
+  })
+
+  test('a handle that can be stored is kept', async () => {
+    const factory = fakeIndexedDB()
+    const handle = { kind: 'file', name: 'a.txt' } as unknown as FileSystemFileHandle
+    await createIdbJobStore('lib', factory).put({ job: job('a'), handle })
+    expect(await createIdbJobStore('lib', factory).all()).toEqual([{ job: job('a'), handle }])
+  })
+
+  test('a removed job is gone after a reopen', async () => {
+    const factory = fakeIndexedDB()
+    const store = createIdbJobStore('lib', factory)
+    await store.put({ job: job('a') })
+    await store.put({ job: job('b') })
+    await store.remove('a')
+    expect(await createIdbJobStore('lib', factory).all()).toEqual([{ job: job('b') }])
+  })
+})

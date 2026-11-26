@@ -1,0 +1,142 @@
+// Every journey runs on a fresh context, and fails if any page in it logged an error or broke the built policy.
+import type { Page } from '@playwright/test'
+
+import { mkdtempSync, utimesSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+
+import { test as base, expect } from '@playwright/test'
+
+type Options = {
+  /** Keeps the platform's file pickers, so the ponyfill hands back real handles instead of opening an input. */
+  nativePicker: boolean
+}
+
+type Fixtures = { problems: string[] }
+
+export const test = base.extend<Options & Fixtures>({
+  nativePicker: [false, { option: true }],
+  problems: [async ({ context, nativePicker }, use) => {
+    const problems: string[] = []
+    await context.exposeBinding('__reportViolation', (_source, line: string) => {
+      problems.push(`policy: ${line}`)
+    })
+    await context.addInitScript(() => {
+      const report = (window as unknown as { __reportViolation: (line: string) => void }).__reportViolation
+      document.addEventListener('securitypolicyviolation', event => report(`${event.violatedDirective} ${event.blockedURI}`))
+    })
+    if (!nativePicker) {
+      await context.addInitScript(() => {
+        for (const name of ['showOpenFilePicker', 'showDirectoryPicker']) {
+          delete (window as unknown as Record<string, unknown>)[name]
+          delete (Window.prototype as unknown as Record<string, unknown>)[name]
+        }
+      })
+    }
+    context.on('console', message => {
+      if (message.type() === 'error') problems.push(`console: ${message.text()}`)
+    })
+    context.on('weberror', error => problems.push(`page: ${error.error().message}`))
+    context.on('page', page => {
+      page.on('dialog', dialog => void (dialog.type() === 'beforeunload' ? dialog.accept() : dialog.dismiss()))
+    })
+    await use(problems)
+    expect(problems).toEqual([])
+  }, { auto: true }],
+  page: async ({ page, problems }, use) => {
+    void problems
+    await use(page)
+  },
+})
+
+export { expect }
+
+export const within = <T>(promise: Promise<T>, label: string, ms = 15_000): Promise<T> =>
+  Promise.race([
+    promise,
+    new Promise<never>((_, reject) => setTimeout(() => reject(new Error(`${label} took over ${ms} ms`)), ms)),
+  ])
+
+type Fake = {
+  signOut: () => Promise<void>
+  setLocked: (locked: boolean) => Promise<void>
+  setRetired: (path: string) => Promise<void>
+  setQuotaLimit: (bytes: number) => Promise<void>
+  hold: (member: string) => unknown
+  failNext: (member: string, code: string) => void
+  objectUrls: () => string[]
+  filePaths: () => string[]
+  seed: (count: number) => Promise<void>
+}
+
+/** Calls one of the fake's controls in the page. A control that answers a function answers `null` here. */
+export const fake = <K extends keyof Fake>(page: Page, name: K, ...args: Parameters<Fake[K]>) =>
+  within(page.evaluate(async ([member, values]) => {
+    const driveFake = (globalThis as unknown as { __driveFake: Record<string, (...a: unknown[]) => unknown> }).__driveFake
+    const answer = await driveFake[member]?.(...values)
+    return typeof answer === 'function' ? null : answer
+  }, [name, args] as const), `__driveFake.${name}`) as Promise<Awaited<ReturnType<Fake[K]>>>
+
+/** Opens `path` once the service worker controls the page and the shell or a status screen has drawn. */
+export const boot = async (page: Page, path = '/') => {
+  await page.goto(path, { timeout: 15_000 })
+  await page.waitForFunction(() => navigator.serviceWorker.controller !== null, null, { timeout: 15_000 })
+}
+
+export const shell = async (page: Page, path = '/') => {
+  await boot(page, path)
+  await expect(page.getByRole('grid')).toBeVisible({ timeout: 15_000 })
+}
+
+/** A file on disk, so a picker reports the same modification time each time it is chosen. */
+export const diskFile = (name: string, content: string | Buffer, mtime = new Date('2026-01-02T03:04:05Z')) => {
+  const path = join(mkdtempSync(join(tmpdir(), 'drive-e2e-')), name)
+  writeFileSync(path, content)
+  utimesSync(path, mtime, mtime)
+  return path
+}
+
+export const upload = async (page: Page, paths: string[]) => {
+  const chooser = page.waitForEvent('filechooser', { timeout: 10_000 })
+  await page.getByRole('button', { name: 'Upload', exact: true }).click()
+  await page.getByRole('menuitem', { name: 'Files' }).click()
+  await (await chooser).setFiles(paths, { timeout: 10_000 })
+}
+
+export const grid = (page: Page) => page.getByRole('grid')
+
+export const row = (page: Page, name: string) =>
+  grid(page).getByRole('row').filter({ has: page.getByRole('gridcell').getByText(name, { exact: true }) })
+
+export const uploadRow = (page: Page, name: string) => page.getByRole('region', { name: 'Uploads' }).getByRole('listitem', { name })
+
+export const newFolder = async (page: Page, name: string) => {
+  await page.getByRole('button', { name: 'New folder' }).click()
+  const dialog = page.getByRole('dialog', { name: 'New folder' })
+  await dialog.getByRole('textbox', { name: 'Name' }).fill(name)
+  await dialog.getByRole('button', { name: 'Create' }).click()
+  await expect(dialog).toBeHidden()
+  await expect(row(page, name)).toBeVisible()
+}
+
+export const rowMenu = async (page: Page, name: string, item: string) => {
+  await row(page, name).click({ button: 'right' })
+  await page.getByRole('menu').getByRole('menuitem', { name: item, exact: true }).click()
+}
+
+/** The names inside a zip, from its central directory. */
+export const zipNames = (bytes: Buffer): string[] => {
+  const end = bytes.lastIndexOf(Buffer.from([0x50, 0x4B, 0x05, 0x06]))
+  const count = bytes.readUInt16LE(end + 10)
+  let at = bytes.readUInt32LE(end + 16)
+  const names: string[] = []
+  for (let index = 0; index < count; index++) {
+    expect(bytes.readUInt32LE(at)).toBe(0x02014B50)
+    const length = bytes.readUInt16LE(at + 28)
+    const extra = bytes.readUInt16LE(at + 30)
+    const comment = bytes.readUInt16LE(at + 32)
+    names.push(bytes.subarray(at + 46, at + 46 + length).toString('utf8'))
+    at += 46 + length + extra + comment
+  }
+  return names
+}

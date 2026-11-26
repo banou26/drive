@@ -203,7 +203,10 @@ export default defineConfig(() => {
             'no-restricted-imports': restrictedImports([
               LIB_ONLY_IN_FKN,
               NO_TESTS,
-              { regex: '/platform/(fkn|errors)$', message: 'src/ui reaches the platform through its port.' },
+              {
+                regex: '(^|/)(sw|crypto)/|(^|/)backends/(fkn|open)$|(^|/)platform(/(fkn|errors|index))?$',
+                message: 'src/ui imports only src/ui, src/app, src/transfer, src/backends/port, src/library, src/domain, src/site, src/platform/port and packages.',
+              },
             ]),
           },
         },
