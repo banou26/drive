@@ -18,6 +18,7 @@ export type FakeDeviceOptions = {
 }
 
 const PART_BYTES = 16 * 1_048_576
+const SYNTHETIC_CHUNK = 65_536
 const MAX_OBJECT_BYTES = 167_772_160_000
 const CDN = 'https://cdn.fkn.app/'
 const URL_PATTERN = /^https:\/\/cdn\.fkn\.app\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
@@ -129,20 +130,32 @@ export const createFakePlatform = (server: FakeServer, options: FakeDeviceOption
   const readObject = (url: string, key: string, signal: AbortSignal | undefined, start: number, end: number) => {
     if (signal?.aborted) throw abortError(signal)
     const object = server.state.objects.get(url)
-    if (!object?.data || object.status !== 'ready') throw fail('not-found', MESSAGES.objectMissing)
+    if (!object || (!object.data && !object.synthetic) || object.status !== 'ready') throw fail('not-found', MESSAGES.objectMissing)
     if (object.key !== key) throw fail('integrity', MESSAGES.integrity)
-    return object.data.slice(start, end)
+    if (object.data) return object.data.slice(start, end)
+    const { head } = object.synthetic!
+    const bytes = new Uint8Array(end - start)
+    for (let index = 0; index < bytes.length; index++) {
+      const offset = start + index
+      bytes[index] = offset < head.length ? head[offset]! : offset % 251
+    }
+    return bytes
   }
 
   const blob = (url: string, key: string, signal: AbortSignal | undefined, start: number, end: number): StoredBlob => ({
     size: end - start,
-    stream: () =>
-      new ReadableStream<Uint8Array>({
+    stream: () => {
+      let at = start
+      return new ReadableStream<Uint8Array>({
         pull: controller => {
-          controller.enqueue(readObject(url, key, signal, start, end))
-          controller.close()
+          const step = server.state.objects.get(url)?.synthetic ? SYNTHETIC_CHUNK : end - at
+          const next = Math.min(end, at + step)
+          controller.enqueue(readObject(url, key, signal, at, next))
+          at = next
+          if (at >= end) controller.close()
         },
-      }),
+      })
+    },
     arrayBuffer: async () => {
       const bytes = readObject(url, key, signal, start, end)
       return bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer

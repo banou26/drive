@@ -14,6 +14,7 @@ import { createLibrary } from '../library/library'
 import { collect } from '../transfer/collect'
 import { downloadFile, downloadSelection } from '../transfer/download'
 import { purge, sweepTrash } from '../transfer/purge'
+import { stopSharing } from '../transfer/reshare'
 import { createUploads } from '../transfer/uploads'
 import { createActions } from './actions'
 
@@ -29,6 +30,8 @@ export type Session = {
   actions: Actions
   download: { file: (id: Id) => Promise<void>, selection: (ids: readonly Id[]) => Promise<void> }
   purge: (ids: readonly Id[]) => Promise<void>
+  share: (id: Id) => Promise<void>
+  stopSharing: (id: Id) => Promise<void>
   emptyTrash: () => Promise<void>
   close: () => void
 }
@@ -110,6 +113,7 @@ export const createSession = (options: SessionOptions): Session => {
     now,
   })
   const parts = { library, backends, save: options.save }
+  const actions = createActions(library, { now })
   let collecting: ReturnType<typeof setTimeout> | undefined
   let started = false
 
@@ -128,9 +132,11 @@ export const createSession = (options: SessionOptions): Session => {
     backends,
     uploads,
     quota,
-    actions: createActions(library, { now }),
+    actions,
     download: { file: id => downloadFile(parts, id), selection: ids => downloadSelection(parts, ids) },
     purge: ids => purge(parts, ids),
+    share: actions.share,
+    stopSharing: id => stopSharing(parts, id),
     emptyTrash: () => purge(parts, trashRoots(library.view()).map(node => node.id)),
     close: () => {
       clearTimeout(collecting)

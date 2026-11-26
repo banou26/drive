@@ -16,8 +16,8 @@ export type StoredCopy = { locator: string, created: number, ready: boolean }
  */
 export type Backend = {
   id: string
-  /** Stores one content. A `key` given is the key used; absent, the backend makes one. */
-  put: (data: Blob, options?: {
+  /** Stores one content, from a Blob or from a stream of exactly `size` bytes. A `key` given is the key used; absent, the backend makes one. */
+  put: (data: Blob | { size: number, stream: ReadableStream<Uint8Array> }, options?: {
     key?: string
     signal?: AbortSignal
     onProgress?: (loaded: number) => void

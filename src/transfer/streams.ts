@@ -1,6 +1,7 @@
-import type { FromWorker, ToPort, ToWorker } from '../sw/protocol'
+import type { FromWorker, ToWorker } from '../sw/protocol'
 
 import { DOWNLOAD_PREFIX } from '../sw/protocol'
+import { serve } from './serve'
 
 export type DownloadSource = { size: number | null, read: (signal: AbortSignal) => ReadableStream<Uint8Array> }
 
@@ -12,7 +13,7 @@ export type DownloadError = Error & { code: DownloadErrorCode }
 export const isDownloadError = (error: unknown): error is DownloadError =>
   error instanceof Error && ['no-worker', 'cancelled', 'failed'].includes((error as { code?: unknown }).code as string)
 
-const downloadError = (code: DownloadErrorCode, message: string): DownloadError =>
+export const downloadError = (code: DownloadErrorCode, message: string): DownloadError =>
   Object.assign(new Error(message), { code })
 
 export type WorkerPort = { postMessage: (message: ToWorker, transfer: Transferable[]) => void }
@@ -23,14 +24,11 @@ export type DownloadHost = {
   start: (url: string) => () => void
 }
 
-const MAX_CHUNK = 1_048_576
-const PING_MS = 10_000
-const READY_MS = 5_000
+export const PING_MS = 10_000
+export const READY_MS = 5_000
 const START_MS = 30_000
 // Keeps the hidden iframe alive long enough after `end` for the browser to commit tiny downloads.
 const FRAME_GRACE_MS = 10_000
-
-const owned = (chunk: Uint8Array) => chunk.byteOffset === 0 && chunk.byteLength === chunk.buffer.byteLength
 
 /** Streams `source` to the person's disk as `name`, through the service worker, one chunk per `pull`. */
 export const downloadWith = (host: DownloadHost) => async (name: string, source: DownloadSource): Promise<void> => {
@@ -38,13 +36,10 @@ export const downloadWith = (host: DownloadHost) => async (name: string, source:
   if (!worker) throw downloadError('no-worker', 'Reload the page to download.')
   const token = crypto.randomUUID()
   const { port1: port, port2 } = new MessageChannel()
-  const abort = new AbortController()
+  const serving = serve(port, (_start, _end, signal) => source.read(signal))
   return new Promise<void>((resolve, reject) => {
-    let reader: ReadableStreamDefaultReader<Uint8Array> | null = null
-    let rest: Uint8Array | null = null
     let stop: (() => void) | null = null
     let settled = false
-    const post = (message: ToPort, transfer: Transferable[] = []) => port.postMessage(message, transfer)
 
     const finish = (error?: DownloadError) => {
       if (settled) return
@@ -56,36 +51,8 @@ export const downloadWith = (host: DownloadHost) => async (name: string, source:
       stop?.()
       if (!error) return resolve()
       worker.postMessage({ type: 'close', token }, [])
-      abort.abort(error)
-      void reader?.cancel(error).catch(() => {})
+      serving.close(error)
       reject(error)
-    }
-
-    const send = async (id: number) => {
-      if (!reader) return
-      try {
-        let chunk = rest
-        rest = null
-        if (!chunk) {
-          const next = await reader.read()
-          if (settled) return
-          if (next.done) {
-            post({ type: 'end', id })
-            return finish()
-          }
-          chunk = next.value
-        }
-        if (chunk.byteLength > MAX_CHUNK) {
-          rest = chunk.subarray(MAX_CHUNK)
-          chunk = chunk.subarray(0, MAX_CHUNK)
-        }
-        const data = owned(chunk) ? chunk : chunk.slice()
-        post({ type: 'chunk', id, data }, [data.buffer])
-      } catch {
-        if (settled) return
-        post({ type: 'error', id })
-        finish(downloadError('failed', 'The file could not be read.'))
-      }
     }
 
     port.onmessage = (event: MessageEvent<FromWorker>) => {
@@ -96,9 +63,12 @@ export const downloadWith = (host: DownloadHost) => async (name: string, source:
         stop = host.start(`${DOWNLOAD_PREFIX}${token}/${encodeURIComponent(name)}`)
       } else if (message.type === 'read') {
         clearTimeout(timer)
-        reader ??= source.read(abort.signal).getReader()
+        serving.read(message.id, 0, null)
       } else if (message.type === 'pull') {
-        void send(message.id)
+        void serving.pull(message.id).then(sent => {
+          if (sent === 'end') finish()
+          else if (sent === 'error') finish(downloadError('failed', 'The file could not be read.'))
+        })
       } else {
         finish(downloadError('cancelled', 'The download was cancelled.'))
       }

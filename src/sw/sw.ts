@@ -4,7 +4,11 @@ import { createStreams } from './streams'
 
 declare const self: ServiceWorkerGlobalScope
 
-const streams = createStreams()
+const streams = createStreams({
+  post: (clientId, message) => {
+    void self.clients.get(clientId).then(client => client?.postMessage(message), () => {})
+  },
+})
 
 self.addEventListener('install', event => {
   event.waitUntil(self.skipWaiting())

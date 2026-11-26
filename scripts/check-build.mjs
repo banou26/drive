@@ -25,10 +25,12 @@ const hash = `'sha256-${createHash('sha256').update(brokerFrameScript).digest('b
 check(html !== '', 'index.html is missing')
 if (fake) {
   check(text.includes('__driveFake'), 'the fake marker __driveFake is missing')
+  check(text.includes('__driveApp'), 'the test hook __driveApp is missing')
   check(!html.includes(brokerFrameScript), 'the broker frame script is inlined')
   check(!headers.includes('sha256-'), 'the policy allows an inline script hash')
 } else {
   check(!text.includes('__driveFake'), 'the fake marker __driveFake is present')
+  check(!text.includes('__driveApp'), 'the test hook __driveApp is present')
   check(html.includes(brokerFrameScript), 'the broker frame script is not inlined')
   check(headers.includes(hash), 'the policy does not allow the broker frame script hash')
 }

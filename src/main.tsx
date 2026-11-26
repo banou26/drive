@@ -17,6 +17,7 @@ applyTheme(getThemePref())
 
 const start = async () => {
   const app = startApp(await loadPlatform())
+  if (import.meta.env.VITE_DRIVE_MOCK === '1') Object.assign(globalThis, { __driveApp: app })
   const root = document.createElement('div')
   root.id = 'drive-root'
   document.body.appendChild(root)

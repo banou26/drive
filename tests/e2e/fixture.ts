@@ -67,6 +67,8 @@ type Fake = {
   objectUrls: () => string[]
   filePaths: () => string[]
   seed: (count: number) => Promise<void>
+  seedSynthetic: (name: string, size: number, headHex: string, counted?: boolean) => Promise<void>
+  openMedia: (name: string) => Promise<string>
 }
 
 /** Calls one of the fake's controls in the page. A control that answers a function answers `null` here. */

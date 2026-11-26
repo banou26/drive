@@ -15,7 +15,10 @@ export const createFknBackend = (objects: Platform['objects']): Backend => ({
   id: FKN_BACKEND,
   put: async (data, options = {}) => {
     const { key, signal, onProgress } = options
-    const stored = await objects.put(data, { key, signal, onProgress: progress => onProgress?.(progress.loaded) })
+    const report = (progress: { loaded: number }) => onProgress?.(progress.loaded)
+    const stored = data instanceof Blob
+      ? await objects.put(data, { key, signal, onProgress: report })
+      : await objects.put(data.stream, { key, size: data.size, signal, onProgress: report })
     return {
       replica: { backendId: FKN_BACKEND, locator: stored.url, encrypted: true, storedSize: sealedSize(stored.size) },
       key: stored.key,

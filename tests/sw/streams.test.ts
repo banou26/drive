@@ -35,11 +35,11 @@ describe('respond', () => {
     expect(streams.respond(request('/__dlx/a'))).toBe(null)
   })
 
-  test('an unknown token and every media request answer 404', async () => {
+  test('an unknown token answers 404', async () => {
     const streams = createStreams()
     expect((await streams.respond(request('/__dl/nope/a.txt')))?.status).toBe(404)
     expect((await streams.respond(request('/__dl/')))?.status).toBe(404)
-    expect((await streams.respond(request('/__media/x')))?.status).toBe(404)
+    expect((await streams.respond({ ...request('/__media/x'), destination: '' }))?.status).toBe(404)
   })
 
   test('a token answers one request, the second is 404', async () => {

@@ -3,7 +3,7 @@ import type { Id, LibraryView, Node } from '../domain/types'
 import type { Library } from '../library/library'
 
 import { isTrashed, parentOf, subtreeOf } from '../domain/tree'
-import { isFile } from '../domain/types'
+import { FKN_BACKEND, isFile } from '../domain/types'
 
 export type Actions = {
   createFolder: (parentId: Id | null, name: string) => Promise<Id>
@@ -12,6 +12,8 @@ export type Actions = {
   star: (ids: readonly Id[], starred: boolean) => Promise<void>
   trash: (ids: readonly Id[]) => Promise<void>
   restore: (ids: readonly Id[]) => Promise<void>
+  /** Marks a file shared, once. Refused for a folder or a file with no FKN copy, the only copy a link can reach. */
+  share: (id: Id) => Promise<void>
 }
 
 const MAX_NAME = 255
@@ -91,6 +93,15 @@ export const createActions = (library: Library, options: { now: () => number, ne
         { e: entity(node), id: node.id, g: 'trash', v: null },
         ...(stranded(node.id) ? [{ e: entity(node), id: node.id, g: 'parent', v: null } as Draft] : []),
       ])
+    },
+    share: id => {
+      const view = library.view()
+      const node = view.nodes.get(id)
+      if (!node || !isFile(node)) return refuse('Only a file can be shared.')
+      const content = view.contents.get(node.contentId)
+      if (!content?.replicas.some(replica => replica.backendId === FKN_BACKEND)) return refuse('This file cannot be shared.')
+      if (node.sharedAt !== null) return Promise.resolve()
+      return library.commit([{ e: 'file', id, g: 'share', v: options.now() }])
     },
   }
 }

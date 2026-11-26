@@ -5,6 +5,7 @@ export type FakeObject = {
   owner: string
   key: string
   data: Uint8Array | null
+  synthetic?: { head: Uint8Array, counted: boolean }
   size: number
   status: 'uploading' | 'ready'
   created: number
@@ -31,6 +32,7 @@ export type FakeServerState = {
 }
 
 const RECORD_BYTES = 1_048_576
+const CDN = 'https://cdn.fkn.app/'
 
 export const sealedSize = (size: number): number => size + 28 * Math.max(1, Math.ceil(size / RECORD_BYTES))
 
@@ -82,7 +84,20 @@ export const createFakeServer = ({ now = Date.now, state = emptyState(), persist
     nextSeq: () => ++state.seq,
     usedBytes: (name: string): number =>
       [...account(name).files.values()].reduce((sum, file) => sum + file.data.length, 0)
-      + ownObjects(name).reduce((sum, object) => sum + sealedSize(object.size), 0),
+      + ownObjects(name)
+        .filter(object => object.synthetic?.counted !== false)
+        .reduce((sum, object) => sum + sealedSize(object.size), 0),
+    /** A ready object of `size` bytes computed on demand, `head` then `offset % 251`, so it costs no memory. Answers its url. */
+    seedObject: async (options: { owner: string, size: number, key: string, head: Uint8Array, counted?: boolean }) => {
+      const url = `${CDN}${crypto.randomUUID()}`
+      const synthetic = { head: options.head.slice(), counted: options.counted ?? true }
+      state.objects.set(url, {
+        url, owner: options.owner, key: options.key, data: null, synthetic, size: options.size, status: 'ready',
+        created: time(), seq: ++state.seq,
+      })
+      await save()
+      return url
+    },
     setRetired: (name: string, path: string) => {
       const file = account(name).files.get(path)
       if (file) file.retired = true

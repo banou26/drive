@@ -8,3 +8,94 @@ export type InlineType = typeof INLINE_TYPES[number]
 
 export const isInlineType = (value: unknown): value is InlineType =>
   (INLINE_TYPES as readonly unknown[]).includes(value)
+
+/** How many first bytes `kindOf` wants: enough for every signature, and the sample a text check reads. */
+export const SNIFF_BYTES = 4_096
+
+export const MAX_TEXT_BYTES = 2 * 1_048_576
+
+const TEXT_EXTENSIONS = new Set([
+  'txt', 'md', 'markdown', 'json', 'csv', 'yml', 'yaml', 'toml', 'xml',
+  'svg', 'html', 'htm', 'css', 'js', 'mjs', 'cjs', 'ts', 'tsx', 'jsx',
+  'py', 'rs', 'go', 'sh', 'log', 'ini', 'conf', 'env',
+])
+
+const IMAGE_BRANDS = new Set(['avif', 'avis', 'heic', 'heix', 'hevc', 'hevx', 'mif1', 'msf1'])
+const AUDIO_BRANDS = new Set(['M4A ', 'M4B '])
+
+const has = (head: Uint8Array, text: string, offset = 0) =>
+  head.length >= offset + text.length && Array.from(text).every((char, index) => head[offset + index] === char.charCodeAt(0))
+
+const at = (head: Uint8Array, bytes: readonly number[], offset = 0) =>
+  head.length >= offset + bytes.length && bytes.every((byte, index) => head[offset + index] === byte)
+
+const brand = (head: Uint8Array): string | null =>
+  has(head, 'ftyp', 4) && head.length >= 12 ? String.fromCharCode(...head.subarray(8, 12)) : null
+
+const riff = (head: Uint8Array, form: string) => has(head, 'RIFF') && has(head, form, 8)
+
+const isMpegFrame = (head: Uint8Array) => {
+  const [first = 0, second = 0, third = 0] = head
+  if (head.length < 3 || first !== 0xff || (second & 0xe0) !== 0xe0) return false
+  const version = (second >> 3) & 3
+  const layer = (second >> 1) & 3
+  return version !== 1 && layer !== 0 && third >> 4 !== 15 && ((third >> 2) & 3) !== 3
+}
+
+/** The inline type of a content from its first bytes alone (64 are enough). Never answers SVG, HTML or XML. */
+export const sniffInline = (head: Uint8Array): InlineType | null => {
+  if (at(head, [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])) return 'image/png'
+  if (at(head, [0xff, 0xd8, 0xff])) return 'image/jpeg'
+  if (has(head, 'GIF87a') || has(head, 'GIF89a')) return 'image/gif'
+  if (riff(head, 'WEBP')) return 'image/webp'
+  if (riff(head, 'WAVE')) return 'audio/wav'
+  const major = brand(head)
+  if (major === 'avif' || major === 'avis') return 'image/avif'
+  if (major !== null && AUDIO_BRANDS.has(major)) return 'audio/mp4'
+  if (has(head, 'fLaC')) return 'audio/flac'
+  if (has(head, 'OggS')) return 'audio/ogg'
+  if (has(head, 'ID3') || isMpegFrame(head)) return 'audio/mpeg'
+  return null
+}
+
+/** A video container, played by a player that reads the bytes itself. Give it 189 bytes when the content has them. */
+export const isVideoContainer = (head: Uint8Array): boolean => {
+  const major = brand(head)
+  if (major !== null) return !IMAGE_BRANDS.has(major) && !AUDIO_BRANDS.has(major)
+  return at(head, [0x1a, 0x45, 0xdf, 0xa3])
+    || riff(head, 'AVI ')
+    || (head[0] === 0x47 && head[188] === 0x47)
+    || at(head, [0x46, 0x4c, 0x56, 0x01])
+}
+
+const extensionOf = (name: string) => {
+  const dot = name.lastIndexOf('.')
+  return dot <= 0 ? '' : name.slice(dot + 1).toLowerCase()
+}
+
+/** A text file by its extension, whose sample has no NUL and is UTF-8, a character cut at its end allowed. */
+export const isText = (name: string, head: Uint8Array): boolean => {
+  if (!TEXT_EXTENSIONS.has(extensionOf(name))) return false
+  const sample = head.subarray(0, SNIFF_BYTES)
+  if (sample.includes(0)) return false
+  try {
+    new TextDecoder('utf-8', { fatal: true }).decode(sample, { stream: true })
+    return true
+  } catch {
+    return false
+  }
+}
+
+export type Kind = 'image' | 'audio' | 'video' | 'text' | 'none'
+
+/** How a content may be shown, from its name, size and first bytes. Its declared type is never an input. */
+export const kindOf = (
+  name: string,
+  size: number,
+  head: Uint8Array,
+): { kind: 'image' | 'audio', mime: InlineType } | { kind: 'video' | 'text' | 'none' } => {
+  const mime = sniffInline(head)
+  if (mime) return { kind: mime.startsWith('image/') ? 'image' : 'audio', mime }
+  if (isVideoContainer(head)) return { kind: 'video' }
+  return { kind: size <= MAX_TEXT_BYTES && isText(name, head) ? 'text' : 'none' }
+}

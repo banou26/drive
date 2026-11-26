@@ -51,6 +51,18 @@ describe('the FKN backend', () => {
     expect(await text(source.read(0, 11))).toBe('hello drive')
   })
 
+  test('stores a stream of its declared size', async () => {
+    const { backend, server } = setup()
+    const loaded: number[] = []
+    const stream = new Blob(['streamed bytes']).stream()
+    const stored = await backend.put({ size: 14, stream }, { onProgress: value => loaded.push(value) })
+    expect(stored.replica.storedSize).toBe(14 + 28)
+    expect(server.state.objects.get(stored.replica.locator)?.size).toBe(14)
+    expect(loaded.at(-1)).toBe(14)
+    expect(await text((await backend.open(stored.replica, stored.key)).read(0, 14))).toBe('streamed bytes')
+    await expect(backend.put({ size: 20, stream: new Blob(['short']).stream() })).rejects.toMatchObject({ code: 'invalid' })
+  })
+
   test('uses the key it is given', async () => {
     const { backend } = setup()
     const key = 'AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8'
