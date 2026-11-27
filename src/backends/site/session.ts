@@ -121,8 +121,8 @@ export const createSiteSession = (options: SiteSessionOptions): SiteSession => {
     return held
   }
 
-  const begin = () => {
-    if (status === 'signed-out') throw signedOut()
+  const begin = (probe: boolean) => {
+    if (status === 'signed-out' && !probe) throw signedOut()
     busy++
     cancelIdle()
   }
@@ -135,8 +135,9 @@ export const createSiteSession = (options: SiteSessionOptions): SiteSession => {
     cancelIdle = schedule(drop, idleMs)
   }
 
-  const run = async <T>(work: (bridge: Bridge) => Promise<T>): Promise<T> => {
-    begin()
+  // A probe attaches and asks the service while the status stays as it is, so it turns ready only once that succeeded.
+  const run = async <T>(work: (bridge: Bridge) => Promise<T>, probe = false): Promise<T> => {
+    begin(probe)
     try {
       const result = await work((await open()).bridge)
       end()
@@ -157,7 +158,7 @@ export const createSiteSession = (options: SiteSessionOptions): SiteSession => {
     }
     return new ReadableStream<Uint8Array>({
       start: async () => {
-        begin()
+        begin(false)
       },
       pull: async controller => {
         try {
@@ -207,8 +208,7 @@ export const createSiteSession = (options: SiteSessionOptions): SiteSession => {
       }
       await window.close()
       drop()
-      setStatus('unknown')
-      return run(async () => {}).then(() => true, () => false)
+      return run(async () => {}, true).then(() => true, () => false)
     },
     close: () => {
       cancelIdle()

@@ -5,7 +5,7 @@ import { readFileSync } from 'node:fs'
 
 import { describe, expect, test } from 'vite-plus/test'
 
-import { decodeRgba, readHeifExif, readHeifSize } from '../../src/media/heif'
+import { createIdleCache, decodeRgba, readHeifExif, readHeifSize } from '../../src/media/heif'
 import { asciiTag, be32, box, tiff } from './bytes'
 
 const fixture = (name: string) => new Uint8Array(readFileSync(new URL(`../e2e/media/${name}`, import.meta.url)))
@@ -227,5 +227,69 @@ describe('decodeRgba, on the libheif-js build the app ships', () => {
     const { lib, count } = counted(await libheif(), { heif_image_handle_get_width: () => 20_000, heif_image_handle_get_height: () => 5_001 })
     expect(await decodeRgba(lib, HARBOUR)).toBe(null)
     expect(count).toEqual({ contexts: 1, contextsFreed: 1, handles: 1, handlesFreed: 1, images: 0, imagesFreed: 0 })
+  })
+})
+
+describe('the decoder is let go once idle', () => {
+  const timers = () => {
+    const armed: { run: () => void, ms: number, live: boolean }[] = []
+    const schedule = (run: () => void, ms: number) => {
+      const entry = { run, ms, live: true }
+      armed.push(entry)
+      return () => {
+        entry.live = false
+      }
+    }
+    const fire = () => {
+      for (const entry of armed.filter(each => each.live)) {
+        entry.live = false
+        entry.run()
+      }
+    }
+    return { armed, schedule, fire, live: () => armed.filter(each => each.live).map(each => each.ms) }
+  }
+
+  test('30 s after the last decode the module is dropped, and the next decode loads it again and still decodes', async () => {
+    const clock = timers()
+    let loads = 0
+    const cache = createIdleCache(() => {
+      loads++
+      return libheif()
+    }, 30_000, clock.schedule)
+    expect((await cache.use(lib => decodeRgba(lib, HARBOUR)))?.width).toBe(64)
+    expect([cache.held(), loads, clock.live()]).toEqual([true, 1, [30_000]])
+    expect((await cache.use(lib => decodeRgba(lib, TURNED)))?.width).toBe(48)
+    expect([loads, clock.live()]).toEqual([1, [30_000]])
+    clock.fire()
+    expect(cache.held()).toBe(false)
+    const again = await cache.use(lib => decodeRgba(lib, HARBOUR))
+    expect([again?.width, again?.height, loads, cache.held()]).toEqual([64, 48, 2, true])
+  })
+
+  test('nothing is dropped while a decode runs, and a decode that starts cancels the pending drop', async () => {
+    const clock = timers()
+    let release = () => {}
+    const waiting = new Promise<void>(resolve => {
+      release = resolve
+    })
+    const cache = createIdleCache(async () => 'decoder', 30_000, clock.schedule)
+    await cache.use(async () => {})
+    expect(clock.live()).toEqual([30_000])
+    const long = cache.use(() => waiting)
+    expect(clock.live()).toEqual([])
+    await cache.use(async () => {})
+    expect([clock.live(), cache.held()]).toEqual([[], true])
+    release()
+    await long
+    expect(clock.live()).toEqual([30_000])
+  })
+
+  test('a use that fails lets go at once', async () => {
+    const clock = timers()
+    const cache = createIdleCache(async () => 'decoder', 30_000, clock.schedule)
+    await expect(cache.use(async () => {
+      throw new Error('The decoder broke.')
+    })).rejects.toThrow('broke')
+    expect(cache.held()).toBe(false)
   })
 })

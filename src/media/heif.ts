@@ -180,23 +180,59 @@ export const decodeRgba = async (lib: Libheif, bytes: Uint8Array): Promise<Rgba 
 // libheif-js's own ESM build, served as is from this origin so it stays a separate, replaceable file (LGPL-3.0).
 const DECODER = '/heif/libheif.js'
 
-let loaded: Promise<Libheif> | null = null
-let last: Promise<unknown> = Promise.resolve()
+type Schedule = (run: () => void, ms: number) => () => void
 
-const libheif = () => {
-  loaded ??= (import(/* @vite-ignore */ DECODER) as Promise<{ default: () => Libheif }>).then(module => module.default())
-  return loaded
+const timer: Schedule = (run, ms) => {
+  const id = setTimeout(run, ms)
+  return () => clearTimeout(id)
 }
+
+/**
+ * Holds what `load` answers while it is in use and lets go of it `idleMs` after the last use ended, so a decoder and
+ * the memory it grew to can be collected. A use that fails lets go at once; the next use loads again.
+ */
+export const createIdleCache = <T>(load: () => Promise<T>, idleMs: number, schedule: Schedule = timer) => {
+  let held: Promise<T> | null = null
+  let busy = 0
+  let cancel = () => {}
+  return {
+    use: async <R>(run: (value: T) => Promise<R>): Promise<R> => {
+      cancel()
+      busy++
+      try {
+        return await run(await (held ??= load()))
+      } catch (error) {
+        held = null
+        throw error
+      } finally {
+        if (--busy === 0) {
+          cancel = schedule(() => {
+            held = null
+          }, idleMs)
+        }
+      }
+    },
+    held: () => held !== null,
+  }
+}
+
+const IDLE_MS = 30_000
+
+const decoder = createIdleCache(
+  () => (import(/* @vite-ignore */ DECODER) as Promise<{ default: () => Libheif }>).then(module => module.default()),
+  IDLE_MS,
+)
+let last: Promise<unknown> = Promise.resolve()
 
 const decodeOne = async (file: Blob): Promise<ImageBitmap | null> => {
   try {
     return await createImageBitmap(file, { imageOrientation: 'from-image' })
   } catch {}
   try {
-    const rgba = await decodeRgba(await libheif(), new Uint8Array(await file.arrayBuffer()))
+    const bytes = new Uint8Array(await file.arrayBuffer())
+    const rgba = await decoder.use(lib => decodeRgba(lib, bytes))
     return rgba && await createImageBitmap(new ImageData(rgba.data, rgba.width, rgba.height))
   } catch {
-    loaded = null
     return null
   }
 }

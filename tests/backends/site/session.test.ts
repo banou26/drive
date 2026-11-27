@@ -3,6 +3,7 @@
 // all, so transfers wait for a sign-in instead of failing their way through every file.
 import { describe, expect, test } from 'vite-plus/test'
 
+import { createSeen } from '../../../src/backends/site/session'
 import { readAll } from '../../../src/crypto/bytes'
 import { settle, siteRig, until } from './rig'
 
@@ -112,7 +113,7 @@ describe('signing out', () => {
     rig.timers.fire(1_000)
     expect(await signing).toBe(true)
     expect(rig.session.status()).toBe('ready')
-    expect(changes).toBe(2)
+    expect(changes).toBe(1)
     await rig.store.put('later.txt', new Blob(['later']))
     expect(new TextDecoder().decode(await readAll(rig.store.read('later.txt', 0, 5)))).toBe('later')
   })
@@ -128,6 +129,21 @@ describe('signing out', () => {
     expect(await signing).toBe(false)
     expect(rig.session.status()).toBe('signed-out')
   })
+})
+
+test('a sign-in whose check fails for another reason than being signed out stays signed out all along', async () => {
+  const frames = {
+    extension: () => false,
+    attach: () => Promise.reject(new Error('The network is down.')),
+    window: () => Promise.reject(new Error('Not used here.')),
+  }
+  const rig = siteRig({ session: { seen: createSeen(false), frames } })
+  const states: string[] = []
+  rig.session.subscribe(() => states.push(rig.session.status()))
+  const window = { closed: Promise.resolve(), close: async () => {}, has: async () => true }
+  expect(await rig.session.signIn(window)).toBe(false)
+  expect([rig.session.status(), states]).toEqual(['signed-out', []])
+  await expect(rig.store.size('a.txt')).rejects.toMatchObject({ code: 'denied' })
 })
 
 describe('a lost attachment', () => {

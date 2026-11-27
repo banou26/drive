@@ -31,7 +31,6 @@ const mount = () => {
   return iframe
 }
 
-/** The one place the app meets the DOM: tab identity, cross-tab delivery, and when to sync. */
 /** One flag per site storage in this browser: that the person signed in to it here before. */
 const seen = (backendId: string): Seen => {
   const key = `drive:site:${backendId}`
@@ -51,6 +50,7 @@ const seen = (backendId: string): Seen => {
   }
 }
 
+/** The one place the app meets the DOM: tab identity, cross-tab delivery, and when to sync. */
 export const startApp = (platform: Platform, providers: ReadonlyMap<string, SiteProvider>, frames: VideoFrames): App => {
   const app = createApp(platform, {
     now: Date.now,
