@@ -1,14 +1,31 @@
 import type { Frame } from '@fkn/lib'
 import type { AttachedPage, Platform, StoredBlob } from './port'
 
-import { attachFrame, isExtensionExposed } from '@fkn/lib'
 import * as account from '@fkn/lib/account'
 import { fetch as cloudFetch } from '@fkn/lib/cloud/fetch'
 import * as cloudFs from '@fkn/lib/cloud/fs'
+import { isExtensionExposed } from '@fkn/lib/extension'
 import * as storage from '@fkn/lib/storage'
 
 import { classify } from './errors'
 import { errorCode, platformError } from './port'
+
+type Root = typeof import('@fkn/lib')
+
+let loaded: Root | null = null
+let loading: Promise<Root> | null = null
+
+// The root entry reaches the library's sockets and their Node shims, so it is loaded for frames only, never at boot.
+const root = (): Promise<Root> => {
+  loading ??= import('@fkn/lib').then(module => {
+    loaded = module
+    return module
+  }, (error: unknown) => {
+    loading = null
+    throw error
+  })
+  return loading
+}
 
 const translate = <T>(promise: Promise<T>): Promise<T> =>
   promise.catch((error: unknown) => {
@@ -89,8 +106,14 @@ export const createFknPlatform = (): Platform => ({
   },
   frames: {
     extension: () => isExtensionExposed(),
-    attach: async ({ iframe, domains, jar }) => pageOf(await translate(attachFrame({ iframe, domains, cookies: jar })), iframe),
+    warm: () => void root().catch(() => {}),
+    attach: async ({ iframe, domains, jar }) => {
+      const { attachFrame } = await translate(root())
+      return pageOf(await translate(attachFrame({ iframe, domains, cookies: jar })), iframe)
+    },
     window: async ({ url, domains, jar }) => {
+      // With the library already here the window opens on the click itself: a wait first can cost the click's activation.
+      const { attachFrame } = loaded ?? await translate(root())
       const frame = await translate(attachFrame({ window: { url }, domains, cookies: jar }))
       return {
         closed: frame.closed,

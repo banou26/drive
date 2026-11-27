@@ -129,6 +129,7 @@ export const createFakeFrames = (options: { origin: string, fetch: PageFetch, ex
 
   const frames: Platform['frames'] = {
     extension: () => options.extension ?? false,
+    warm: () => {},
     attach: async ({ iframe }) => attach(iframe).page,
     window: async (): Promise<SignInWindow> => {
       counts.windows++

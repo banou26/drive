@@ -56,6 +56,7 @@ const fail = (code: PlatformErrorCode, message: string) => platformError(code, m
 
 const noFrames: Platform['frames'] = {
   extension: () => false,
+  warm: () => {},
   attach: () => Promise.reject(fail('unavailable', 'frames: not in this fake')),
   window: () => Promise.reject(fail('unavailable', 'frames: not in this fake')),
 }

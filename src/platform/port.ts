@@ -140,6 +140,8 @@ export type Platform = {
   frames: {
     /** Whether the FKN extension is on this page, which `native` needs. */
     extension: () => boolean
+    /** Loads what `attach` and `window` need ahead of a click, so `window` can open on the click itself. */
+    warm: () => void
     attach: (options: { iframe: HTMLIFrameElement, domains: string[], jar: FrameJar }) => Promise<AttachedPage>
     /** Opens the window. Called first thing in a click handler, or the browser refuses it. */
     window: (options: { url: string, domains: string[], jar: FrameJar }) => Promise<SignInWindow>

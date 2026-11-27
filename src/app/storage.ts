@@ -166,6 +166,8 @@ export const createStorage = (parts: Parts, deps: {
         if (!session) return 'no-service'
         // Never asks the service: that would attach its page and ask to run code there on a page view, not a click.
         if (session.status() !== 'signed-out') return 'ready'
+        // A sign-in button is about to show: have the frame code loaded so its window can open on the click itself.
+        deps.sites?.frames.warm()
         return session.seen() ? 'signed-out' : 'needs-sign-in'
       }
       if (kind !== 'local') return 'ready'

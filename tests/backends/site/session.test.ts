@@ -134,6 +134,7 @@ describe('signing out', () => {
 test('a sign-in whose check fails for another reason than being signed out stays signed out all along', async () => {
   const frames = {
     extension: () => false,
+    warm: () => {},
     attach: () => Promise.reject(new Error('The network is down.')),
     window: () => Promise.reject(new Error('Not used here.')),
   }

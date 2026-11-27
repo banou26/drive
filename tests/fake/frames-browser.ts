@@ -92,6 +92,7 @@ export const createBrowserFrames = () => {
 
   const frames: Platform['frames'] = {
     extension: () => extension,
+    warm: () => {},
     attach: async ({ iframe }) => {
       if (attached.has(iframe)) throw platformError('unavailable', 'frame: this iframe is already attached; use a fresh iframe')
       attached.add(iframe)

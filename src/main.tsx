@@ -3,6 +3,7 @@ import { createRoot } from 'react-dom/client'
 
 import { startApp } from './app/browser'
 import { loadPlatform } from './platform'
+import { mayReload } from './reload-guard'
 import { site } from './site'
 import { AppContext } from './ui/context'
 import Root from './ui/root'
@@ -12,7 +13,17 @@ const link = (rel: string, href: string) => document.head.append(Object.assign(d
 link('manifest', `/${site}.webmanifest`)
 link('icon', `/${site}.svg`)
 
-window.addEventListener('vite:preloadError', () => window.location.reload())
+const session = () => {
+  try {
+    return window.sessionStorage
+  } catch {
+    return undefined
+  }
+}
+
+window.addEventListener('vite:preloadError', () => {
+  if (mayReload(session(), location.pathname, Date.now())) window.location.reload()
+})
 
 if ('serviceWorker' in navigator) {
   navigator.serviceWorker.register('/sw.js', { updateViaCache: 'none' }).catch(() => {})

@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto'
+import { builtinModules } from 'node:module'
 import { readFile, writeFile } from 'node:fs/promises'
 import { resolve } from 'node:path'
 
@@ -6,6 +7,7 @@ import type { Plugin, Rollup } from 'vite-plus'
 
 import { brokerFrameScript } from '@fkn/lib/broker-frame'
 import preact from '@preact/preset-vite'
+import { nodePolyfills } from 'vite-plugin-node-polyfills'
 import { build, defineConfig, lazyPlugins } from 'vite-plus'
 
 type Reply = { setHeader: (name: string, value: string) => void, end: (body: string | Buffer) => void }
@@ -16,6 +18,21 @@ const restrictedImports = (patterns: Pattern[]): ['error', { patterns: Pattern[]
 
 const LIB_ONLY_IN_FKN: Pattern = { regex: '^@fkn/lib(/|$)', message: 'Only src/platform/fkn.ts imports @fkn/lib.' }
 const NO_TESTS: Pattern = { regex: '(^|/)tests/', message: 'Shipping code does not import from tests/.' }
+
+// A Node builtin nothing supplies is replaced by an empty stub, and what imports it throws once it runs. The stub
+// leaves no trace in the built files, so the build fails here instead. The three names @fkn/lib needs never get this
+// far: the polyfill plugin's aliases answer them first.
+const noStubbedBuiltins = (): Plugin => ({
+  name: 'drive-no-stubbed-builtins',
+  apply: 'build',
+  enforce: 'pre',
+  resolveId(id, importer) {
+    if (!builtinModules.includes(id.replace(/^node:/, ''))) return
+    // The stream shim asks for util only for a debug log it guards, so that one may stay empty.
+    if (id === 'util' && importer?.includes('/readable-stream/')) return
+    this.error(`The Node builtin "${id}" is imported by ${importer ?? 'the entry'} and nothing supplies it in the browser.`)
+  },
+})
 
 const brokerFrame = (mock: boolean): Plugin => ({
   name: 'drive-broker-frame',
@@ -305,6 +322,18 @@ export default defineConfig(() => {
       outDir: 'build',
     },
     plugins: lazyPlugins(() => [
+      // the shim's dual exports map bundles buffer twice unless pinned to one build, and rolldown does not re-alias
+      {
+        name: 'drive-resolve-buffer-shim',
+        enforce: 'pre',
+        resolveId: id =>
+          (id === 'vite-plugin-node-polyfills/shims/buffer'
+            ? resolve(import.meta.dirname, 'node_modules/vite-plugin-node-polyfills/shims/buffer/dist/index.js')
+            : undefined),
+      },
+      // @fkn/lib imports buffer, events and stream as bare names; without these three the build stubs them out.
+      nodePolyfills({ include: ['buffer', 'events', 'stream'], protocolImports: false }),
+      noStubbedBuiltins(),
       brokerFrame(mock),
       serviceWorker(mock),
       vendorAssets(),

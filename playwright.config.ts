@@ -4,6 +4,22 @@ import { existsSync } from 'node:fs'
 import { defineConfig, devices } from '@playwright/test'
 
 const PORT = process.env.DRIVE_TEST_PORT || '4581'
+export const PROD_PORT = process.env.DRIVE_PROD_PORT || '4583'
+
+export const testServer = {
+  command: `node tests/e2e/server.mjs build-test ${PORT}`,
+  url: `http://127.0.0.1:${PORT}`,
+  reuseExistingServer: false,
+  timeout: 30_000,
+}
+
+/** The production build as it is deployed, for the one spec that boots it. `npm run build` makes it. */
+const prodServer = {
+  command: `node tests/e2e/server.mjs build ${PROD_PORT}`,
+  url: `http://127.0.0.1:${PROD_PORT}`,
+  reuseExistingServer: false,
+  timeout: 30_000,
+}
 
 const detectChromePath = (): string | undefined => {
   if (process.env.DRIVE_CHROME) return process.env.DRIVE_CHROME
@@ -31,12 +47,7 @@ export default defineConfig({
     actionTimeout: 10_000,
     navigationTimeout: 15_000,
   },
-  webServer: {
-    command: `node tests/e2e/server.mjs build-test ${PORT}`,
-    url: `http://127.0.0.1:${PORT}`,
-    reuseExistingServer: false,
-    timeout: 30_000,
-  },
+  webServer: [testServer, prodServer],
   projects: [
     {
       name: 'chromium',

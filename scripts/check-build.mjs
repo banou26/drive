@@ -64,5 +64,15 @@ check(carriers.join() === 'heif/libheif.js', `the HEIF decoder is in ${carriers.
 check(!/\bhttps?:\/\/[^\s'"`)]*heif/i.test(text), 'a built file loads the HEIF decoder from another host')
 check(read('licenses/libheif.txt').includes('GNU LESSER GENERAL PUBLIC LICENSE'), 'licenses/libheif.txt is missing')
 
+// A Node builtin the bundler could not supply is replaced by an empty stub, and what imports it breaks when it runs.
+for (const entry of files.filter(each => each.name.endsWith('.js'))) {
+  const path = join(entry.parentPath, entry.name)
+  const code = readFileSync(path, 'utf8')
+  check(
+    !code.includes('__vite-browser-external') && !code.includes('has been externalized for browser compatibility'),
+    `${path} holds a stub in place of a Node builtin`,
+  )
+}
+
 for (const failure of failures) console.error(failure)
 process.exit(failures.length > 0 ? 1 : 0)
