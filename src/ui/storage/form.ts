@@ -111,19 +111,26 @@ const checkWebDav = (form: StorageForm, common: Common): Checked => {
   return { config: { kind: 'webdav', ...common, url: href.endsWith('/') ? href : `${href}/`, auth } }
 }
 
-const checkSite = (form: StorageForm, common: Common): Checked => {
+/** A service a site storage can be in, and whether it works in the browser's own session. */
+export type SiteService = { id: string, native: boolean }
+
+const checkSite = (form: StorageForm, common: Common, services: readonly SiteService[]): Checked => {
   const folder = form.folder.split('/').map(segment => segment.trim()).filter(Boolean).join('/')
   const problem = required('folder', folder, 255, 'Enter a folder.')
   if (problem) return problem
-  return { config: { kind: 'site', ...common, provider: form.provider, jar: form.native ? 'native' : 'persistent', folder } }
+  const native = form.native && services.some(service => service.id === form.provider && service.native)
+  return { config: { kind: 'site', ...common, provider: form.provider, jar: native ? 'native' : 'persistent', folder } }
 }
 
-/** The config the form describes, or the first field that cannot be used and the line to show under it. */
-export const checkForm = (form: StorageForm): Checked => {
+/**
+ * The config the form describes, or the first field that cannot be used and the line to show under it. A site storage
+ * is on the browser's own session only when its service in `services` works there.
+ */
+export const checkForm = (form: StorageForm, services: readonly SiteService[] = []): Checked => {
   const common = { name: form.name.trim(), encrypted: form.encrypted, mirror: form.mirror }
   const problem = required('name', common.name, 100, 'Enter a name.')
   if (problem) return problem
   if (form.kind === 'local') return { config: { kind: 'local', ...common } }
-  if (form.kind === 'site') return checkSite(form, common)
+  if (form.kind === 'site') return checkSite(form, common, services)
   return form.kind === 'webdav' ? checkWebDav(form, common) : checkS3(form, common)
 }

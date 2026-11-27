@@ -14,9 +14,16 @@ test('the privacy page says what is kept of storage a person adds', async ({ pag
   await expect(page.getByText('If you add storage of your own (an S3 bucket, a WebDAV server or a folder on this device), its address and credentials are kept in your encrypted library and nowhere else.')).toBeVisible()
   await expect(page.getByText('a file read this way passes through the FKN relay unencrypted')).toBeVisible()
   await expect(page.getByRole('heading', { name: 'Storage in another service', level: 2 })).toBeVisible()
-  await expect(page.getByText('If you add storage inside another service, Drive opens that service\'s own web app in a frame and stores your files through it, in the session you signed in to there.')).toBeVisible()
-  await expect(page.getByText('Google Drive is the service Drive can use this way today.')).toBeVisible()
-  await expect(page.getByText('Without the extension, that service is reached through FKN\'s servers, so it sees an FKN address and not yours. What you upload and download there counts toward a daily volume: a free FKN account moves 5 GB a day at full speed and is slowed after that until the next day (UTC). Files there are encrypted in your browser unless you turn encryption off for that storage. With encryption off, they pass through FKN\'s servers readable.')).toBeVisible()
+  for (const sentence of [
+    'If you add storage inside another service, Drive opens pages of that service in a frame and stores your files through them, in the session you signed in to there.',
+    'Google Drive is the service Drive can use this way today.',
+    'For Google Drive the frame holds empty pages at drive.google.com and drive.usercontent.google.com.',
+    'It is not your browser\'s own Google session: signing in to Google in a browser tab does not sign Drive in.',
+    'That service is reached through FKN\'s servers, so it sees an FKN address and not yours. What you upload and download there counts toward a daily volume: a free FKN account moves 5 GB a day at full speed and is slowed after that until the next day (UTC).',
+    'With encryption off, they pass through FKN\'s servers readable.',
+    'A file that Drive deletes from Google Drive is deleted there for good at once. It does not go to Google Drive\'s trash. This also happens to the older copy when a file is stored again.',
+  ]) await expect(page.getByText(sentence), sentence).toBeVisible()
+  await expect(page.getByText('Without the extension')).toHaveCount(0)
   await expect(page.getByText('daily relay volume')).toHaveCount(0)
 })
 

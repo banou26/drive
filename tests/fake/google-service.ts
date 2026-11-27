@@ -88,8 +88,6 @@ export const createGoogleService = (options: GoogleOptions = {}) => {
     page: null as null | number,
     /** A ranged download answers its bytes under a Content-Range naming another range. */
     skewRange: false,
-    /** Where the usercontent host's robots.txt redirects to, as a sign-in would. */
-    robots: null as null | string,
     /** Called with each request before it is answered; may hold it. */
     before: null as null | ((request: MockRequest) => void | Promise<void>),
     /** Called with each request and its answer once the service acted on it; may hold the answer. */
@@ -389,10 +387,6 @@ export const createGoogleService = (options: GoogleOptions = {}) => {
       })
     }
     if (url.pathname === '/download' && request.method === 'GET') return download(request, url)
-    if (url.pathname === '/robots.txt' && request.method === 'GET') {
-      if (state.robots) return answer(302, null, { location: state.robots })
-      return answer(200, 'User-agent: *\nDisallow: /\n', { 'content-type': 'text/plain; charset=utf-8' })
-    }
     return error(404, 'notFound')
   }
 

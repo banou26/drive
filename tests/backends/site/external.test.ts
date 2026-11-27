@@ -21,6 +21,9 @@ import { mount, mounted } from './rig'
 
 const relay = { fetch: () => Promise.reject(new Error('unused')) }
 
+/** The memory service as a provider that does not work in the browser's own session. */
+const PLAIN = { ...MEMORY_PROVIDER, id: 'plain', name: 'Plain Files', native: undefined }
+
 const site = (id: string, encrypted: boolean, provider = 'memory'): BackendEntry =>
   ({ id, kind: 'site', name: 'Files', provider, jar: 'persistent', folder: 'Drive', encrypted, mirror: false })
 
@@ -39,7 +42,7 @@ const setup = (signedInBefore = true) => {
   const seen = (id: string) => flags.get(id) ?? flags.set(id, createSeen(signedInBefore)).get(id) as Seen
   const service = createMemoryService()
   const fake = createFakeFrames({ origin: SERVICE_ORIGIN, fetch: service.fetch })
-  const sites = { frames: fake.frames, mount, providers: new Map([['memory', MEMORY_PROVIDER]]), seen }
+  const sites = { frames: fake.frames, mount, providers: new Map([['memory', MEMORY_PROVIDER], ['plain', PLAIN]]), seen }
   const registry = createBackends({ objects: {} as never, relay, handles: createMemoryLocalHandles(), sites })
   closers.push(() => {
     registry.close()
@@ -92,8 +95,8 @@ describe('a site backend from the registry', () => {
     await library.sync()
     const backends = () => rig.registry.for(library.view())
     const storage = createStorage({ library, backends }, { relay, handles: createMemoryLocalHandles(), sites: rig.sites, site: rig.registry.site })
-    const add = (provider = 'memory') =>
-      storage.add({ kind: 'site', name: 'Files', provider, jar: 'persistent', folder: 'Drive', encrypted: true, mirror: false })
+    const add = (provider = 'memory', jar: 'persistent' | 'native' = 'persistent') =>
+      storage.add({ kind: 'site', name: 'Files', provider, jar, folder: 'Drive', encrypted: true, mirror: false })
     return { ...rig, backends, storage, add }
   }
 
@@ -129,7 +132,22 @@ describe('a site backend from the registry', () => {
   test('storage.status answers no-service for a provider this build does not know, and lists the ones it knows', async () => {
     const { fake, storage, add } = await storageOver()
     expect(await storage.status(await add('nowhere'))).toBe('no-service')
-    expect([fake.counts.attaches, storage.services]).toEqual([0, [{ id: 'memory', name: 'Memory Files' }]])
+    expect([fake.counts.attaches, storage.services]).toEqual([0, [
+      { id: 'memory', name: 'Memory Files', native: true },
+      { id: 'plain', name: 'Plain Files', native: false },
+    ]])
+  })
+
+  test('a storage on the browser\'s own session in a service that does not work there is one this build does not know', async () => {
+    const { fake, backends, storage, add } = await storageOver(false)
+    const id = await add('plain', 'native')
+    expect(await storage.status(id)).toBe('no-service')
+    await expect(backends().get(id)!.put(new Blob(['x']))).rejects.toMatchObject({ code: 'not-found' })
+    await expect(storage.signIn(id)).rejects.toThrow('This storage cannot be signed in to here.')
+    expect([fake.counts.attaches, fake.counts.windows]).toEqual([0, 0])
+    const served = await add('memory', 'native')
+    expect(await storage.status(served)).toBe('needs-sign-in')
+    expect(await storage.status(await add('plain'))).toBe('needs-sign-in')
   })
 
   test('storage.signIn opens the service\'s sign-in window before anything else, and answers false when it cannot', async () => {

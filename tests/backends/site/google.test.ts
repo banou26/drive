@@ -3,7 +3,6 @@
 // replaced in the middle of an upload, and a file's bytes sit on another origin behind a confirmation: through all of it
 // a path must read as one file, an upload must end as exactly one file of the right bytes, and a sign-out must stop the
 // storage instead of failing every file.
-import type { FrameJar } from '../../../src/platform/port'
 import type { MockRequest } from '../../fake/google-service'
 import type { GoogleRig } from './google-rig'
 
@@ -12,14 +11,13 @@ import { describe, expect, test } from 'vite-plus/test'
 import { createBridge } from '../../../src/backends/site/bridge'
 import { GOOGLE_DRIVE } from '../../../src/backends/site/google'
 import { readAll } from '../../../src/crypto/bytes'
-import { ACCOUNTS, DRIVE, FILES, USERCONTENT } from '../../fake/google-service'
+import { DRIVE, FILES, USERCONTENT } from '../../fake/google-service'
 import { FOLDER, googleRig } from './google-rig'
 import { mount, settle, until } from './rig'
 
 const MIB = 1_048_576
 const PING = 2_000
 const IDLE = 5 * 60_000
-const JARS: FrameJar[] = ['persistent', 'native']
 
 const patterned = (size: number, seed = 0) => Uint8Array.from({ length: size }, (_, index) => (index * 31 + seed + (index >> 16)) & 255)
 const text = async (stream: ReadableStream<Uint8Array>) => new TextDecoder().decode(await readAll(stream))
@@ -48,13 +46,6 @@ describe('signing in', () => {
     expect(rig.session.status()).toBe('signed-out')
     expect(requested(rig, 'GET drive.google.com/drive/my-drive')).toBe(2)
     expect(requested(rig, 'GET clients6.google.com')).toBe(0)
-  })
-
-  test('on the extension, a redirect off Drive at the first load is signed out and nothing is installed there', async () => {
-    const rig = await googleRig({ jar: 'native', signedIn: false })
-    await expect(rig.store.size('a.txt')).rejects.toMatchObject({ code: 'denied' })
-    expect([rig.session.status(), rig.fake.counts.evaluates, rig.fake.open()]).toEqual(['signed-out', 1, 0])
-    expect(rig.google.state.log).toEqual(['GET drive.google.com/drive/my-drive', 'GET accounts.google.com/ServiceLogin'])
   })
 
   test('a 401 in the middle checks the sign-in again: signed out stops the storage, and signing in brings it back', async () => {
@@ -102,18 +93,18 @@ describe('signing in', () => {
     expect((await rig.store.list('')).map(entry => entry.path)).toEqual(['deep/a.txt'])
   })
 
-  test.for(JARS)('on %s each page asks once to run code, the reader\'s on the first read', async jar => {
-    const rig = await googleRig({ jar })
+  test('each page asks once to run code, the reader\'s on the first read', async () => {
+    const rig = await googleRig()
     await rig.store.put('a.txt', new Blob(['abc']))
     expect(rig.fake.counts.allows).toBe(1)
     await text(rig.store.read('a.txt', 0, 3))
     await text(rig.store.read('a.txt', 0, 3))
     expect(rig.fake.counts.allows).toBe(2)
-    expect(rig.fake.counts.blanks).toEqual(jar === 'native' ? [] : [`${DRIVE}/`, `${USERCONTENT}/`])
+    expect(rig.fake.counts.blanks).toEqual([`${DRIVE}/`, `${USERCONTENT}/`])
   })
 
-  test.for(JARS)('on %s a busy answer from Drive\'s page is unavailable, and any other refusal is signed out', async jar => {
-    const rig = await googleRig({ jar })
+  test('a busy answer from Drive\'s page is unavailable, and any other refusal is signed out', async () => {
+    const rig = await googleRig()
     for (const status of [503, 429]) {
       rig.google.state.page = status
       await expect(rig.store.size('a.txt'), String(status)).rejects.toMatchObject({ code: 'unavailable', message: `Google Drive is busy (${status}).` })
@@ -209,16 +200,16 @@ describe('the path model', () => {
 })
 
 describe('uploads', () => {
-  test.for(JARS)('on %s an overwrite leaves one file, of the new bytes', async jar => {
-    const rig = await googleRig({ jar })
+  test('an overwrite leaves one file, of the new bytes', async () => {
+    const rig = await googleRig()
     await rig.store.put('o.bin', new Blob([patterned(5_000, 1)]))
     await rig.store.put('o.bin', new Blob([patterned(7_000, 2)]))
     expect(rig.google.files()).toEqual([`${FOLDER}/o.bin`])
     expect(same(rig.google.bytes(`${FOLDER}/o.bin`)[0], patterned(7_000, 2))).toBe(true)
   })
 
-  test.for(JARS)('on %s an empty file is made with no upload, read back empty without a request, and overwritten to one', async jar => {
-    const rig = await googleRig({ jar })
+  test('an empty file is made with no upload, read back empty without a request, and overwritten to one', async () => {
+    const rig = await googleRig()
     await rig.store.put('empty.bin', new Blob([]))
     await rig.store.put('empty.bin', new Blob([]))
     expect(requested(rig, 'POST clients6.google.com/upload')).toBe(0)
@@ -278,8 +269,9 @@ describe('uploads', () => {
     expect(await rig.store.size('stopped.bin')).toBe(null)
   })
 
-  const replaced = async (rig: GoogleRig, path: string, bytes: Uint8Array) => {
-    const result = await settle(rig.store.put(path, new Blob([bytes as Uint8Array<ArrayBuffer>])), rig.timers, PING)
+  const replaced = async (rig: GoogleRig, path: string, bytes: Uint8Array, stream = false) => {
+    const blob = new Blob([bytes as Uint8Array<ArrayBuffer>])
+    const result = await settle(rig.store.put(path, stream ? { size: blob.size, stream: blob.stream() } : blob), rig.timers, PING)
     expect(result.error).toBe(undefined)
     expect(rig.google.files()).toEqual([`${FOLDER}/${path}`])
     expect(same(rig.google.bytes(`${FOLDER}/${path}`)[0], bytes)).toBe(true)
@@ -315,34 +307,41 @@ describe('uploads', () => {
     expect([chunks, taken]).toEqual([4, 20 * MIB])
   })
 
-  test('a page replaced after the last write landed but before its answer, over an older file, ends with one file', async () => {
-    const rig = await googleRig()
-    await rig.store.put('final.bin', new Blob([patterned(1_000, 9)]))
-    let chunks = 0
-    rig.google.state.after = request => {
-      if (isChunk(request) && ++chunks === 3) {
-        rig.fake.navigate(DRIVE)
-        return hold()
+  // Google answers the state of a finished upload with its file, so every byte counts as held and nothing starts again.
+  test.for([['a Blob', false], ['a stream', true]] as const)(
+    '%s whose last write landed before its page was replaced, over an older file, ends with one file and sends no chunk twice',
+    async ([, stream]) => {
+      const rig = await googleRig()
+      await rig.store.put('final.bin', new Blob([patterned(1_000, 9)]))
+      const starts = requested(rig, 'POST clients6.google.com/upload')
+      let chunks = 0
+      rig.google.state.after = request => {
+        if (isChunk(request) && ++chunks === 3) {
+          rig.fake.navigate(DRIVE)
+          return hold()
+        }
       }
-    }
-    await replaced(rig, 'final.bin', patterned(20 * MIB, 5))
-  })
+      await replaced(rig, 'final.bin', patterned(20 * MIB, 5), stream)
+      expect([chunks, requested(rig, 'POST clients6.google.com/upload') - starts]).toEqual([3, 1])
+    },
+  )
 
-  test('a page replaced during the commit, over an older file, ends with one file and is not sent again', async () => {
+  test('a page replaced during the commit, over an older file, ends with one file and sends no chunk again', async () => {
     const rig = await googleRig()
     await rig.store.put('commit.bin', new Blob([patterned(1_000, 9)]))
     let landed = false
     let lists = 0
+    let chunks = 0
     rig.google.state.before = request => {
+      if (isChunk(request)) chunks++
       if (isChunk(request) && request.headers['content-range']?.endsWith(`/${20 * MIB}`) && request.headers['content-range'].includes(`-${20 * MIB - 1}/`)) landed = true
       else if (landed && isList(request) && ++lists === 3) {
         rig.fake.navigate(DRIVE)
         return hold()
       }
     }
-    const before = requested(rig, 'PUT clients6.google.com/upload')
     await replaced(rig, 'commit.bin', patterned(20 * MIB, 6))
-    expect(requested(rig, 'PUT clients6.google.com/upload') - before).toBe(4)
+    expect(chunks).toBe(3)
   })
 
   test('a fresh page commits an upload it did not see finish by asking Google, and refuses one not complete', async () => {
@@ -363,7 +362,7 @@ describe('uploads', () => {
     const { location } = JSON.parse(handle) as { location: string }
     const landed = await rig.google.handle({ method: 'PUT', url: location, headers: { 'content-range': 'bytes 3-4/5' }, body: new Uint8Array([4, 5]), origin: null, cookies: {} })
     expect(landed.status).toBe(200)
-    await expect(fresh.call('offset', [handle])).rejects.toMatchObject({ code: 'not-found' })
+    expect(await fresh.call('offset', [handle])).toBe(5)
     await fresh.call('commit', [handle])
     expect(rig.google.files()).toEqual([`${FOLDER}/fresh.bin`])
     expect([...rig.google.bytes(`${FOLDER}/fresh.bin`)[0] ?? []]).toEqual([1, 2, 3, 4, 5])
@@ -372,29 +371,8 @@ describe('uploads', () => {
 })
 
 describe('reads', () => {
-  test('on the extension the reader page is attached with no blank page, loads the reader\'s page, and reads through it', async () => {
-    const rig = await googleRig({ jar: 'native' })
-    const bytes = patterned(3 * MIB, 8)
-    await rig.store.put('three.bin', new Blob([bytes]))
-    expect(rig.fake.origins()).toEqual([DRIVE])
-    expect(same(await readAll(rig.store.read('three.bin', MIB - 1, 2 * MIB + 1)), bytes.slice(MIB - 1, 2 * MIB + 1))).toBe(true)
-    expect([rig.fake.origins(), rig.fake.counts.blanks]).toEqual([[DRIVE, USERCONTENT], []])
-    expect(requested(rig, 'GET drive.usercontent.google.com/robots.txt')).toBe(1)
-    expect(rig.google.state.ranges).toEqual([`${MIB - 1}-${2 * MIB + 1}`])
-  })
-
-  test('on the extension a reader page that lands off its origin rejects unavailable and leaves no frame of its own', async () => {
-    const rig = await googleRig({ jar: 'native' })
-    await rig.store.put('a.txt', new Blob(['abc']))
-    rig.google.state.robots = `${ACCOUNTS}/ServiceLogin`
-    await expect(readAll(rig.store.read('a.txt', 0, 3))).rejects.toMatchObject({ code: 'unavailable' })
-    expect([rig.fake.origins(), rig.fake.open(), requested(rig, 'GET drive.usercontent.google.com/download')]).toEqual([[DRIVE], 1, 0])
-    rig.google.state.robots = null
-    expect(await text(rig.store.read('a.txt', 0, 3))).toBe('abc')
-  })
-
-  test.for(JARS)('on %s the reader page is attached on the first read and kept for the next', async jar => {
-    const rig = await googleRig({ jar })
+  test('the reader page is attached on the first read and kept for the next', async () => {
+    const rig = await googleRig()
     await rig.store.put('a.bin', new Blob([patterned(3 * MIB, 1)]))
     expect(rig.fake.origins()).toEqual([DRIVE])
     expect(same(await readAll(rig.store.read('a.bin', MIB - 1, 2 * MIB + 1)), patterned(3 * MIB, 1).slice(MIB - 1, 2 * MIB + 1))).toBe(true)
@@ -403,8 +381,8 @@ describe('reads', () => {
     expect([rig.fake.origins(), rig.fake.counts.attaches]).toEqual([[DRIVE, USERCONTENT], 2])
   })
 
-  test.for(JARS)('on %s an address Drive gives on a googleusercontent.com host is read by its length, its range not being exposed', async jar => {
-    const rig = await googleRig({ jar, service: { files: 'googleusercontent' } })
+  test('an address Drive gives on a googleusercontent.com host is read by its length, its range not being exposed', async () => {
+    const rig = await googleRig({ service: { files: 'googleusercontent' } })
     const bytes = patterned(2 * MIB, 5)
     await rig.store.put('far.bin', new Blob([bytes]))
     rig.google.gate(`${FOLDER}/far.bin`)
@@ -412,16 +390,16 @@ describe('reads', () => {
     expect(requested(rig, `GET ${new URL(FILES).host}/docs/`)).toBe(1)
   })
 
-  test.for(JARS)('on %s an answer whose Content-Range names another range is refused', async jar => {
-    const rig = await googleRig({ jar })
+  test('an answer whose Content-Range names another range is refused', async () => {
+    const rig = await googleRig()
     await rig.store.put('a.txt', new Blob(['0123456789']))
     rig.google.state.skewRange = true
     await expect(readAll(rig.store.read('a.txt', 2, 5))).rejects.toMatchObject({ code: 'unavailable', message: 'The file could not be read.' })
     expect(requested(rig, 'POST drive.usercontent.google.com/uc')).toBe(1)
   })
 
-  test.for(JARS)('on %s a range past the end is cut at the end, and one starting there asks nothing', async jar => {
-    const rig = await googleRig({ jar })
+  test('a range past the end is cut at the end, and one starting there asks nothing', async () => {
+    const rig = await googleRig()
     await rig.store.put('ten.txt', new Blob(['0123456789']))
     expect(await text(rig.store.read('ten.txt', 5, 100))).toBe('56789')
     const asked = rig.google.state.ranges.length
@@ -430,16 +408,16 @@ describe('reads', () => {
     expect(rig.google.state.ranges.length).toBe(asked)
   })
 
-  test.for(JARS)('on %s a file behind the confirmation page is read through the address Drive gives', async jar => {
-    const rig = await googleRig({ jar })
+  test('a file behind the confirmation page is read through the address Drive gives', async () => {
+    const rig = await googleRig()
     await rig.store.put('gated.bin', new Blob([patterned(2 * MIB, 2)]))
     rig.google.gate(`${FOLDER}/gated.bin`)
     expect(same(await readAll(rig.store.read('gated.bin', 0, 2 * MIB)), patterned(2 * MIB, 2))).toBe(true)
     expect(requested(rig, 'POST drive.usercontent.google.com/uc')).toBe(1)
   })
 
-  test.for(JARS)('on %s a failed unlock rejects as it failed, and a second refused read rejects unavailable', async jar => {
-    const rig = await googleRig({ jar })
+  test('a failed unlock rejects as it failed, and a second refused read rejects unavailable', async () => {
+    const rig = await googleRig()
     await rig.store.put('gated.bin', new Blob(['secret']))
     rig.google.gate(`${FOLDER}/gated.bin`)
     rig.google.state.after = (request, response) => {
@@ -453,16 +431,16 @@ describe('reads', () => {
     expect(requested(rig, 'POST drive.usercontent.google.com/uc')).toBe(2)
   })
 
-  test.for(JARS)('on %s a read after Google signed out rejects signed out', async jar => {
-    const rig = await googleRig({ jar })
+  test('a read after Google signed out rejects signed out', async () => {
+    const rig = await googleRig()
     await rig.store.put('a.txt', new Blob(['abc']))
     rig.google.signOut()
     await expect(readAll(rig.store.read('a.txt', 0, 3))).rejects.toMatchObject({ code: 'denied' })
     expect(rig.session.status()).toBe('signed-out')
   })
 
-  test.for(JARS)('on %s the idle timer closes the service\'s page and the reader\'s together', async jar => {
-    const rig = await googleRig({ jar })
+  test('the idle timer closes the service\'s page and the reader\'s together', async () => {
+    const rig = await googleRig()
     await rig.store.put('a.txt', new Blob(['abc']))
     await text(rig.store.read('a.txt', 0, 3))
     expect(rig.fake.open()).toBe(2)
@@ -476,9 +454,76 @@ describe('reads', () => {
     const { url } = GOOGLE_DRIVE.reader ?? { url: () => '' }
     expect(url({ id: 'a b', size: 1 })).toBe(`${USERCONTENT}/download?id=a%20b&export=download&authuser=0&confirm=t`)
     expect(url({ id: 'x', size: 1, url: `${USERCONTENT}/download?id=x&at=t` })).toBe(`${USERCONTENT}/download?id=x&at=t`)
-    expect(url({ id: 'x', size: 1, url: 'https://doc-0k-4s.googleusercontent.com/x' })).toBe('https://doc-0k-4s.googleusercontent.com/x')
-    for (const bad of ['http://drive.usercontent.google.com/x', 'https://example.com/x', 'https://googleusercontent.com.example.com/x', 'https://drive.usercontent.google.com:8443/x', 'not a url']) {
+    for (const good of ['https://doc-0s-8k-docs.googleusercontent.com/docs/x', 'https://a1.docs.googleusercontent.com/x']) expect(url({ id: 'x', size: 1, url: good }), good).toBe(good)
+    for (const bad of [
+      'http://drive.usercontent.google.com/x',
+      'https://example.com/x',
+      'https://googleusercontent.com.example.com/x',
+      'https://drive.usercontent.google.com:8443/x',
+      'https://lh3.googleusercontent.com/x',
+      'https://evil.googleusercontent.com/x',
+      'https://evil-docs.googleusercontent.com/x',
+      'https://docs.googleusercontent.com/x',
+      'https://docs.googleusercontent.com.example.org/x',
+      'not a url',
+    ]) {
       expect(() => url({ id: 'x', size: 1, url: bad }), bad).toThrow(expect.objectContaining({ code: 'unavailable' }))
     }
+  })
+})
+
+describe('the browser\'s own session', () => {
+  test('a Google Drive storage set to it is not served: every operation rejects unavailable, nothing is attached, a sign-in answers false', async () => {
+    const rig = await googleRig({ jar: 'native' })
+    const refused = { code: 'unavailable', message: 'Google Drive does not work in the browser\'s own session.' }
+    await expect(rig.store.size('a.txt')).rejects.toMatchObject(refused)
+    await expect(rig.store.put('a.txt', new Blob(['a']))).rejects.toMatchObject(refused)
+    await expect(readAll(rig.store.read('a.txt', 0, 1))).rejects.toMatchObject(refused)
+    let closed = false
+    const window = await rig.fake.frames.window({ url: GOOGLE_DRIVE.signInUrl, domains: GOOGLE_DRIVE.domains, jar: 'native' })
+    void window.closed.then(() => {
+      closed = true
+    })
+    expect(await rig.session.signIn(window)).toBe(false)
+    expect(await until(() => closed)).toBe(true)
+    expect([rig.fake.counts.attaches, rig.google.state.log]).toEqual([0, ['POST accounts.google.com/signin']])
+  })
+})
+
+describe('answers Drive does not read', () => {
+  const garbled = (match: (request: MockRequest) => boolean, body: string) => (request: MockRequest, response: { status: number, body: unknown, headers: Record<string, string> }) => {
+    if (!match(request)) return
+    response.status = 200
+    response.body = body
+    response.headers['content-type'] = body.startsWith('<') ? 'text/html; charset=utf-8' : 'application/json'
+  }
+  const FIXED = { code: 'unavailable', message: 'Google Drive answered something Drive does not read.' }
+  const isAbout = (request: MockRequest) => new URL(request.url).pathname.endsWith('/about')
+
+  test('an HTML page in place of the account is refused with a fixed line that carries nothing of it', async () => {
+    const rig = await googleRig()
+    rig.google.state.after = garbled(isAbout, '<html><body>secret-account-page</body></html>')
+    const error = await rig.store.size('a.txt').catch((caught: unknown) => caught)
+    expect(error).toMatchObject(FIXED)
+    expect(JSON.stringify(error)).not.toContain('secret')
+  })
+
+  test('a cut listing is refused with the same fixed line', async () => {
+    const rig = await googleRig()
+    await rig.store.put('a.txt', new Blob(['abc']))
+    rig.google.state.after = garbled(isList, '{"items":[{"id":"secret-listing-')
+    const error = await rig.store.list('').catch((caught: unknown) => caught)
+    expect(error).toMatchObject(FIXED)
+    expect((error as Error).message).not.toContain('secret')
+  })
+
+  test('a cut answer to open a file behind the confirmation page is refused with the same fixed line', async () => {
+    const rig = await googleRig()
+    await rig.store.put('gated.bin', new Blob(['data']))
+    rig.google.gate(`${FOLDER}/gated.bin`)
+    rig.google.state.after = garbled(request => request.method === 'POST' && request.url.includes('/uc?'), ')]}\'\n{"downloadUrl":"https://secret-')
+    const error = await readAll(rig.store.read('gated.bin', 0, 4)).catch((caught: unknown) => caught)
+    expect(error).toMatchObject(FIXED)
+    expect((error as Error).message).not.toContain('secret')
   })
 })

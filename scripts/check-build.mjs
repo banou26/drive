@@ -48,8 +48,10 @@ if (fake) {
   check(!policy.split(/[\s;]+/).some(source => source.startsWith('http:')), 'the policy allows an http: source')
 }
 check(headers.includes('Content-Security-Policy: default-src \'self\''), '_headers has no policy')
-const FRAMES = 'frame-src \'self\' https://fkn.app https://drive.google.com https://accounts.google.com https://drive.usercontent.google.com'
-check(directives.includes(FRAMES), `the policy does not have ${FRAMES}`)
+const FRAMES = fake
+  ? 'frame-src \'self\' https://fkn.app https://drive.google.com https://accounts.google.com https://drive.usercontent.google.com'
+  : 'frame-src \'self\' https://fkn.app'
+check(directives.filter(directive => directive.startsWith('frame-src ')).join() === FRAMES, `the policy does not have exactly ${FRAMES}`)
 check(worker.includes('/__dl/') && worker.includes('/__media/'), 'sw.js does not carry the worker protocol')
 check(!/\bimport\s*[\s("'{*]|\bimportScripts\b/.test(worker), 'sw.js imports another file')
 for (const name of ['drive.webmanifest', 'photos.webmanifest', 'drive.svg', 'photos.svg']) check(existsSync(join(dir, name)), `${name} is missing`)

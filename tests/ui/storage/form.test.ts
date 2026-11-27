@@ -18,8 +18,10 @@ const local = (change: Partial<StorageForm> = {}): StorageForm => ({ ...emptyFor
 
 const site = (change: Partial<StorageForm> = {}): StorageForm => ({ ...emptyForm('site', 'memory'), name: 'Files', ...change })
 
+const SERVICES = [{ id: 'memory', native: true }, { id: 'google-drive', native: false }]
+
 const stored = (form: StorageForm) => {
-  const checked = checkForm(form)
+  const checked = checkForm(form, SERVICES)
   if (!('config' in checked)) throw new Error(`refused: ${checked.message}`)
   return checked.config
 }
@@ -97,6 +99,13 @@ describe('checkForm answers a config the library accepts', () => {
       kind: 'site', name: 'Files', provider: 'memory', jar: 'persistent', folder: 'FKN Drive', encrypted: true, mirror: false,
     })
     expect(accepted(site({ folder: ' /Apps//Drive / ', native: true, encrypted: false }))).toMatchObject({ folder: 'Apps/Drive', jar: 'native', encrypted: false })
+  })
+
+  test('a site whose service does not work in the browser\'s own session is on FKN\'s jar whatever the form holds', () => {
+    expect(accepted(site({ provider: 'google-drive', native: true }))).toMatchObject({ provider: 'google-drive', jar: 'persistent' })
+    expect(accepted(site({ provider: 'unknown', native: true }))).toMatchObject({ jar: 'persistent' })
+    expect(checkForm(site({ native: true }))).toMatchObject({ config: { jar: 'persistent' } })
+    expect(accepted(site({ native: true }))).toMatchObject({ jar: 'native' })
   })
 
   test('formOf reads back what checkForm saved', () => {

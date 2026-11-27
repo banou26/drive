@@ -77,7 +77,7 @@ const StorageDialog = ({ entry, onClose }: Props) => {
   )
 
   const tested = async (): Promise<BackendConfig | null> => {
-    const checked = checkForm(form)
+    const checked = checkForm(form, session.storage.services)
     const missing = form.kind === 'local' && !entry && !folder ? { field: 'folder' as const, message: 'Choose a folder.' } : null
     if ('field' in checked || missing) {
       setProblem('field' in checked ? checked : missing)
@@ -131,8 +131,12 @@ const StorageDialog = ({ entry, onClose }: Props) => {
     ...(own ? [{ value: `site:${entry.provider}`, label: 'Another service' }] : []),
   ]
   const kind = form.kind === 'site' ? `site:${form.provider}` : form.kind
-  const setKind = (value: string) =>
-    set(value.startsWith('site:') ? { kind: 'site', provider: value.slice(5) } : { kind: value as StorageForm['kind'] })
+  const nativeOf = (provider: string) => session.storage.services.some(service => service.id === provider && service.native)
+  const setKind = (value: string) => {
+    if (!value.startsWith('site:')) return set({ kind: value as StorageForm['kind'] })
+    const provider = value.slice(5)
+    set({ kind: 'site', provider, ...(nativeOf(provider) ? {} : { native: false }) })
+  }
   const site = form.kind === 'site'
 
   return (
@@ -178,7 +182,7 @@ const StorageDialog = ({ entry, onClose }: Props) => {
         {site && !entry ? (
           <>
             {field('folder', 'Folder', { verbatim: false })}
-            {session.storage.extension() ? (
+            {session.storage.extension() && nativeOf(form.provider) ? (
               <Check label="Use my browser's own session" checked={form.native} onChange={native => set({ native })} />
             ) : null}
           </>

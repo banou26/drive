@@ -183,6 +183,7 @@ export const MEMORY_PROVIDER: SiteProvider = {
   name: 'Memory Files',
   origin: SERVICE_ORIGIN,
   appUrl: `${SERVICE_ORIGIN}/app`,
+  native: true,
   signInUrl: `${SERVICE_ORIGIN}/sign-in`,
   domains: ['files.example.test'],
   signedIn: '#account',

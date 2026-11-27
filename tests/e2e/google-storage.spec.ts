@@ -8,7 +8,7 @@ import { createHash, randomBytes } from 'node:crypto'
 
 import { field, go, storageMenu, storageRow } from '../e2e-storage/rig'
 import { createGoogleService, DRIVE, USERCONTENT } from '../fake/google-service'
-import { diskFile, expect, newFolder, row, rowMenu, shell, test, upload, uploadRow, within } from './fixture'
+import { diskFile, expect, fake, newFolder, row, rowMenu, shell, test, upload, uploadRow, within } from './fixture'
 import { addGoogle, GOOGLE, makeDefault, signInGoogle } from './google-helpers'
 import { routeGoogle } from './google-routes'
 import { digest, fits } from './site-helpers'
@@ -63,6 +63,30 @@ test('Google Drive is added in the dialog, waits for a sign-in, and the window i
   await signInGoogle(page)
   await expect(entry).toContainText('Google Drive · Encrypted')
   expect(framesAt(page, DRIVE)).toHaveLength(1)
+})
+
+test('with the extension the browser\'s own session is offered for the memory service only, and Google Drive is added on FKN\'s jar', async ({ page }) => {
+  await shell(page)
+  await fake(page, 'setExtension', true)
+  await go(page, 'Storage')
+  await page.getByRole('button', { name: 'Add storage' }).click()
+  const dialog = page.getByRole('dialog', { name: 'Add storage' })
+  const own = dialog.getByLabel('Use my browser\'s own session', { exact: true })
+  await field(page, 'Kind').selectOption({ label: 'Memory Files' })
+  await own.check()
+  await field(page, 'Kind').selectOption({ label: 'Google Drive' })
+  await expect(own).toHaveCount(0)
+  await field(page, 'Name').fill(GOOGLE)
+  await dialog.getByRole('button', { name: 'Save' }).click()
+  await expect(dialog).toHaveCount(0)
+  await fake(page, 'setExtension', false)
+  const jars = await within(page.evaluate(() => {
+    const view = (globalThis as unknown as { __driveApp: { state: () => { session: { library: { view: () => { backends: Map<string, { name: string, jar?: string }> } } } } } })
+      .__driveApp.state().session.library.view()
+    return [...view.backends.values()].map(entry => `${entry.name} ${entry.jar}`)
+  }), 'the stored jar')
+  expect(jars).toEqual([`${GOOGLE} persistent`])
+  await expect(storageRow(page, GOOGLE)).toContainText('Not signed in on this device')
 })
 
 test('an encrypted file and a readable one in a folder reach Google Drive and come back whole through the reader', async ({ page }) => {

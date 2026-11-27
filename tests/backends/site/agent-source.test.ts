@@ -153,3 +153,13 @@ test('the Google agent and the reader agent, rebuilt in pages holding only a pag
     fake.closeAll()
   }
 })
+
+test('the reader agent answers an error that is not its own with a fixed line that carries nothing of it', async () => {
+  const body = new ReadableStream<Uint8Array>({ pull: controller => controller.error(new TypeError('secret body text')) })
+  const agent = rebuild(readerAgent, async () => new Response(body, { status: 206, headers: { 'content-range': 'bytes 0-3/4', 'content-length': '4' } }))
+  const channel = new MessageChannel()
+  ports.push(channel.port1, channel.port2)
+  agent(channel.port2, { folder: '' })
+  const reading = talk(channel.port1).open([`${USERCONTENT}/download?id=x`, 0, 4])
+  expect(await reading.pull()).toMatchObject({ ok: false, code: 'unavailable', message: 'The file could not be read.' })
+})

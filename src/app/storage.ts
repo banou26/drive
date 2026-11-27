@@ -11,7 +11,7 @@ import { SETTINGS_ID } from '../domain/ops'
 import { exposure } from '../domain/share-manifest'
 import { FKN_BACKEND } from '../domain/types'
 import { createMemoryLocalHandles } from '../backends/local-handles'
-import { testBackend } from '../backends/registry'
+import { servedProvider, testBackend } from '../backends/registry'
 import { PROVIDERS } from '../backends/site/providers'
 import { pool } from '../library/sync'
 import { isPack } from '../domain/photos'
@@ -25,7 +25,8 @@ export type { TestResult }
  */
 export type StorageStatus = 'ready' | 'needs-folder' | 'needs-permission' | 'needs-sign-in' | 'signed-out' | 'no-service'
 
-export type Service = { id: string, name: string }
+/** A service a site storage can be in; `native` when it also works in the browser's own session. */
+export type Service = { id: string, name: string, native: boolean }
 
 /** The commands over added storage. Each is one commit unless said, and resolves once it is stored. */
 export type StorageCommands = {
@@ -175,12 +176,12 @@ export const createStorage = (parts: Parts, deps: {
       return await deps.handles.permission(id) === 'granted' ? 'ready' : 'needs-permission'
     },
     watch: (id, listener) => sessionOf(id)?.subscribe(listener) ?? (() => {}),
-    services: [...providers.values()].map(({ id, name }) => ({ id, name })),
+    services: [...providers.values()].map(({ id, name, native }) => ({ id, name, native: native === true })),
     extension: () => deps.sites?.frames.extension() ?? false,
     signIn: id => {
       const entry = entryOf(id)
       const session = sessionOf(id)
-      const provider = entry?.kind === 'site' ? providers.get(entry.provider) : undefined
+      const provider = entry?.kind === 'site' ? servedProvider(providers, entry) : undefined
       if (!deps.sites || entry?.kind !== 'site' || !provider || !session) return refuse('This storage cannot be signed in to here.')
       return deps.sites.frames.window({ url: provider.signInUrl, domains: provider.domains, jar: entry.jar })
         .then(window => session.signIn(window), () => false)

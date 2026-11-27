@@ -1,5 +1,5 @@
 import type { BackendEntry, LibraryView } from '../domain/types'
-import type { Platform } from '../platform/port'
+import type { FrameJar, Platform } from '../platform/port'
 import type { LocalHandles } from './local-handles'
 import type { Backend } from './port'
 import type { RawStore, TestResult } from './raw'
@@ -32,12 +32,21 @@ export type BackendDeps = { objects: Platform['objects'], relay: Platform['relay
 
 type StoreDeps = Pick<BackendDeps, 'relay' | 'handles' | 'sites'>
 
+/**
+ * The provider that serves `entry` in this build: none when the build does not know it, or when the entry asks for the
+ * browser's own session and the provider does not work there.
+ */
+export const servedProvider = (providers: ReadonlyMap<string, SiteProvider>, entry: { provider: string, jar: FrameJar }) => {
+  const provider = providers.get(entry.provider)
+  return provider && (entry.jar !== 'native' || provider.native) ? provider : undefined
+}
+
 const rawStoreOf = (entry: BackendEntry, deps: StoreDeps): { raw: RawStore, session: SiteSession | null } => {
   if (entry.kind === 's3') return { raw: createS3Store(entry, { relay: deps.relay }), session: null }
   if (entry.kind === 'webdav') return { raw: createWebDavStore(entry), session: null }
   if (entry.kind === 'local') return { raw: createLocalStore(entry.id, deps.handles), session: null }
   if (!deps.sites) return { raw: createRefusingStore('unavailable', 'This storage is reached through a frame, which is not here.'), session: null }
-  const provider = (deps.sites.providers ?? PROVIDERS).get(entry.provider)
+  const provider = servedProvider(deps.sites.providers ?? PROVIDERS, entry)
   if (!provider) return { raw: createRefusingStore('not-found', `No storage service is known as ${entry.provider}.`), session: null }
   const session = createSiteSession({ frames: deps.sites.frames, mount: deps.sites.mount, provider, config: entry, seen: deps.sites.seen?.(entry.id) })
   return { raw: createSiteStore(session), session }

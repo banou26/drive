@@ -30,8 +30,8 @@ export const createSeen = (seen = false): Seen => ({
  * click, ever attaches the page there and asks to run code on it.
  * On FKN's jar a `blank` provider runs in an empty page presented at its origin; on the extension the page loads the
  * service's app, and a redirect off its origin is signed out. A provider with a `reader` reads bytes through a second
- * page on the reader's origin, empty on FKN's jar and the reader's `page` on the extension, attached on the first read
- * and closed with the first.
+ * empty page presented at the reader's origin, attached on the first read and closed with the first. On the browser's
+ * own session a provider that is not `native` is never attached: every operation rejects `unavailable`.
  */
 export type SiteSession = Pick<Bridge, 'call' | 'read' | 'upload'> & {
   status: () => SiteStatus
@@ -96,6 +96,8 @@ export const createSiteSession = (options: SiteSessionOptions): SiteSession => {
   }
 
   const reason = `Keep your Drive files in your ${provider.name} storage`
+  const unserved = config.jar === 'native' && !provider.native
+  const notServed = () => siteError('unavailable', `${provider.name} does not work in the browser's own session.`)
 
   const attachFrame = async (blank?: string) => {
     const iframe = options.mount()
@@ -127,7 +129,8 @@ export const createSiteSession = (options: SiteSessionOptions): SiteSession => {
       }
       if (!blank) {
         await page.goto(provider.appUrl)
-        if (config.jar === 'native' && await page.evaluate<string>('location.origin') !== provider.origin) {
+        // `self.origin` reads 'null' in an opaque sandboxed document, where `location.origin` would pass and then time out.
+        if (config.jar === 'native' && await page.evaluate<string>('self.origin') !== provider.origin) {
           setStatus('signed-out')
           throw siteError('signed-out', `Sign in to ${provider.name} again.`)
         }
@@ -141,15 +144,10 @@ export const createSiteSession = (options: SiteSessionOptions): SiteSession => {
     }
   }
 
-  const attachReader = async ({ origin, page: readerPage }: { origin: string, page: string }): Promise<Linked> => {
-    const persistent = config.jar === 'persistent'
-    const page = await attachFrame(persistent ? `${origin}/` : undefined)
+  const attachReader = async (origin: string): Promise<Linked> => {
+    const page = await attachFrame(`${origin}/`)
     try {
       if (!await page.allow(reason)) throw notAllowed()
-      if (!persistent) {
-        await page.goto(readerPage)
-        if (await page.evaluate<string>('location.origin') !== origin) throw siteError('unavailable', `${provider.name} did not open its file page.`)
-      }
       return { page, bridge: createBridge({ page, provider: { origin, agent: readerAgent }, folder: '', schedule }) }
     } catch (error) {
       page.close()
@@ -162,7 +160,7 @@ export const createSiteSession = (options: SiteSessionOptions): SiteSession => {
     const reader = provider.reader
     if (!reader) throw siteError('unavailable', `${provider.name} reads its files itself.`)
     if (held.dropped) throw pageLost('This page was closed.')
-    held.reader ??= attachReader(reader).catch((error: unknown) => {
+    held.reader ??= attachReader(reader.origin).catch((error: unknown) => {
       held.reader = null
       throw error
     })
@@ -204,6 +202,7 @@ export const createSiteSession = (options: SiteSessionOptions): SiteSession => {
 
   // A probe attaches and asks the service while the status stays as it is, so it turns ready only once that succeeded.
   const run = async <T>(work: (bridge: Bridge) => Promise<T>, probe = false): Promise<T> => {
+    if (unserved) throw notServed()
     begin(probe)
     try {
       const result = await work((await open()).bridge)
@@ -225,6 +224,7 @@ export const createSiteSession = (options: SiteSessionOptions): SiteSession => {
     }
     return new ReadableStream<Uint8Array>({
       start: async () => {
+        if (unserved) throw notServed()
         begin(false)
       },
       pull: async controller => {
@@ -266,6 +266,10 @@ export const createSiteSession = (options: SiteSessionOptions): SiteSession => {
       }
     },
     signIn: async window => {
+      if (unserved) {
+        await window.close()
+        return false
+      }
       let closed = false
       void window.closed.then(() => {
         closed = true

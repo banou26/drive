@@ -37,6 +37,19 @@ describe('attaching', () => {
     expect([rig.fake.counts.attaches, rig.session.status()]).toEqual([1, 'ready'])
   })
 
+  test('on the browser\'s own session a page whose origin is opaque (sandboxed) is signed out at once, and nothing is installed', async () => {
+    const rig = siteRig({ session: { config: { jar: 'native', folder: 'Drive' } } })
+    rig.fake.sandbox()
+    await expect(rig.store.size('a.txt')).rejects.toMatchObject({ code: 'denied' })
+    expect([rig.session.status(), rig.fake.counts.evaluates, rig.fake.open()]).toEqual(['signed-out', 1, 0])
+  })
+
+  test('on the browser\'s own session the service\'s page on its origin is used', async () => {
+    const rig = siteRig({ session: { config: { jar: 'native', folder: 'Drive' } } })
+    await rig.store.put('a.txt', new Blob(['a']))
+    expect([await rig.store.size('a.txt'), rig.session.status()]).toEqual([1, 'ready'])
+  })
+
   test('a declined permission rejects denied and attaches nothing further', async () => {
     const rig = siteRig()
     rig.fake.decline()

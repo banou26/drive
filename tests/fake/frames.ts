@@ -75,6 +75,7 @@ export const createFakeFrames = (options: {
   const cookies: Cookie[] = []
   const counts = { attaches: 0, evaluates: 0, windows: 0, allows: 0, blanks: [] as string[] }
   let declined = false
+  let sandboxed = false
   const pages: Page[] = []
   const iframes = new Set<HTMLIFrameElement>()
 
@@ -178,7 +179,7 @@ export const createFakeFrames = (options: {
     const fetch = network
       ? (input: string, init?: Init) => browse(network, url, String(input), init)
       : (input: string, init?: RequestInit) => (options.fetch as PageFetch)(new Request(new URL(input, url), init), { ...jar })
-    const context = createContext({
+    const globals: Record<string, unknown> = {
       fetch,
       MessageChannel,
       ReadableStream,
@@ -208,7 +209,10 @@ export const createFakeFrames = (options: {
           for (const listener of app.listeners) listener({ data: structuredClone(data), origin: url.origin, ports: [] })
         },
       },
-    })
+      origin: sandboxed ? 'null' : url.origin,
+    }
+    globals.self = globals
+    const context = createContext(globals)
     return { context, listeners, ports: [], url }
   }
 
@@ -340,6 +344,10 @@ export const createFakeFrames = (options: {
       jar.signedIn = true
     },
     /** Every later `allow` answers `false`. */
+    /** Every later document is sandboxed: its `self.origin` is opaque, while its `location` still names its url. */
+    sandbox: () => {
+      sandboxed = true
+    },
     decline: () => {
       declined = true
     },

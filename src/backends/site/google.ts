@@ -346,7 +346,9 @@ export const googleAgent: SiteAgent = (port, options) => {
       if (!handle.location) return 0
       const response = await state({ ...handle, location: handle.location })
       if (response.status === 308) return heldOf(response)
-      if (response.ok || response.status === 404 || response.status === 410) throw failure('not-found', 'This upload is no longer open.')
+      // A finished upload answers its file: every byte is held, and `commit` finds the file through the same query.
+      if (response.ok) return handle.total
+      if (response.status === 404 || response.status === 410) throw failure('not-found', 'This upload is no longer open.')
       throw await refusal(response, 'this upload')
     },
     commit: async (upload: string) => {
@@ -376,9 +378,12 @@ export const googleAgent: SiteAgent = (port, options) => {
     ping: async () => null,
   }
 
+  // Only this agent's own failures carry their words out; anything else (a body that does not parse) says nothing of what it read.
   const fail = (id: number, error: unknown) => {
     const { code, message } = error as Partial<Failure>
-    port.postMessage({ id, ok: false, code: code ?? 'unavailable', message: message ?? String(error) })
+    port.postMessage(code && message
+      ? { id, ok: false, code, message }
+      : { id, ok: false, code: 'unavailable', message: 'Google Drive answered something Drive does not read.' })
   }
 
   const opened = new Set<number>()
@@ -405,14 +410,17 @@ const USERCONTENT = 'https://drive.usercontent.google.com'
 
 /**
  * The address of a file's bytes. A reference `unlock` answered carries the address Drive gave, taken only on
- * https at drive.usercontent.google.com or under googleusercontent.com, since the reader sends cookies there.
+ * https at drive.usercontent.google.com, under docs.googleusercontent.com, or on a Drive file host such as
+ * doc-0s-8k-docs.googleusercontent.com, since the reader sends cookies there.
  */
+const DRIVE_FILES = /^doc-[0-9a-z]{2}-[0-9a-z]{2}-docs\.googleusercontent\.com$/
+
 const readerUrl = (reference: unknown) => {
   const { id, url } = reference as { id: string, url?: string }
   if (url === undefined) return `${USERCONTENT}/download?id=${encodeURIComponent(id)}&export=download&authuser=0&confirm=t`
   const parsed = URL.canParse(url) ? new URL(url) : null
   const host = parsed?.host ?? ''
-  if (parsed?.protocol !== 'https:' || !(host === 'drive.usercontent.google.com' || host.endsWith('.googleusercontent.com'))) {
+  if (parsed?.protocol !== 'https:' || !(host === 'drive.usercontent.google.com' || host.endsWith('.docs.googleusercontent.com') || DRIVE_FILES.test(host))) {
     throw siteError('unavailable', 'Google Drive gave an address it does not keep files at.')
   }
   return parsed.href
@@ -436,5 +444,5 @@ export const GOOGLE_DRIVE: SiteProvider = {
   ],
   signedIn: 'button[guidedhelpid="new_menu_button"], a[href*="accounts.google.com/SignOutOptions"]',
   agent: googleAgent,
-  reader: { origin: USERCONTENT, page: `${USERCONTENT}/robots.txt`, url: readerUrl },
+  reader: { origin: USERCONTENT, url: readerUrl },
 }

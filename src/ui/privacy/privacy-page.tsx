@@ -105,21 +105,26 @@ const PrivacyPage = () => {
         </p>
         <h2>Storage in another service</h2>
         <p>
-          If you add storage inside another service, Drive opens that service's own web app in a frame and stores your files
-          through it, in the session you signed in to there. Drive keeps no password or token for it. FKN asks you once per
-          service before Drive may run code on that service's pages. Google Drive is the service Drive can use this way
-          today.
+          If you add storage inside another service, Drive opens pages of that service in a frame and stores your files
+          through them, in the session you signed in to there. Drive keeps no password or token for it. FKN asks you before
+          Drive may run code on that service's pages. Google Drive is the service Drive can use this way today.
         </p>
         <p>
-          The sign-in stays on this device. It is kept in FKN's cookie jar for sites opened inside FKN apps, which other FKN
-          apps on fkn.app use too, or in your own browser session when you choose that with the FKN extension. Each device
-          signs in for itself, and Drive remembers on a device only that you signed in there.
+          For Google Drive the frame holds empty pages at drive.google.com and drive.usercontent.google.com. Nothing of
+          Google's web app is loaded in them, and Drive talks to Google from them as you. The sign-in is kept on this device
+          in FKN's cookie jar for sites opened inside FKN apps, which other FKN apps on fkn.app use too. It is not your
+          browser's own Google session: signing in to Google in a browser tab does not sign Drive in. Each device signs in
+          for itself, and Drive remembers on a device only that you signed in there.
         </p>
         <p>
-          Without the extension, that service is reached through FKN's servers, so it sees an FKN address and not yours.
-          What you upload and download there counts toward a daily volume: a free FKN account moves 5 GB a day at full
-          speed and is slowed after that until the next day (UTC). Files there are encrypted in your browser unless you
-          turn encryption off for that storage. With encryption off, they pass through FKN's servers readable.
+          That service is reached through FKN's servers, so it sees an FKN address and not yours. What you upload and
+          download there counts toward a daily volume: a free FKN account moves 5 GB a day at full speed and is slowed after
+          that until the next day (UTC). Files there are encrypted in your browser unless you turn encryption off for that
+          storage. With encryption off, they pass through FKN's servers readable.
+        </p>
+        <p>
+          A file that Drive deletes from Google Drive is deleted there for good at once. It does not go to Google Drive's
+          trash. This also happens to the older copy when a file is stored again.
         </p>
         <h2>Share links</h2>
         <p>
