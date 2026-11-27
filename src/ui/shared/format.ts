@@ -1,5 +1,7 @@
 const UNITS = ['B', 'KB', 'MB', 'GB', 'TB', 'PB']
 
+export const itemsText = (count: number): string => `${count} ${count === 1 ? 'item' : 'items'}`
+
 const round = (value: number) => Number(value.toFixed(value < 10 ? 1 : 0))
 
 /** A byte count in decimal units, as the platform counts its quota: one decimal under 10, none above. */
@@ -37,3 +39,7 @@ export const formatDate = (at: number, now: number, options: DateOptions = {}): 
   if (year.format(at) === year.format(now)) return formatter({ month: 'short', day: 'numeric' }, options).format(at)
   return formatter({ year: 'numeric', month: 'short', day: 'numeric' }, options).format(at)
 }
+
+/** "340 items · Nov 27, 2026": how many files a link lists and the day it was made. */
+export const linkSummary = (count: number, madeAt: number, options: DateOptions = {}): string =>
+  `${itemsText(count)} · ${formatter({ year: 'numeric', month: 'short', day: 'numeric' }, options).format(madeAt)}`

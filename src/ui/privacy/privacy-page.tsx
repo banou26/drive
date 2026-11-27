@@ -112,6 +112,11 @@ const PrivacyPage = () => {
           Anyone who has the link can download and open the file until you stop sharing it or delete it for good. Stopping
           stores the file again under a new key and removes the old copy.
         </p>
+        <p>
+          A link to a folder or an album opens a list of its files as they were when the link was made, with the key of
+          each one. Files added later are not in it. Stopping the link deletes that list at once, and then stores each of
+          its files again under a new key.
+        </p>
         <h2>Deleting</h2>
         <p>Files in the trash are deleted for good after 30 days. Deleting a file for good removes its encrypted bytes.</p>
         <h2>Contact</h2>

@@ -5,12 +5,17 @@ import { useSyncExternalStore } from 'react'
 
 import { errorCode } from '../../platform/port'
 
-const running = new Map<Id, Promise<void>>()
+/** How far a running command is, `null` until it says. */
+export type Progress = { done: number, total: number } | null
+
+type Entry = { work: Promise<unknown>, progress: Progress }
+
+const running = new Map<string, Entry>()
 const listeners = new Set<() => void>()
-let snapshot: ReadonlySet<Id> = new Set()
+let snapshot: ReadonlyMap<string, Progress> = new Map()
 
 const publish = () => {
-  snapshot = new Set(running.keys())
+  snapshot = new Map([...running].map(([key, entry]) => [key, entry.progress]))
   for (const listener of listeners) listener()
 }
 
@@ -21,20 +26,28 @@ const subscribe = (listener: () => void) => {
   }
 }
 
-/** Ends a file's share link, once at a time per file, whatever screen started it or is showing it now. */
-export const stopSharing = (session: Session, id: Id): Promise<void> => {
-  const current = running.get(id)
-  if (current) return current
-  const work = session.stopSharing(id).finally(() => {
-    running.delete(id)
+/** Runs `start` once at a time per `key`, whatever screen started it or is showing it now. */
+export const once = (key: string, start: (onProgress: (done: number, total: number) => void) => Promise<unknown>): Promise<void> => {
+  const current = running.get(key)
+  if (current) return current.work.then(() => {})
+  const entry: Entry = { work: Promise.resolve(), progress: null }
+  entry.work = start((done, total) => {
+    entry.progress = { done, total }
+    publish()
+  }).finally(() => {
+    running.delete(key)
     publish()
   })
-  running.set(id, work)
+  running.set(key, entry)
   publish()
-  return work
+  return entry.work.then(() => {})
 }
 
-export const useStopping = (): ReadonlySet<Id> => useSyncExternalStore(subscribe, () => snapshot)
+/** Ends a file's share link. */
+export const stopSharing = (session: Session, id: Id): Promise<void> => once(id, () => session.stopSharing(id))
+
+/** The keys of the commands running, each with its progress. */
+export const useRunning = (): ReadonlyMap<string, Progress> => useSyncExternalStore(subscribe, () => snapshot)
 
 export const stopFailure = (error: unknown): string =>
   errorCode(error) === 'quota' ? 'Not enough storage to stop sharing.' : 'Sharing could not be stopped.'

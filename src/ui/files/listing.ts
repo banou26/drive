@@ -1,4 +1,4 @@
-import type { Id, LibraryView, Node } from '../../domain/types'
+import type { Id, LibraryView, Node, Share } from '../../domain/types'
 
 import { childrenOf, pathOf, trashRoots } from '../../domain/tree'
 import { isFile } from '../../domain/types'
@@ -7,8 +7,11 @@ export type SortKey = 'name' | 'date' | 'size'
 
 export type Sort = { key: SortKey, dir: 'asc' | 'desc' }
 
-/** One listed node. `date` is a file's modification, a folder's creation, or for the trash when it was deleted. */
-export type Row = { node: Node, date: number, size: number | null }
+/**
+ * One listed node. `date` is a file's modification, a folder's creation, or for the trash when it was deleted.
+ * A folder or album link is listed as a folder named after it, with `link` set.
+ */
+export type Row = { node: Node, date: number, size: number | null, link?: Share }
 
 export const RECENT_LIMIT = 100
 
@@ -97,12 +100,19 @@ export const searchRows = (view: LibraryView, query: string, sort: Sort): readon
     sorted(view, liveNodes(view).filter(node => node.name.toLowerCase().includes(wanted)), sort))
 }
 
-/** Live files with a share link, dated by when it was made. */
+const linkRow = (link: Share): Row => ({
+  node: { id: link.id, parentId: null, name: link.name, createdAt: link.madeAt, starred: false, trashedAt: null, sharedAt: link.madeAt },
+  date: link.madeAt,
+  size: null,
+  link,
+})
+
+/** Folder and album links, then live files with a share link, each dated by when its link was made. */
 export const sharedRows = (view: LibraryView, sort: Sort): readonly Row[] =>
-  cached(view, `shared:${sortKey(sort)}`, () =>
-    liveNodes(view)
-      .flatMap(node => (isFile(node) && node.sharedAt !== null ? [rowOf(view, node, node.sharedAt)] : []))
-      .sort(compareRows(sort)))
+  cached(view, `shared:${sortKey(sort)}`, () => [
+    ...[...view.shares.values()].map(linkRow),
+    ...liveNodes(view).flatMap(node => (isFile(node) && node.sharedAt !== null ? [rowOf(view, node, node.sharedAt)] : [])),
+  ].sort(compareRows(sort)))
 
 export const trashRows = (view: LibraryView, sort: Sort): readonly Row[] =>
   cached(view, `trash:${sortKey(sort)}`, () =>

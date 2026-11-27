@@ -23,12 +23,12 @@ const style = css`
   }
 `
 
-type Props = { label: string, top: number, height: number, checked: boolean, onToggle: () => void }
+type Props = { label: string, top: number, height: number, checked: boolean, onToggle?: () => void }
 
 const DayHeader = ({ label, top, height, checked, onToggle }: Props) => (
   <div role="row" css={style} style={{ top, height }}>
     <div role="rowheader" css={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-      <Check className="check" plain label={`Select ${label}`} checked={checked} onToggle={onToggle} />
+      {onToggle ? <Check className="check" plain label={`Select ${label}`} checked={checked} onToggle={onToggle} /> : null}
       {label}
     </div>
   </div>

@@ -56,6 +56,10 @@ const bubbleStyle = css`
 `
 
 const LABEL_GAP = 14
+// The track sits this far inside the scrubber, and a year label this far below its own place, clear of the 2px mark.
+const INSET = 8
+const BELOW_MARK = 4
+const LABEL_HEIGHT = 11
 
 type Props = { rows: readonly Row[], at: number, onSeek: (fraction: number) => void }
 
@@ -66,15 +70,17 @@ const Scrubber = ({ rows, at, onSeek }: Props) => {
   const [pointer, setPointer] = useState<number | null>(null)
   const dragging = useRef(false)
   const marks = useMemo(() => stops(rows), [rows])
+  const track = Math.max(0, height - 2 * INSET)
   const years = useMemo(() => {
     const shown: Array<{ year: string, at: number }> = []
     for (const stop of marks) {
       const year = stop.month.slice(0, 4)
       const last = shown.at(-1)
-      if (last?.year !== year && (!last || (stop.at - last.at) * height >= LABEL_GAP)) shown.push({ year, at: stop.at })
+      if (last?.year !== year && (!last || (stop.at - last.at) * track >= LABEL_GAP)) shown.push({ year, at: stop.at })
     }
     return shown
-  }, [marks, height])
+  }, [marks, track])
+  const topOf = (fraction: number) => INSET + fraction * track
 
   useLayoutEffect(() => {
     const element = ref.current
@@ -87,7 +93,8 @@ const Scrubber = ({ rows, at, onSeek }: Props) => {
 
   const fractionOf = (event: PointerEvent<HTMLDivElement>) => {
     const box = event.currentTarget.getBoundingClientRect()
-    return box.height > 0 ? Math.min(1, Math.max(0, (event.clientY - box.top) / box.height)) : 0
+    const inner = box.height - 2 * INSET
+    return inner > 0 ? Math.min(1, Math.max(0, (event.clientY - box.top - INSET) / inner)) : 0
   }
 
   const current = monthAt(rows, at)
@@ -134,9 +141,11 @@ const Scrubber = ({ rows, at, onSeek }: Props) => {
       }}
       onKeyDown={onKeyDown}
     >
-      {years.map(year => <span key={year.year} css={yearStyle} style={{ top: year.at * height }}>{year.year}</span>)}
-      <span css={markStyle} style={{ top: at * height }} />
-      {pointer === null ? null : <span role="status" css={bubbleStyle} style={{ top: pointer * height }}>{monthLabel(monthAt(rows, pointer))}</span>}
+      {years.map(year => (
+        <span key={year.year} css={yearStyle} style={{ top: Math.min(height - INSET - LABEL_HEIGHT, topOf(year.at) + BELOW_MARK) }}>{year.year}</span>
+      ))}
+      <span css={markStyle} style={{ top: topOf(at) }} />
+      {pointer === null ? null : <span role="status" css={bubbleStyle} style={{ top: topOf(pointer) }}>{monthLabel(monthAt(rows, pointer))}</span>}
     </div>
   )
 }

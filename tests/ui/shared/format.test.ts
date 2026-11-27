@@ -1,7 +1,7 @@
 // Sizes are shown in the decimal units the platform's quota counts in, so the meter and a file's size agree with it.
 import { describe, expect, test } from 'vite-plus/test'
 
-import { formatDate, formatSize } from '../../../src/ui/shared/format'
+import { formatDate, formatSize, linkSummary } from '../../../src/ui/shared/format'
 
 describe('formatSize', () => {
   test.for([
@@ -41,4 +41,10 @@ describe('formatDate', () => {
     expect(formatDate(at, now, options)).toMatch(/^2:00\sPM$/)
     expect(formatDate(at, now, { locale: 'en-US', timeZone: 'Asia/Tokyo' })).toBe('Nov 26')
   })
+})
+
+test('linkSummary is the count and the day the link was made', () => {
+  const at = Date.UTC(2026, 10, 27, 23, 30)
+  expect(linkSummary(340, at, { locale: 'en-US', timeZone: 'UTC' })).toBe('340 items · Nov 27, 2026')
+  expect(linkSummary(1, at, { locale: 'en-US', timeZone: 'Asia/Tokyo' })).toBe('1 item · Nov 28, 2026')
 })

@@ -130,3 +130,23 @@ test('a reload shows the same timeline and albums', async ({ page }) => {
   await expect(page.getByRole('list', { name: 'Albums' })).toContainText('Weekend')
   await expect(page.getByRole('list', { name: 'Albums' })).toContainText('2 items')
 })
+
+test('at phone width the scrubber keeps its mark inside the track and clear of the first year label', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 800 })
+  await seeded(page, 300, { days: [...daysFrom('2025-12-31', 30), ...daysFrom('2023-06-30', 30)] })
+  const slider = page.getByRole('slider', { name: 'Timeline' })
+  await expect(slider.getByText('2025', { exact: true })).toBeVisible()
+  const boxes = await within(slider.evaluate(element => {
+    const spans = [...element.querySelectorAll('span')]
+    const mark = spans.find(span => span.textContent === '')?.getBoundingClientRect()
+    const year = spans.find(span => span.textContent !== '')?.getBoundingClientRect()
+    const box = element.getBoundingClientRect()
+    if (!mark || !year) return null
+    return {
+      intersects: mark.top < year.bottom && year.top < mark.bottom && mark.left < year.right && year.left < mark.right,
+      above: mark.top - box.top,
+    }
+  }), 'scrubber boxes')
+  expect(boxes).toEqual({ intersects: false, above: expect.any(Number) })
+  expect(boxes?.above).toBeGreaterThanOrEqual(8)
+})

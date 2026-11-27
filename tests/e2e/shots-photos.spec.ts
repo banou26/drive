@@ -1,7 +1,7 @@
 // Screenshots of the Photos screens for a design review, in both themes and at desktop and phone width. Runs only on request.
 import type { Page } from '@playwright/test'
 
-import { expect, fake, shell, test, within } from './fixture'
+import { barAction, expect, fake, shell, test, within } from './fixture'
 import { daysFrom, tile } from './photo-helpers'
 
 const OUT = process.env.DRIVE_SHOTS ?? ''
@@ -25,7 +25,7 @@ const album = async (page: Page, names: string[], title: string) => {
     if (index === 0) await tile(page, name).getByRole('checkbox').click()
     else await tile(page, name).click()
   }
-  await page.getByRole('button', { name: 'Add to album' }).click()
+  await barAction(page, 'Add to album')
   const dialog = page.getByRole('dialog', { name: 'Add to album' })
   await dialog.getByRole('textbox', { name: 'New album' }).fill(title)
   await dialog.getByRole('button', { name: 'Create' }).click()
@@ -52,7 +52,7 @@ for (const theme of ['light', 'dark'] as const) {
       await tile(page, 'photo-00003.png').click()
       await tile(page, 'photo-00005.png').click()
       await shoot(page, `photos-selection-${tag}`)
-      await page.getByRole('button', { name: 'Add to album' }).click()
+      await barAction(page, 'Add to album')
       await expect(page.getByRole('dialog', { name: 'Add to album' })).toBeVisible()
       await shoot(page, `photos-add-to-album-${tag}`)
       await page.keyboard.press('Escape')

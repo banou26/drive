@@ -1,10 +1,14 @@
 import type { SerializedStyles } from '@emotion/react'
-import type { ReactNode } from 'react'
 
 import { css } from '@emotion/react'
 import { X } from 'lucide-react'
+import { useState } from 'react'
 
+import Button from '../shared/button'
 import IconButton from '../shared/icon-button'
+import Menu from '../shared/menu'
+import MenuItem from '../shared/menu-item'
+import { hideNarrow, showNarrow } from '../shell/top-bar-style'
 import { toolbarStyle } from './toolbar'
 
 const countStyle = css`
@@ -21,17 +25,33 @@ const actionsStyle = css`
   overflow-x: auto;
 `
 
-/** Takes the place of the toolbar while rows are selected. */
-type Props = { count: number, onClear: () => void, extra?: SerializedStyles, children: ReactNode }
+/** One thing the selection can have done to it. */
+export type BarAction = { label: string, run: () => void, disabled?: boolean }
 
-const SelectionBar = ({ count, onClear, extra, children }: Props) => (
-  <div css={[toolbarStyle, extra]} role="toolbar" aria-label="Selection">
-    <span css={countStyle}>{`${count} selected`}</span>
-    <div css={actionsStyle}>{children}</div>
-    <span css={{ marginLeft: 'auto' }}>
-      <IconButton icon={X} label="Clear selection" onClick={onClear} />
-    </span>
-  </div>
-)
+type Props = { count: number, onClear: () => void, extra?: SerializedStyles, actions: readonly BarAction[] }
+
+/** Takes the place of the toolbar while rows are selected. On a phone its actions sit behind one "Actions" menu, at the same height. */
+const SelectionBar = ({ count, onClear, extra, actions }: Props) => {
+  const [menu, setMenu] = useState<HTMLElement | null>(null)
+  return (
+    <div css={[toolbarStyle, extra]} role="toolbar" aria-label="Selection">
+      <span css={countStyle}>{`${count} selected`}</span>
+      <div css={[actionsStyle, hideNarrow]}>
+        {actions.map(action => <Button key={action.label} kind="quiet" disabled={action.disabled} onClick={action.run}>{action.label}</Button>)}
+      </div>
+      <span css={showNarrow}>
+        <Button kind="quiet" aria-haspopup="menu" aria-expanded={menu !== null} onClick={event => setMenu(event.currentTarget)}>Actions</Button>
+      </span>
+      <span css={{ marginLeft: 'auto' }}>
+        <IconButton icon={X} label="Clear selection" onClick={onClear} />
+      </span>
+      {menu ? (
+        <Menu anchor={menu} label="Actions" onClose={() => setMenu(null)}>
+          {actions.map(action => <MenuItem key={action.label} disabled={action.disabled} onSelect={action.run}>{action.label}</MenuItem>)}
+        </Menu>
+      ) : null}
+    </div>
+  )
+}
 
 export default SelectionBar

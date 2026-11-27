@@ -111,6 +111,28 @@ describe('endShare', () => {
     }
   })
 
+  test('ending a link already ending goes straight to finishing it, and removes no manifest again', async () => {
+    const { w, d, shareId } = await fiveFiles()
+    const manifest = d.library.view().shares.get(shareId)!.manifest.locator
+    await expect(endShare(d.parts, shareId, done => {
+      if (done === 2) d.library.close()
+    })).rejects.toThrow()
+    const other = await w.device()
+    const removed: string[] = []
+    other.wraps.set(FKN_BACKEND, backend => ({
+      ...backend,
+      remove: replica => {
+        removed.push(replica.locator)
+        return backend.remove(replica)
+      },
+    }))
+    const progress: number[][] = []
+    await endShare(other.parts, shareId, (done, total) => progress.push([done, total]))
+    expect(removed).not.toContain(manifest)
+    expect(progress.length).toBeGreaterThan(0)
+    expect(other.library.view().shares.has(shareId)).toBe(false)
+  })
+
   test('resumeEnding runs under the shares lock, and does nothing when another context holds it', async () => {
     const { d, shareId } = await fiveFiles()
     await d.library.commit([{ e: 'share', id: shareId, g: 'ending', v: true }])

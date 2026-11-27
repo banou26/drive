@@ -62,8 +62,10 @@ export const shareUrl = (origin: string, locator: string, key: string, name: str
   return `${origin.replace(/\/$/, '')}/s/${id}#${fragment}`
 }
 
+export type ShareLink = { locator: string, key: string, name: string | null, kind: ShareKind }
+
 /** The object, key, kind and display name a share link names, the name without control or direction characters. */
-export const parseShare = (pathname: string, hash: string): { locator: string, key: string, name: string | null, kind: ShareKind } | null => {
+export const parseShare = (pathname: string, hash: string): ShareLink | null => {
   const id = /^\/s\/([0-9a-f-]+)\/?$/i.exec(pathname)?.[1]
   if (!id || !UUID.test(id)) return null
   const [key = '', name, mark, ...rest] = (hash.startsWith('#') ? hash.slice(1) : hash).split('.')

@@ -9,6 +9,7 @@ import { isFile } from '../domain/types'
 import { platformError } from '../platform/port'
 import { download } from './streams'
 import { zipStream } from './zip'
+import { segment, unique } from './zip-paths'
 
 export type Save = (name: string, source: DownloadSource) => Promise<void>
 
@@ -27,20 +28,6 @@ const lazy = (open: () => Promise<ReadableStream<Uint8Array>>): ReadableStream<U
     },
     cancel: reason => reader?.cancel(reason),
   }, { highWaterMark: 0 })
-}
-
-const segment = (name: string) => {
-  const clean = Array.from(name, char => (char < ' ' || char === '/' || char === '\\' ? '_' : char)).join('')
-  return clean === '' || clean === '.' || clean === '..' ? '_' : clean
-}
-
-const unique = (taken: Set<string>, name: string, file: boolean) => {
-  const dot = file ? name.lastIndexOf('.') : -1
-  const [stem, extension] = dot > 0 ? [name.slice(0, dot), name.slice(dot)] : [name, '']
-  let candidate = name
-  for (let copy = 2; taken.has(candidate.toLowerCase()); copy++) candidate = `${stem} (${copy})${extension}`
-  taken.add(candidate.toLowerCase())
-  return candidate
 }
 
 const selected = (view: LibraryView, ids: readonly Id[]): Node[] => {

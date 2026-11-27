@@ -4,7 +4,8 @@ import type { Album, Content, Media, Node } from '../../../src/domain/types'
 import { describe, expect, test } from 'vite-plus/test'
 
 import { emptyView } from '../../../src/domain/view'
-import { infoRows } from '../../../src/ui/viewer/info'
+import { factRows, infoRows } from '../../../src/ui/viewer/info'
+import { linked } from '../share-page/manifest'
 import { file, folder } from '../view'
 
 const TAKEN = Date.UTC(2024, 10, 23, 5, 5)
@@ -62,4 +63,20 @@ describe('infoRows', () => {
     const rows = infoRows(photo, content({ media: media({ kind: 'video', width: 0, height: 0 }) }), viewOf([trip, photo]), OPTIONS)
     expect(rows.find(row => row.key === 'size')).toEqual({ key: 'size', text: '3.1 MB' })
   })
+})
+
+test('a file a link lists has its own rows and nothing of the library', () => {
+  const entry = linked('IMG_0412.jpg', -1, { size: 3_100_000, media: media({ zone: 540, camera: 'Pixel 8', place: [35.681_236, 139.767_125] }) })
+  expect(factRows(entry, OPTIONS)).toEqual([
+    { key: 'date', text: 'Sat, Nov 23, 2024, 14:05' },
+    { key: 'name', text: 'IMG_0412.jpg' },
+    { key: 'size', text: '3.1 MB · 4000 × 3000' },
+    { key: 'camera', text: 'Pixel 8' },
+    { key: 'place', text: '35.6812, 139.7671' },
+  ])
+  expect(factRows(linked('notes.txt', 0, { size: 12, modifiedAt: Date.UTC(2025, 0, 2, 3, 4) }), OPTIONS)).toEqual([
+    { key: 'date', text: 'Wed, Jan 1, 2025, 22:04' },
+    { key: 'name', text: 'notes.txt' },
+    { key: 'size', text: '12 B' },
+  ])
 })

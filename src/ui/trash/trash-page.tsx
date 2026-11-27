@@ -57,10 +57,14 @@ const TrashPage = () => {
   return (
     <>
       {chosen.length > 0 ? (
-        <SelectionBar count={chosen.length} onClear={() => dispatch({ type: 'clear' })}>
-          <Button kind="quiet" onClick={restore}>Restore</Button>
-          <Button kind="quiet" onClick={() => setConfirm({ ids: chosen.map(row => row.node.id) })}>Delete forever</Button>
-        </SelectionBar>
+        <SelectionBar
+          count={chosen.length}
+          onClear={() => dispatch({ type: 'clear' })}
+          actions={[
+            { label: 'Restore', run: restore },
+            { label: 'Delete forever', run: () => setConfirm({ ids: chosen.map(row => row.node.id) }) },
+          ]}
+        />
       ) : (
         <Toolbar>
           <h1 css={titleStyle}>Trash</h1>

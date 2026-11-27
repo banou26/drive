@@ -34,6 +34,11 @@ const style = css`
   &[aria-checked='true'] {
     color: var(--accent);
   }
+
+  &:disabled {
+    opacity: 0.5;
+    cursor: default;
+  }
 `
 
 const markStyle = css`
@@ -41,10 +46,10 @@ const markStyle = css`
   width: 16px;
 `
 
-type Props = { onSelect: () => void, checked?: boolean, children: ReactNode }
+type Props = { onSelect: () => void, checked?: boolean, disabled?: boolean, children: ReactNode }
 
 /** Closes the menu, then runs `onSelect` in the same click, so a picker it opens still has the gesture. */
-const MenuItem = ({ onSelect, checked, children }: Props) => {
+const MenuItem = ({ onSelect, checked, disabled, children }: Props) => {
   const close = useContext(MenuClose)
   const radio = checked !== undefined
   return (
@@ -53,6 +58,7 @@ const MenuItem = ({ onSelect, checked, children }: Props) => {
       role={radio ? 'menuitemradio' : 'menuitem'}
       aria-checked={radio ? checked : undefined}
       tabIndex={-1}
+      disabled={disabled}
       css={style}
       onClick={() => {
         close()

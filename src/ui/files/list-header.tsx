@@ -44,9 +44,9 @@ const sortStyle = css`
 
 const FIRST_DIR: Record<SortKey, Sort['dir']> = { name: 'asc', date: 'desc', size: 'desc' }
 
-type Props = { sort: Sort, onSort: (sort: Sort) => void, dateLabel: string, location: boolean }
+type Props = { sort: Sort, onSort: (sort: Sort) => void, dateLabel: string, location: boolean, actions?: boolean }
 
-const ListHeader = ({ sort, onSort, dateLabel, location }: Props) => {
+const ListHeader = ({ sort, onSort, dateLabel, location, actions = true }: Props) => {
   const column = (key: SortKey, label: string, wide = false) => {
     const active = sort.key === key
     const Arrow = sort.dir === 'asc' ? ChevronUp : ChevronDown
@@ -75,7 +75,7 @@ const ListHeader = ({ sort, onSort, dateLabel, location }: Props) => {
       {location ? <div role="columnheader" css={cellStyle} data-wide>Location</div> : null}
       {column('date', dateLabel, true)}
       {column('size', 'Size')}
-      <div role="columnheader" aria-label="Actions" />
+      {actions ? <div role="columnheader" aria-label="Actions" /> : <div aria-hidden />}
     </div>
   )
 }

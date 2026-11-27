@@ -16,118 +16,15 @@ import IconButton from '../shared/icon-button'
 import { messageOf } from '../shared/message'
 import ShareDialog from '../sharing/share-dialog'
 import FileBody from './file-body'
+import { infoRows } from './info'
 import InfoPanel from './info-panel'
 import { afterRemoval, rememberedSequence, sequenceOf, stepFrom } from './sequence'
 import { useViewer, useViewerItem } from './use-viewer'
-
-const style = css`
-  width: 100vw;
-  max-width: none;
-  height: 100%;
-  max-height: none;
-  margin: 0;
-  padding: 0;
-  border: 0;
-  border-radius: 0;
-  background: var(--bg);
-  color: var(--text);
-
-  &[open] {
-    display: grid;
-    grid-template-rows: 56px minmax(0, 1fr);
-  }
-`
-
-// Opened from Photos or an album, the viewer is black whatever the theme.
-const darkStyle = css`
-  --bg: #000;
-  --surface: #000;
-  --text: #fff;
-  --muted: rgba(255, 255, 255, 0.72);
-  --border: rgba(255, 255, 255, 0.14);
-  --hover-wash: rgba(255, 255, 255, 0.12);
-  --accent: #4c8dff;
-  --focus: #6ca2ff;
-  color-scheme: dark;
-  background: #000;
-  color: #fff;
-`
-
-const mainStyle = css`
-  position: relative;
-  display: flex;
-  min-height: 0;
-`
-
-const headStyle = css`
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  min-width: 0;
-  padding: 0 8px;
-  border-bottom: 1px solid var(--border);
-`
-
-const nameStyle = css`
-  min-width: 0;
-  margin: 0;
-  overflow: hidden;
-  font-size: 15px;
-  font-weight: 500;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-`
-
-const countStyle = css`
-  flex: none;
-  color: var(--muted);
-  font-size: 13px;
-  font-variant-numeric: tabular-nums;
-  white-space: nowrap;
-`
-
-const actionsStyle = css`
-  display: flex;
-  flex: none;
-  gap: 4px;
-  margin-left: auto;
-`
-
-const bodyStyle = css`
-  position: relative;
-  display: grid;
-  flex: 1;
-  min-width: 0;
-  grid-template-columns: 48px minmax(0, 1fr) 48px;
-  align-items: center;
-  min-height: 0;
-
-  > div {
-    height: 100%;
-    min-width: 0;
-  }
-`
-
-const edgeStyle = css`
-  justify-self: center;
-`
-
-const errorStyle = css`
-  position: absolute;
-  bottom: 16px;
-  left: 50%;
-  margin: 0;
-  color: var(--danger);
-  font-size: 13px;
-  transform: translateX(-50%);
-`
+import { actionsStyle, bodyStyle, countStyle, darkStyle, edgeStyle, errorStyle, headStyle, mainStyle, nameStyle, OWN_KEYS, viewerStyle } from './viewer-style'
 
 const starredStyle = css`
   color: var(--accent);
 `
-
-// Left and Right belong to the element in focus when it is a control of its own.
-const OWN_KEYS = 'audio, input, [data-player]'
 
 const Open = ({ node, content }: { node: FileNode, content: Content }) => {
   const session = useSession()
@@ -184,7 +81,7 @@ const Open = ({ node, content }: { node: FileNode, content: Content }) => {
   return createPortal(
     <dialog
       ref={ref}
-      css={[style, inPhotos(location) && darkStyle]}
+      css={[viewerStyle, inPhotos(location) && darkStyle]}
       aria-label={node.name}
       onKeyDown={onKeyDown}
       onCancel={event => {
@@ -222,7 +119,7 @@ const Open = ({ node, content }: { node: FileNode, content: Content }) => {
           <IconButton css={edgeStyle} icon={ChevronRight} label="Next" disabled={!next} onClick={() => next && viewer.show(next)} />
           {error?.id === node.id ? <p role="alert" css={errorStyle}>{error.text}</p> : null}
         </div>
-        {info ? <InfoPanel node={node} content={content} /> : null}
+        {info ? <InfoPanel rows={infoRows(node, content, view)} /> : null}
       </div>
       {sharing ? <ShareDialog id={node.id} onClose={() => setSharing(false)} /> : null}
       {adding ? <AddToAlbumDialog ids={[node.id]} onClose={() => setAdding(false)} /> : null}

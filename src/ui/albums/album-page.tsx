@@ -1,5 +1,4 @@
 import type { Album } from '../../domain/types'
-import type { GridItem } from '../photos/tile'
 
 import { css } from '@emotion/react'
 import { ArrowLeft } from 'lucide-react'
@@ -14,9 +13,13 @@ import { aspectOf } from '../photos/layout'
 import PhotoBar, { barStyle } from '../photos/photo-bar'
 import PhotoGrid from '../photos/photo-grid'
 import { noticeStyle } from '../photos/photos-page'
+import { gridItem } from '../photos/tile'
+import { useLibraryThumbs } from '../photos/use-thumb'
+import Button from '../shared/button'
+import { itemsText } from '../shared/format'
 import { messageOf } from '../shared/message'
+import LinkDialog from '../sharing/link-dialog'
 import { useViewer } from '../viewer/use-viewer'
-import { itemsText } from './count'
 
 const backStyle = css`
   display: inline-flex;
@@ -54,16 +57,19 @@ const titleStyle = css`
 `
 
 const AlbumPage = ({ album }: { album: Album }) => {
+  const [sharing, setSharing] = useState(false)
   const session = useSession()
   const { view } = useLibrary()
   const viewer = useViewer()
-  const items = useMemo(() => albumItems(view, album.id).flatMap((node): GridItem[] => {
+  const nodes = useMemo(() => albumItems(view, album.id).filter(node => view.contents.has(node.contentId)), [view, album.id])
+  const items = useMemo(() => nodes.flatMap(node => {
     const content = view.contents.get(node.contentId)
-    return content ? [{ node, content }] : []
-  }), [view, album.id])
-  const groups = useMemo(() => [{ day: '', label: null, aspects: items.map(item => aspectOf(item.content.media)) }], [items])
+    return content ? [gridItem(node, content)] : []
+  }), [view, nodes])
+  const groups = useMemo(() => [{ day: '', label: null, aspects: items.map(item => aspectOf(item.media)) }], [items])
+  const thumbs = useLibraryThumbs()
   const [selection, dispatch] = useSelection(album.id)
-  const chosen = items.filter(item => selection.selected.has(item.node.id)).map(item => item.node)
+  const chosen = nodes.filter(node => selection.selected.has(node.id))
   const [notice, setNotice] = useState<string | null>(null)
   const clear = () => dispatch({ type: 'clear' })
 
@@ -80,6 +86,7 @@ const AlbumPage = ({ album }: { album: Album }) => {
             <ArrowLeft size={16} aria-hidden />
             Albums
           </Link>
+          <Button css={{ marginLeft: 'auto' }} onClick={() => setSharing(true)}>Share</Button>
         </div>
       )}
       <div css={titleStyle}>
@@ -91,11 +98,12 @@ const AlbumPage = ({ album }: { album: Album }) => {
         label={album.name}
         items={items}
         groups={groups}
+        thumbs={thumbs}
         selection={selection}
         dispatch={dispatch}
         onOpen={index => {
           const item = items[index]
-          if (item) viewer.open(item.node.id, items.map(each => each.node.id))
+          if (item) viewer.open(item.id, items.map(each => each.id))
         }}
         onDelete={() => {
           clear()
@@ -103,6 +111,7 @@ const AlbumPage = ({ album }: { album: Album }) => {
         }}
         empty="This album is empty"
       />
+      {sharing ? <LinkDialog kind="album" target={album.id} onClose={() => setSharing(false)} /> : null}
     </>
   )
 }

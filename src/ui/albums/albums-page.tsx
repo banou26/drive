@@ -10,6 +10,7 @@ import Button from '../shared/button'
 import ConfirmDialog from '../shared/confirm-dialog'
 import Menu from '../shared/menu'
 import MenuItem from '../shared/menu-item'
+import LinkDialog from '../sharing/link-dialog'
 import AlbumCard from './album-card'
 
 const headStyle = css`
@@ -51,7 +52,7 @@ const emptyStyle = css`
   text-align: center;
 `
 
-type Open = 'new' | { rename: Album } | { remove: Album }
+type Open = 'new' | { rename: Album } | { remove: Album } | { share: Album }
 
 const AlbumsPage = () => {
   const session = useSession()
@@ -74,6 +75,7 @@ const AlbumsPage = () => {
       )}
       {menu ? (
         <Menu anchor={menu.anchor} label={menu.album.name} onClose={() => setMenu(null)}>
+          <MenuItem onSelect={() => setOpen({ share: menu.album })}>Share</MenuItem>
           <MenuItem onSelect={() => setOpen({ rename: menu.album })}>Rename</MenuItem>
           <MenuItem onSelect={() => setOpen({ remove: menu.album })}>Delete</MenuItem>
         </Menu>
@@ -91,6 +93,7 @@ const AlbumsPage = () => {
           onClose={close}
         />
       ) : null}
+      {open !== null && typeof open === 'object' && 'share' in open ? <LinkDialog kind="album" target={open.share.id} onClose={close} /> : null}
       {open !== null && typeof open === 'object' && 'remove' in open ? (
         <ConfirmDialog
           title="Delete album"

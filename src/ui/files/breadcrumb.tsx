@@ -11,7 +11,7 @@ import { useLibrary } from '../context'
 import { dropStyle } from './list-style'
 import { carriesFiles } from './pick'
 
-const style = css`
+export const crumbsStyle = css`
   display: flex;
   align-items: center;
   min-width: 0;
@@ -36,7 +36,7 @@ const style = css`
   }
 `
 
-const crumbStyle = css`
+export const crumbStyle = css`
   display: block;
   max-width: 240px;
   padding: 4px 8px;
@@ -82,7 +82,7 @@ const Breadcrumb = ({ folderId, onDrop }: Props) => {
 
   return (
     <nav aria-label="Folder path" css={{ minWidth: 0 }}>
-      <ol css={style}>
+      <ol css={crumbsStyle}>
         {crumbs.map((crumb, index) => (
           <li key={crumb.id ?? ''}>
             {index > 0 ? <ChevronRight size={16} aria-hidden /> : null}

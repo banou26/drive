@@ -11,6 +11,7 @@ import { isFile } from '../../domain/types'
 import { useLibrary, useSession } from '../context'
 import Button from '../shared/button'
 import { messageOf } from '../shared/message'
+import LinkDialog from '../sharing/link-dialog'
 import ShareDialog from '../sharing/share-dialog'
 import { filesOf } from '../viewer/sequence'
 import { useViewer } from '../viewer/use-viewer'
@@ -34,7 +35,7 @@ const noticeStyle = css`
   font-size: 13px;
 `
 
-type Open = { rename: Node } | { move: readonly Id[] } | { share: Id }
+type Open = { rename: Node } | { move: readonly Id[] } | { share: Id } | { link: Id }
 
 const idsOf = (rows: readonly Row[]) => rows.map(row => row.node.id)
 
@@ -68,7 +69,7 @@ const FilesPage = ({ folderId }: { folderId: Id | null }) => {
     open: row => (isFile(row.node) ? viewer.open(row.node.id, filesOf(rows)) : navigate(`/files/${row.node.id}`)),
     download: picked => run(session.download.selection(idsOf(picked))),
     rename: row => setOpen({ rename: row.node }),
-    share: row => setOpen({ share: row.node.id }),
+    share: row => setOpen(isFile(row.node) ? { share: row.node.id } : { link: row.node.id }),
     move: picked => setOpen({ move: idsOf(picked) }),
     star: (picked, starred) => run(session.actions.star(idsOf(picked), starred)),
     trash: picked => {
@@ -81,18 +82,22 @@ const FilesPage = ({ folderId }: { folderId: Id | null }) => {
     run(dropped(transfer).then(picked => session.uploads.add(picked, target ?? folderId)))
 
   const allStarred = chosen.length > 0 && chosen.every(row => row.node.starred)
-  const single = chosen.length === 1 && chosen[0] && isFile(chosen[0].node) ? chosen[0] : null
+  const single = chosen.length === 1 ? chosen[0] : undefined
 
   return (
     <>
       {chosen.length > 0 ? (
-        <SelectionBar count={chosen.length} onClear={() => dispatch({ type: 'clear' })}>
-          <Button kind="quiet" onClick={() => commands.download(chosen)}>Download</Button>
-          {single ? <Button kind="quiet" onClick={() => commands.share(single)}>Share</Button> : null}
-          <Button kind="quiet" onClick={() => commands.move(chosen)}>Move</Button>
-          <Button kind="quiet" onClick={() => commands.star(chosen, !allStarred)}>{allStarred ? 'Unstar' : 'Star'}</Button>
-          <Button kind="quiet" onClick={() => commands.trash(chosen)}>Move to trash</Button>
-        </SelectionBar>
+        <SelectionBar
+          count={chosen.length}
+          onClear={() => dispatch({ type: 'clear' })}
+          actions={[
+            { label: 'Download', run: () => commands.download(chosen) },
+            ...(single ? [{ label: 'Share', run: () => commands.share(single) }] : []),
+            { label: 'Move', run: () => commands.move(chosen) },
+            { label: allStarred ? 'Unstar' : 'Star', run: () => commands.star(chosen, !allStarred) },
+            { label: 'Move to trash', run: () => commands.trash(chosen) },
+          ]}
+        />
       ) : (
         <Toolbar>
           {mode === 'all' ? <Breadcrumb folderId={folderId} onDrop={upload} /> : null}
@@ -130,6 +135,7 @@ const FilesPage = ({ folderId }: { folderId: Id | null }) => {
       {open && 'rename' in open ? <RenameDialog node={open.rename} onClose={() => setOpen(null)} /> : null}
       {open && 'move' in open ? <MoveDialog ids={open.move} onClose={() => setOpen(null)} /> : null}
       {open && 'share' in open ? <ShareDialog id={open.share} onClose={() => setOpen(null)} /> : null}
+      {open && 'link' in open ? <LinkDialog kind="folder" target={open.link} onClose={() => setOpen(null)} /> : null}
     </>
   )
 }

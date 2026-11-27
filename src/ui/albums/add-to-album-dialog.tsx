@@ -8,8 +8,8 @@ import { albumItems } from '../../domain/photos'
 import { useLibrary, useSession } from '../context'
 import Button from '../shared/button'
 import Dialog, { dialogActions, dialogError, dialogField } from '../shared/dialog'
+import { itemsText } from '../shared/format'
 import { applied, messageOf } from '../shared/message'
-import { itemsText } from './count'
 
 const newStyle = css`
   display: flex;

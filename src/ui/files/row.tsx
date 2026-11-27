@@ -2,11 +2,14 @@ import type { Anchor } from '../shared/menu'
 import type { Row as RowData } from './listing'
 
 import { css } from '@emotion/react'
-import { Ellipsis, File, Folder, Star } from 'lucide-react'
+import { Ellipsis, File, Folder, Images, Star } from 'lucide-react'
 
 import { isFile } from '../../domain/types'
+import Button from '../shared/button'
 import { formatDate, formatSize } from '../shared/format'
 import IconButton from '../shared/icon-button'
+import { linkRow } from '../sharing/links'
+import { useRunning } from '../sharing/stopping'
 import { columnsStyle, dropStyle, ROW_HEIGHT, secondaryStyle } from './list-style'
 
 const style = css`
@@ -73,11 +76,20 @@ type Props = {
   onOpen?: (row: RowData) => void
   onMenu?: (row: RowData, anchor: Anchor) => void
   onStar?: (row: RowData) => void
+  onRetry?: (row: RowData) => void
 }
 
-const Row = ({ row, index, now, location, selected, active, dropping, onPick, onOpen, onMenu, onStar }: Props) => {
-  const { node, date, size } = row
+const retryStyle = css`
+  margin-left: auto;
+`
+
+const Row = ({ row, index, now, location, selected, active, dropping, onPick, onOpen, onMenu: menu, onStar, onRetry }: Props) => {
+  const { node, date, size, link } = row
   const folder = !isFile(node)
+  const running = useRunning()
+  const shown = link ? linkRow(link, running) : null
+  const onMenu = shown && shown.action !== 'menu' ? undefined : menu
+  const Icon = link?.kind === 'album' ? Images : folder ? Folder : File
   return (
     <div
       role="row"
@@ -85,7 +97,7 @@ const Row = ({ row, index, now, location, selected, active, dropping, onPick, on
       aria-rowindex={index + 2}
       aria-selected={selected}
       data-active={active || undefined}
-      data-folder={folder ? node.id : undefined}
+      data-folder={folder && !link ? node.id : undefined}
       css={[columnsStyle(location !== undefined), style, dropping && dropStyle]}
       style={{ top: index * ROW_HEIGHT }}
       onClick={event => onPick(row, event.shiftKey ? 'range' : event.ctrlKey || event.metaKey ? 'toggle' : 'one')}
@@ -98,8 +110,20 @@ const Row = ({ row, index, now, location, selected, active, dropping, onPick, on
       }}
     >
       <div role="gridcell" css={nameStyle}>
-        {folder ? <Folder size={16} aria-hidden /> : <File size={16} aria-hidden />}
+        <Icon size={16} aria-hidden />
         <span>{node.name}</span>
+        {shown?.action === 'retry' && onRetry ? (
+          <Button
+            kind="quiet"
+            css={retryStyle}
+            onClick={event => {
+              event.stopPropagation()
+              onRetry(row)
+            }}
+          >
+            Try again
+          </Button>
+        ) : null}
         {onStar ? (
           <span className="reveal" data-on={node.starred || undefined} css={node.starred && starredStyle}>
             <IconButton
@@ -118,7 +142,7 @@ const Row = ({ row, index, now, location, selected, active, dropping, onPick, on
       </div>
       {location === undefined ? null : <div role="gridcell" css={secondaryStyle} data-wide>{location}</div>}
       <div role="gridcell" css={secondaryStyle} data-wide>{formatDate(date, now)}</div>
-      <div role="gridcell" css={secondaryStyle}>{size === null ? '' : formatSize(size)}</div>
+      <div role="gridcell" css={secondaryStyle}>{shown ? shown.text : size === null ? '' : formatSize(size)}</div>
       <div role="gridcell">
         {onMenu ? (
           <span className="reveal">

@@ -55,6 +55,7 @@ type Props = {
   onOpen?: (row: RowData) => void
   onMenu?: (row: RowData, anchor: Anchor) => void
   onStar?: (row: RowData) => void
+  onRetry?: (row: RowData) => void
   onDelete?: () => void
   onRename?: (row: RowData) => void
   onDrop?: (target: Id | null, transfer: DataTransfer) => void
@@ -160,6 +161,7 @@ const FileList = (props: Props) => {
             onOpen={onOpen}
             onMenu={onMenu}
             onStar={onStar}
+            onRetry={props.onRetry}
           />
         ))}
       </div>

@@ -3,6 +3,7 @@ import type { Row, Sort } from '../files/listing'
 
 import { css } from '@emotion/react'
 import { useState } from 'react'
+import { useLocation } from 'wouter'
 
 import { useLibrary, useSession } from '../context'
 import FileList from '../files/file-list'
@@ -14,6 +15,7 @@ import MenuItem from '../shared/menu-item'
 import { messageOf } from '../shared/message'
 import { filesOf } from '../viewer/sequence'
 import { useViewer } from '../viewer/use-viewer'
+import { endFailure, endLink } from './links'
 import { linkOf } from './share-link'
 import { stopFailure, stopSharing } from './stopping'
 
@@ -35,13 +37,17 @@ const SharedPage = () => {
   const session = useSession()
   const { view } = useLibrary()
   const viewer = useViewer()
+  const [, navigate] = useLocation()
   const [sort, setSort] = useState<Sort>({ key: 'date', dir: 'desc' })
   const rows = sharedRows(view, sort)
   const [selection, dispatch] = useSelection('shared')
   const [menu, setMenu] = useState<{ row: Row, anchor: Anchor } | null>(null)
   const [notice, setNotice] = useState<string | null>(null)
 
-  const open = (row: Row) => viewer.open(row.node.id, filesOf(rows))
+  const open = ({ node, link }: Row) => {
+    if (!link) viewer.open(node.id, filesOf(rows))
+    else navigate(link.kind === 'folder' ? `/files/${link.target}` : `/albums/${link.target}`)
+  }
 
   const run = (work: Promise<unknown>, failure: (error: unknown) => string = messageOf) => {
     setNotice(null)
@@ -49,9 +55,12 @@ const SharedPage = () => {
   }
 
   const copy = (row: Row) => {
-    const link = linkOf(view, row.node.id)
+    const link = row.link ? session.shares.url(row.link) : linkOf(view, row.node.id)
     if (link) run(navigator.clipboard.writeText(link))
   }
+
+  const stop = ({ node, link }: Row) =>
+    (link ? run(endLink(session, link.id), endFailure) : run(stopSharing(session, node.id), stopFailure))
 
   return (
     <>
@@ -69,14 +78,15 @@ const SharedPage = () => {
         dispatch={dispatch}
         onOpen={open}
         onMenu={(row, anchor) => setMenu({ row, anchor })}
+        onRetry={stop}
         empty="Nothing is shared"
       />
       {menu ? (
         <Menu anchor={menu.anchor} label={menu.row.node.name} onClose={() => setMenu(null)}>
           <MenuItem onSelect={() => open(menu.row)}>Open</MenuItem>
           <MenuItem onSelect={() => copy(menu.row)}>Copy link</MenuItem>
-          <MenuItem onSelect={() => run(session.download.file(menu.row.node.id))}>Download</MenuItem>
-          <MenuItem onSelect={() => run(stopSharing(session, menu.row.node.id), stopFailure)}>Stop sharing</MenuItem>
+          {menu.row.link ? null : <MenuItem onSelect={() => run(session.download.file(menu.row.node.id))}>Download</MenuItem>}
+          <MenuItem onSelect={() => stop(menu.row)}>Stop sharing</MenuItem>
         </Menu>
       ) : null}
     </>

@@ -18,7 +18,9 @@ import { dayAt, dayLabel, deviceZone } from './labels'
 import { aspectOf } from './layout'
 import PhotoBar, { barStyle } from './photo-bar'
 import PhotoGrid from './photo-grid'
+import { gridItem } from './tile'
 import { intoPhotos } from './upload-path'
+import { useLibraryThumbs } from './use-thumb'
 
 export const noticeStyle = css`
   flex: none;
@@ -48,13 +50,14 @@ const PhotosPage = () => {
     const kept = favorites ? all.filter(item => item.node.starred) : all
     return groupByDay(query === '' ? kept : searchPhotos(kept, query, zone), zone)
   }, [view, favorites, query, zone])
-  const items = useMemo(() => days.flatMap(day => day.items), [days])
+  const items = useMemo(() => days.flatMap(day => day.items.map(item => gridItem(item.node, item.content))), [days])
+  const thumbs = useLibraryThumbs()
   const groups = useMemo(() => {
     const today = dayAt(now, zone)
     return days.map(day => ({ day: day.day, label: dayLabel(day.day, today), aspects: day.items.map(item => aspectOf(item.media)) }))
   }, [days, now, zone])
   const [selection, dispatch] = useSelection(`${favorites}:${query}`)
-  const chosen = items.filter(item => selection.selected.has(item.node.id)).map(item => item.node)
+  const chosen = days.flatMap(day => day.items).filter(item => selection.selected.has(item.node.id)).map(item => item.node)
   const [notice, setNotice] = useState<string | null>(null)
 
   const run = (work: Promise<unknown>) => {
@@ -79,12 +82,13 @@ const PhotosPage = () => {
         label="Photos"
         items={items}
         groups={groups}
+        thumbs={thumbs}
         selection={selection}
         dispatch={dispatch}
         scrubber
         onOpen={index => {
           const item = items[index]
-          if (item) viewer.open(item.node.id, items.map(each => each.node.id))
+          if (item) viewer.open(item.id, items.map(each => each.id))
         }}
         onDelete={() => {
           clear()

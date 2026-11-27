@@ -8,7 +8,7 @@ import Button from '../shared/button'
 import Dialog, { dialogActions, dialogError, dialogField } from '../shared/dialog'
 import { messageOf } from '../shared/message'
 import { linkOf } from './share-link'
-import { stopFailure, stopSharing, useStopping } from './stopping'
+import { stopFailure, stopSharing, useRunning } from './stopping'
 
 const rowStyle = css`
   display: flex;
@@ -20,7 +20,7 @@ const COPIED_MS = 2_000
 const ShareDialog = ({ id, onClose }: { id: Id, onClose: () => void }) => {
   const session = useSession()
   const { view } = useLibrary()
-  const stopping = useStopping().has(id)
+  const stopping = useRunning().has(id)
   const link = linkOf(view, id)
   const [copied, setCopied] = useState(false)
   const [error, setError] = useState<string | null>(null)

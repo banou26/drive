@@ -7,9 +7,9 @@ import { Link } from 'wouter'
 
 import { albumCover, albumItems } from '../../domain/photos'
 import { useLibrary } from '../context'
-import { useThumb } from '../photos/use-thumb'
+import { sliceKey, useLibraryThumbs, useThumb } from '../photos/use-thumb'
+import { itemsText } from '../shared/format'
 import IconButton from '../shared/icon-button'
-import { itemsText } from './count'
 
 const style = css`
   display: flex;
@@ -68,7 +68,7 @@ const AlbumCard = ({ album, onMenu }: Props) => {
   const { view } = useLibrary()
   const cover = albumCover(view, album)
   const content = cover ? view.contents.get(cover.contentId) : undefined
-  const url = useThumb(content?.thumbs?.grid)
+  const url = useThumb(content?.thumbs && sliceKey(content.thumbs.grid), useLibraryThumbs())
   const href = `/albums/${album.id}`
   return (
     <li css={style}>

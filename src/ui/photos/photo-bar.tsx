@@ -6,7 +6,6 @@ import { useState } from 'react'
 import AddToAlbumDialog from '../albums/add-to-album-dialog'
 import { useSession } from '../context'
 import SelectionBar from '../files/selection-bar'
-import Button from '../shared/button'
 import ShareDialog from '../sharing/share-dialog'
 
 export const BAR_HEIGHT = 44
@@ -38,18 +37,21 @@ const PhotoBar = ({ chosen, onClear, run, album }: Props) => {
 
   return (
     <>
-      <SelectionBar count={chosen.length} extra={barStyle} onClear={onClear}>
-        {album === undefined ? <Button kind="quiet" onClick={() => setOpen('album')}>Add to album</Button> : (
-          <>
-            <Button kind="quiet" onClick={() => thenClear(session.albums.take(album, ids))}>Remove from album</Button>
-            {single ? <Button kind="quiet" onClick={() => thenClear(session.albums.setCover(album, single.id))}>Set as cover</Button> : null}
-          </>
-        )}
-        <Button kind="quiet" onClick={() => run(session.actions.star(ids, !favorite))}>{favorite ? 'Unfavorite' : 'Favorite'}</Button>
-        <Button kind="quiet" onClick={() => run(session.download.selection(ids))}>Download</Button>
-        {album === undefined && single ? <Button kind="quiet" onClick={() => setOpen('share')}>Share</Button> : null}
-        <Button kind="quiet" onClick={() => thenClear(session.actions.trash(ids))}>Move to trash</Button>
-      </SelectionBar>
+      <SelectionBar
+        count={chosen.length}
+        extra={barStyle}
+        onClear={onClear}
+        actions={[
+          ...(album === undefined ? [{ label: 'Add to album', run: () => setOpen('album') }] : [
+            { label: 'Remove from album', run: () => thenClear(session.albums.take(album, ids)) },
+            ...(single ? [{ label: 'Set as cover', run: () => thenClear(session.albums.setCover(album, single.id)) }] : []),
+          ]),
+          { label: favorite ? 'Unfavorite' : 'Favorite', run: () => run(session.actions.star(ids, !favorite)) },
+          { label: 'Download', run: () => run(session.download.selection(ids)) },
+          ...(album === undefined && single ? [{ label: 'Share', run: () => setOpen('share') }] : []),
+          { label: 'Move to trash', run: () => thenClear(session.actions.trash(ids)) },
+        ]}
+      />
       {open === 'album' ? <AddToAlbumDialog ids={ids} onClose={() => setOpen(null)} onAdded={onClear} /> : null}
       {open === 'share' && single ? <ShareDialog id={single.id} onClose={() => setOpen(null)} /> : null}
     </>

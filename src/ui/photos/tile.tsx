@@ -1,6 +1,7 @@
 import type { MouseEvent } from 'react'
-import type { Content, FileNode } from '../../domain/types'
+import type { Content, FileNode, Id, Media } from '../../domain/types'
 import type { Tile as Box } from './layout'
+import type { ThumbSource } from './use-thumb'
 
 import { css } from '@emotion/react'
 import { Film, Star } from 'lucide-react'
@@ -8,9 +9,19 @@ import { memo } from 'react'
 
 import Check from './check'
 import { durationText } from './labels'
-import { useThumb } from './use-thumb'
+import { sliceKey, useThumb } from './use-thumb'
 
-export type GridItem = { node: FileNode, content: Content }
+/** One tile. `thumb` names its picture for the grid's `ThumbSource`, and `tint` is shown while it loads. */
+export type GridItem = { id: Id, name: string, starred: boolean, media?: Media, tint?: string, thumb?: string }
+
+export const gridItem = (node: FileNode, content: Content): GridItem => ({
+  id: node.id,
+  name: node.name,
+  starred: node.starred,
+  media: content.media,
+  tint: content.thumbs?.tint,
+  thumb: content.thumbs && sliceKey(content.thumbs.grid),
+})
 
 const style = css`
   position: absolute;
@@ -74,38 +85,41 @@ type Props = {
   item: GridItem
   index: number
   box: Box
+  thumbs: ThumbSource
+  selectable: boolean
   selected: boolean
   active: boolean
   onPick: (index: number, how: 'open' | 'toggle' | 'range', event: MouseEvent) => void
 }
 
-const Tile = ({ item, index, box, selected, active, onPick }: Props) => {
-  const { node, content } = item
-  const media = content.media
-  const url = useThumb(content.thumbs?.grid)
+const Tile = ({ item, index, box, thumbs, selectable, selected, active, onPick }: Props) => {
+  const { media } = item
+  const url = useThumb(item.thumb, thumbs)
   const video = media?.kind === 'video'
   return (
     <div
       role="gridcell"
-      id={`tile-${node.id}`}
-      aria-label={node.name}
-      aria-selected={selected}
+      id={`tile-${item.id}`}
+      aria-label={item.name}
+      aria-selected={selectable ? selected : undefined}
       data-active={active || undefined}
       css={style}
       style={{ left: box.left, width: box.width }}
       onClick={event => onPick(index, event.shiftKey ? 'range' : 'open', event)}
     >
-      <div css={frameStyle} style={{ background: content.thumbs?.tint ?? 'var(--control)' }}>
-        {url ? <img src={url} alt="" draggable={false} /> : video && !content.thumbs ? <Film size={20} aria-hidden /> : null}
+      <div css={frameStyle} style={{ background: item.tint ?? 'var(--control)' }}>
+        {url ? <img src={url} alt="" draggable={false} /> : video && item.thumb === undefined ? <Film size={20} aria-hidden /> : null}
         {video && media.durationMs !== undefined ? <span css={cornerStyle} style={{ right: 8 }}>{durationText(media.durationMs)}</span> : null}
-        {node.starred ? <span css={cornerStyle} style={{ left: 8 }}><Star size={14} fill="currentColor" aria-label="Favorite" /></span> : null}
+        {item.starred ? <span css={cornerStyle} style={{ left: 8 }}><Star size={14} fill="currentColor" aria-label="Favorite" /></span> : null}
       </div>
-      <Check
-        className="check"
-        label={`Select ${node.name}`}
-        checked={selected}
-        onToggle={event => onPick(index, event.shiftKey ? 'range' : 'toggle', event)}
-      />
+      {selectable ? (
+        <Check
+          className="check"
+          label={`Select ${item.name}`}
+          checked={selected}
+          onToggle={event => onPick(index, event.shiftKey ? 'range' : 'toggle', event)}
+        />
+      ) : null}
     </div>
   )
 }

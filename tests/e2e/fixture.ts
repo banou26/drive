@@ -134,6 +134,15 @@ export const newFolder = async (page: Page, name: string) => {
   await expect(row(page, name)).toBeVisible()
 }
 
+/** Runs a selection action from the bar, or from its "Actions" menu where the bar is narrow. */
+export const barAction = async (page: Page, label: string) => {
+  const bar = page.getByRole('toolbar', { name: 'Selection' })
+  const more = bar.getByRole('button', { name: 'Actions' })
+  if (!await more.isVisible()) return bar.getByRole('button', { name: label, exact: true }).click()
+  await more.click()
+  await page.getByRole('menu', { name: 'Actions' }).getByRole('menuitem', { name: label, exact: true }).click()
+}
+
 export const rowMenu = async (page: Page, name: string, item: string) => {
   await row(page, name).click({ button: 'right' })
   await page.getByRole('menu').getByRole('menuitem', { name: item, exact: true }).click()

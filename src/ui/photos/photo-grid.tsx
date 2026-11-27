@@ -2,12 +2,14 @@ import type { DragEvent, KeyboardEvent, MouseEvent, ReactNode } from 'react'
 import type { Selection, SelectionAction } from '../files/selection'
 import type { Group, TileRow } from './layout'
 import type { GridItem } from './tile'
+import type { ThumbSource } from './use-thumb'
 
 import { css } from '@emotion/react'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 
 import { dropStyle } from '../files/list-style'
 import { carriesFiles } from '../files/pick'
+import { emptySelection } from '../files/selection'
 import DayHeader from './day-header'
 import { itemAbove, layout, rowOfItem, rowsIn } from './layout'
 import Scrubber from './scrubber'
@@ -53,8 +55,10 @@ type Props = {
   label: string
   items: readonly GridItem[]
   groups: readonly Group[]
-  selection: Selection
-  dispatch: (action: SelectionAction) => void
+  thumbs: ThumbSource
+  /** Without them the grid only opens items: no checks, no selection. */
+  selection?: Selection
+  dispatch?: (action: SelectionAction) => void
   onOpen: (index: number) => void
   onDelete?: () => void
   onDrop?: (transfer: DataTransfer) => void
@@ -63,13 +67,13 @@ type Props = {
 }
 
 /** Justified rows of photos under day headers, drawn only near the viewport, as one focusable grid. */
-const PhotoGrid = ({ label, items, groups, selection, dispatch, onOpen, onDelete, onDrop, scrubber, empty }: Props) => {
+const PhotoGrid = ({ label, items, groups, thumbs, selection = emptySelection, dispatch, onOpen, onDelete, onDrop, scrubber, empty }: Props) => {
   const ref = useRef<HTMLDivElement>(null)
   const [frame, setFrame] = useState({ top: 0, height: 0, width: 0 })
   const [cursor, setCursor] = useState<number | null>(null)
   const [dropping, setDropping] = useState(false)
   const { rows, height } = useMemo(() => layout(groups, frame.width), [groups, frame.width])
-  const ids = useMemo(() => items.map(item => item.node.id), [items])
+  const ids = useMemo(() => items.map(item => item.id), [items])
   const firsts = useMemo(() => {
     const list: number[] = []
     let at = 0
@@ -123,7 +127,8 @@ const PhotoGrid = ({ label, items, groups, selection, dispatch, onOpen, onDelete
     event.preventDefault()
     ref.current?.focus({ preventScroll: true })
     setCursor(index)
-    if (how === 'range') send({ type: 'extend', id, ids: shown })
+    if (!send) open(index)
+    else if (how === 'range') send({ type: 'extend', id, ids: shown })
     else if (how === 'toggle' || on) send({ type: 'toggle', id })
     else open(index)
   }, [])
@@ -136,11 +141,11 @@ const PhotoGrid = ({ label, items, groups, selection, dispatch, onOpen, onDelete
     if (key === 'ArrowRight') go(active === null ? 0 : active + 1)
     else if (key === 'ArrowLeft') go(active === null ? 0 : active - 1)
     else if (key === 'ArrowDown' || key === 'ArrowUp') go(active === null ? 0 : itemAbove(rows, active, key === 'ArrowDown' ? 1 : -1))
-    else if ((event.ctrlKey || event.metaKey) && key.toLowerCase() === 'a') dispatch({ type: 'all', ids })
+    else if (dispatch && (event.ctrlKey || event.metaKey) && key.toLowerCase() === 'a') dispatch({ type: 'all', ids })
     else if (key === 'Enter' && active !== null) onOpen(active)
-    else if (key === ' ' && active !== null) dispatch({ type: 'toggle', id: ids[active] as string })
+    else if (dispatch && key === ' ' && active !== null) dispatch({ type: 'toggle', id: ids[active] as string })
     else if (key === 'Delete' && selecting && onDelete) onDelete()
-    else if (key === 'Escape' && selecting) dispatch({ type: 'clear' })
+    else if (dispatch && key === 'Escape' && selecting) dispatch({ type: 'clear' })
     else return
     event.preventDefault()
   }
@@ -167,11 +172,13 @@ const PhotoGrid = ({ label, items, groups, selection, dispatch, onOpen, onDelete
         const item = items[index]
         return item ? (
           <Tile
-            key={item.node.id}
+            key={item.id}
             item={item}
             index={index}
             box={box}
-            selected={selection.selected.has(item.node.id)}
+            thumbs={thumbs}
+            selectable={dispatch !== undefined}
+            selected={selection.selected.has(item.id)}
             active={index === active}
             onPick={pick}
           />
@@ -189,7 +196,7 @@ const PhotoGrid = ({ label, items, groups, selection, dispatch, onOpen, onDelete
         ref={ref}
         role="grid"
         aria-label={label}
-        aria-multiselectable
+        aria-multiselectable={dispatch !== undefined || undefined}
         aria-activedescendant={activeId === undefined ? undefined : `tile-${activeId}`}
         tabIndex={0}
         data-selecting={selecting || undefined}
@@ -209,10 +216,10 @@ const PhotoGrid = ({ label, items, groups, selection, dispatch, onOpen, onDelete
               top={row.top}
               height={row.height}
               checked={groupIds(row.group).every(id => selection.selected.has(id))}
-              onToggle={() => {
+              onToggle={dispatch && (() => {
                 const day = groupIds(row.group)
                 dispatch({ type: 'mark', ids: day, on: !day.every(id => selection.selected.has(id)) })
-              }}
+              })}
             />
           )))}
         </div>

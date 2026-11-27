@@ -1,11 +1,9 @@
-import type { Content, FileNode } from '../../domain/types'
+import type { InfoRow } from './info'
 
 import { css } from '@emotion/react'
 import { Link } from 'wouter'
 
-import { useLibrary } from '../context'
 import { NARROW } from '../shell/top-bar-style'
-import { infoRows } from './info'
 
 const style = css`
   flex: none;
@@ -62,23 +60,20 @@ const linksStyle = css`
 `
 
 /** What is known about one file. A link leaves the viewer for the place it names. */
-const InfoPanel = ({ node, content }: { node: FileNode, content: Content }) => {
-  const { view } = useLibrary()
-  return (
-    <aside css={style} aria-label="Info">
-      <ul>
-        {infoRows(node, content, view).map(row => (
-          <li key={row.key} data-info={row.key}>
-            {'text' in row ? row.text : (
-              <span css={linksStyle}>
-                {row.links.map(link => <Link key={link.href} href={link.href} replace>{link.text}</Link>)}
-              </span>
-            )}
-          </li>
-        ))}
-      </ul>
-    </aside>
-  )
-}
+const InfoPanel = ({ rows }: { rows: readonly InfoRow[] }) => (
+  <aside css={style} aria-label="Info">
+    <ul>
+      {rows.map(row => (
+        <li key={row.key} data-info={row.key}>
+          {'text' in row ? row.text : (
+            <span css={linksStyle}>
+              {row.links.map(link => <Link key={link.href} href={link.href} replace>{link.text}</Link>)}
+            </span>
+          )}
+        </li>
+      ))}
+    </ul>
+  </aside>
+)
 
 export default InfoPanel
