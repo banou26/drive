@@ -258,13 +258,13 @@ describe('deadlines', () => {
 
 test('an agent written as a method shorthand is refused when the bridge is made, naming its provider', () => {
   const page = { onDocument: () => () => {} } as unknown as AttachedPage
-  const make = (agent: unknown) => () => createBridge({ page, provider: { ...MEMORY_PROVIDER, id: 'shaped', agent: agent as SiteProvider['agent'] }, folder: 'Drive' })
+  const make = (agent: unknown) => () => createBridge({ page, provider: { ...MEMORY_PROVIDER, origin: 'https://shaped.test', agent: agent as SiteProvider['agent'] }, folder: 'Drive' })
   const holder = { agent(port: MessagePort) {
     port.close()
   } }
   const shorthand: unknown = Object.getOwnPropertyDescriptor(holder, 'agent')?.value
   expect(String(shorthand).startsWith('agent(')).toBe(true)
-  expect(make(shorthand)).toThrow('The agent of shaped is not an arrow function or a function expression.')
+  expect(make(shorthand)).toThrow('The agent for https://shaped.test is not an arrow function or a function expression.')
   const shapes = [
     (port: MessagePort) => port.close(),
     async (port: MessagePort) => port.close(),

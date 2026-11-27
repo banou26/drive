@@ -95,11 +95,17 @@ test('src/backends/site imports only src/backends, src/domain, src/crypto and sr
   expect(leaving('src/backends/site', ['src/backends', 'src/domain', 'src/crypto'], ['src/platform/port'])).toEqual([])
 })
 
-test('outside src/platform, only src/backends/relay-read.ts calls the relay, and only src/backends/raw/http.ts fetches', () => {
+// A site agent is sent as its source and runs in the service's page, so its requests are that page's and not Drive's.
+test('outside src/platform, only src/backends/relay-read.ts calls the relay, only src/backends/raw/http.ts fetches, and site agents in their page', () => {
   const calls = sources.filter(file => !within(file, 'src/platform')).flatMap(file =>
     [...readFileSync(join(ROOT, file), 'utf8').matchAll(/([\w.]*)\bfetch\(/g)].map(match => `${file}: ${match[1]}fetch(`))
   calls.sort()
-  expect(calls).toEqual(['src/backends/raw/http.ts: globalThis.fetch(', 'src/backends/relay-read.ts: allowed.fetch('])
+  expect(calls).toEqual([
+    'src/backends/raw/http.ts: globalThis.fetch(',
+    'src/backends/relay-read.ts: allowed.fetch(',
+    ...Array(3).fill('src/backends/site/google.ts: fetch('),
+    'src/backends/site/reader.ts: fetch(',
+  ])
 })
 
 test('src/transfer imports only src/transfer, src/backends, src/library, src/domain, src/media, src/platform/port and src/sw/protocol', () => {

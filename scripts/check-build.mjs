@@ -25,6 +25,9 @@ const directives = policy.split(';').map(directive => directive.trim())
 const hash = `'sha256-${createHash('sha256').update(brokerFrameScript).digest('base64')}'`
 
 check(html !== '', 'index.html is missing')
+// Strings only the Google mock and the e2e routes' eval channel carry; neither belongs in a build.
+for (const marker of ['rootFolder0', 'perm-0123', 'can\'t scan this file']) check(!text.includes(marker), `the Google mock (${marker}) is in the build`)
+check(text.includes('drive.usercontent.google.com'), 'the Google Drive provider is missing')
 if (fake) {
   check(text.includes('__driveFake'), 'the fake marker __driveFake is missing')
   check(text.includes('__driveApp'), 'the test hook __driveApp is missing')
@@ -32,17 +35,21 @@ if (fake) {
   check(!headers.includes('sha256-'), 'the policy allows an inline script hash')
   check(text.includes('Memory Files'), 'the memory provider is missing')
   check(text.includes('/__site/'), 'the fake service path /__site/ is missing')
+  check(text.includes('drive-fake-eval'), 'the eval channel of the routed Google frames is missing')
 } else {
   check(!text.includes('__driveFake'), 'the fake marker __driveFake is present')
   check(!text.includes('__driveApp'), 'the test hook __driveApp is present')
   check(!text.includes('Memory Files'), 'the memory provider is present')
   check(!text.includes('/__site/'), 'the fake service path /__site/ is present')
+  check(!text.includes('drive-fake-eval'), 'the eval channel of the routed Google frames is present')
   check(html.includes(brokerFrameScript), 'the broker frame script is not inlined')
   check(headers.includes(hash), 'the policy does not allow the broker frame script hash')
   check(directives.includes('connect-src \'self\' https:'), 'the policy does not have connect-src \'self\' https:')
   check(!policy.split(/[\s;]+/).some(source => source.startsWith('http:')), 'the policy allows an http: source')
 }
 check(headers.includes('Content-Security-Policy: default-src \'self\''), '_headers has no policy')
+const FRAMES = 'frame-src \'self\' https://fkn.app https://drive.google.com https://accounts.google.com https://drive.usercontent.google.com'
+check(directives.includes(FRAMES), `the policy does not have ${FRAMES}`)
 check(worker.includes('/__dl/') && worker.includes('/__media/'), 'sw.js does not carry the worker protocol')
 check(!/\bimport\s*[\s("'{*]|\bimportScripts\b/.test(worker), 'sw.js imports another file')
 for (const name of ['drive.webmanifest', 'photos.webmanifest', 'drive.svg', 'photos.svg']) check(existsSync(join(dir, name)), `${name} is missing`)

@@ -107,7 +107,8 @@ const PrivacyPage = () => {
         <p>
           If you add storage inside another service, Drive opens that service's own web app in a frame and stores your files
           through it, in the session you signed in to there. Drive keeps no password or token for it. FKN asks you once per
-          service before Drive may run code on that service's pages.
+          service before Drive may run code on that service's pages. Google Drive is the service Drive can use this way
+          today.
         </p>
         <p>
           The sign-in stays on this device. It is kept in FKN's cookie jar for sites opened inside FKN apps, which other FKN
@@ -115,9 +116,10 @@ const PrivacyPage = () => {
           signs in for itself, and Drive remembers on a device only that you signed in there.
         </p>
         <p>
-          Without the extension, that service is reached through the FKN relay, so it sees a relay address and not yours, and
-          what you upload and download there counts toward your daily relay volume. Files there are encrypted in your
-          browser unless you turn encryption off for that storage.
+          Without the extension, that service is reached through FKN's servers, so it sees an FKN address and not yours.
+          What you upload and download there counts toward a daily volume: a free FKN account moves 5 GB a day at full
+          speed and is slowed after that until the next day (UTC). Files there are encrypted in your browser unless you
+          turn encryption off for that storage. With encryption off, they pass through FKN's servers readable.
         </p>
         <h2>Share links</h2>
         <p>

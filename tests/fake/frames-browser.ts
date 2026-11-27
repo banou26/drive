@@ -17,11 +17,44 @@ type Realm = Window & { eval: (source: string) => unknown }
 
 const gone = () => platformError('unavailable', 'frame: the attachment ended')
 
+let asked = 0
+
+/** Runs `source` in `target`, a window on another origin whose document carries the eval channel. */
+const remote = <R>(target: Window, source: string, ms: number) =>
+  new Promise<R>((resolve, reject) => {
+    const id = ++asked
+    const timer = setTimeout(() => {
+      removeEventListener('message', listen)
+      reject(gone())
+    }, ms)
+    const listen = (event: MessageEvent) => {
+      if (event.source !== target || event.data?.type !== 'drive-fake-eval-result' || event.data.id !== id) return
+      clearTimeout(timer)
+      removeEventListener('message', listen)
+      if (event.data.ok) resolve(event.data.value as R)
+      else reject(new Error(event.data.message))
+    }
+    addEventListener('message', listen)
+    target.postMessage({ type: 'drive-fake-eval', id, source }, '*')
+  })
+
+const sameOrigin = (target: Window) => {
+  try {
+    return target.location.origin === location.origin
+  } catch {
+    return false
+  }
+}
+
 /** Resolves on the next `load` of `iframe` that is not of `about:blank`. */
 const loaded = (iframe: HTMLIFrameElement) =>
   new Promise<void>(resolve => {
     const listen = () => {
-      if (iframe.contentWindow?.location.href === 'about:blank') return
+      let href = ''
+      try {
+        href = iframe.contentWindow?.location.href ?? ''
+      } catch {}
+      if (href === 'about:blank') return
       iframe.removeEventListener('load', listen)
       resolve()
     }
@@ -61,7 +94,9 @@ export const createBrowserFrames = () => {
       },
       evaluate: async <R, A>(run: ((arg: A) => R | Promise<R>) | string, arg?: A): Promise<R> => {
         const source = typeof run === 'string' ? run : `(${run.toString()})(${JSON.stringify(arg) ?? 'undefined'})`
-        return structuredClone(await (realm().eval(source) as R | Promise<R>))
+        const target = realm()
+        if (!sameOrigin(target)) return remote<R>(target, source, 30_000)
+        return structuredClone(await (target.eval(source) as R | Promise<R>))
       },
       post: async (message, targetOrigin, transfer = []) => realm().postMessage(message, targetOrigin, transfer),
       onMessage: listener => {
@@ -93,11 +128,12 @@ export const createBrowserFrames = () => {
   const frames: Platform['frames'] = {
     extension: () => extension,
     warm: () => {},
-    attach: async ({ iframe }) => {
+    attach: async ({ iframe, jar, blank }) => {
       if (attached.has(iframe)) throw platformError('unavailable', 'frame: this iframe is already attached; use a fresh iframe')
+      if (blank && jar === 'native') throw platformError('invalid', 'attachFrame: blank runs on the cloud render proxy, which has no browser cookies')
       attached.add(iframe)
       const done = loaded(iframe)
-      iframe.src = '/__site/app'
+      iframe.src = blank ?? '/__site/app'
       await done
       live.add(iframe)
       return pageOf(iframe)
@@ -113,10 +149,15 @@ export const createBrowserFrames = () => {
           resolve()
         }, pollMs)
       })
+      const has = (selector: string) => `document.querySelector(${JSON.stringify(selector)}) !== null`
       return {
         closed,
         close: async () => opened.close(),
-        has: async selector => !opened.closed && opened.document.querySelector(selector) !== null,
+        has: async selector => {
+          if (opened.closed) return false
+          if (sameOrigin(opened)) return opened.document.querySelector(selector) !== null
+          return remote<boolean>(opened, has(selector), 1_000).catch(() => false)
+        },
       }
     },
   }
@@ -124,8 +165,14 @@ export const createBrowserFrames = () => {
   return {
     frames,
     controls: {
-      /** Loads the latest attached frame's page again: whatever was installed in it is gone. */
-      reloadSiteFrame: () => [...live].at(-1)?.contentWindow?.location.reload(),
+      /** Loads the latest attached frame's page (of `origin`) again: whatever was installed in it is gone. */
+      reloadSiteFrame: (origin?: string) => {
+        const frames = [...live].filter(iframe => origin === undefined || new URL(iframe.src, location.href).origin === origin)
+        const iframe = frames.at(-1)
+        if (!iframe?.contentWindow) return
+        if (sameOrigin(iframe.contentWindow)) iframe.contentWindow.location.reload()
+        else iframe.setAttribute('src', iframe.getAttribute('src') ?? '')
+      },
       /** Every later `allow` answers `!on`. */
       declineFrames: (on: boolean) => {
         declined = on

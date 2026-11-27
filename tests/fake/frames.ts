@@ -1,6 +1,7 @@
 import type { Context } from 'node:vm'
 
 import type { AttachedPage, Platform, SignInWindow } from '../../src/platform/port'
+import type { MockRequest, MockResponse } from './google-service'
 
 import { createContext, runInContext } from 'node:vm'
 
@@ -9,35 +10,193 @@ import { platformError } from '../../src/platform/port'
 /** The network as the service's page sees it: `signedIn` is whether the frame's cookie jar holds a session. */
 export type PageFetch = (request: Request, jar: { signedIn: boolean }) => Promise<Response>
 
+/** Servers answering one request at a time, as `tests/fake/google-service.ts` does. */
+export type Network = (request: MockRequest) => Promise<MockResponse>
+
 type PageEvent = { data: unknown, origin: string, ports: MessagePort[] }
 
-type Doc = { context: Context, listeners: Set<(event: PageEvent) => void>, ports: MessagePort[] }
+type Doc = { context: Context, listeners: Set<(event: PageEvent) => void>, ports: MessagePort[], url: URL }
 
-type Page = { page: AttachedPage, navigate: () => void, spurious: () => void, die: () => void, closed: () => boolean }
+type Page = { page: AttachedPage, navigate: () => void, spurious: () => void, die: () => void, closed: () => boolean, origin: () => string }
+
+type Cookie = { name: string, value: string, domain: string, hostOnly: boolean, httpOnly: boolean }
+
+type Init = { method?: string, headers?: unknown, body?: unknown, credentials?: RequestCredentials, redirect?: RequestRedirect }
 
 const APP_ORIGIN = 'https://drive.fkn.app'
+
+const SAFE_RESPONSE = ['cache-control', 'content-language', 'content-length', 'content-type', 'expires', 'last-modified', 'pragma']
+
+const failed = () => new TypeError('Failed to fetch')
+
+const lowerHeaders = (headers: unknown): Record<string, string> => {
+  if (!headers) return {}
+  const entries = headers instanceof Headers ? [...headers.entries()]
+    : Array.isArray(headers) ? headers as [string, string][]
+    : Object.entries(headers as Record<string, string>)
+  return Object.fromEntries(entries.map(([name, value]) => [name.toLowerCase(), String(value)]))
+}
+
+const bytesOf = (body: unknown): Uint8Array | null => {
+  if (body === undefined || body === null) return null
+  if (typeof body === 'string') return new TextEncoder().encode(body)
+  if (ArrayBuffer.isView(body)) return new Uint8Array(body.buffer.slice(body.byteOffset, body.byteOffset + body.byteLength))
+  if (body instanceof ArrayBuffer || Object.prototype.toString.call(body) === '[object ArrayBuffer]') return new Uint8Array((body as ArrayBuffer).slice(0))
+  throw new TypeError(`The fake fetch takes no body of ${Object.prototype.toString.call(body)}`)
+}
+
+const isSimpleHeader = (name: string, value: string) =>
+  ['accept', 'accept-language', 'content-language'].includes(name)
+  || (name === 'content-type' && /^(text\/plain|multipart\/form-data|application\/x-www-form-urlencoded)\b/.test(value))
+  || (name === 'range' && /^bytes=\d+-\d*$/.test(value))
+
+const listed = (value: string | undefined) => (value ?? '').split(',').map(each => each.trim().toLowerCase()).filter(Boolean)
 
 /**
  * `Platform['frames']` for node. Every document of an attached page is a `node:vm` context of its own, and `evaluate`
  * rebuilds a function there from its source, or runs a string there as an expression, so code that reaches outside
- * itself fails as in a page. An iframe element is attached once, as on the cloud.
+ * itself fails as in a page. An iframe element is attached once, as on the cloud. A frame on `native` is the extension's:
+ * it refuses `blank`.
+ *
+ * With `fetch` every request goes to it as before, from the one service origin. With `network` each document has the
+ * origin it was presented at or navigated to, and its `fetch` behaves as a browser's: cookies kept per host and sent by
+ * `credentials`, Set-Cookie applied, CORS and its preflight, and redirects followed, refused, or answered as
+ * `opaqueredirect`.
  */
-export const createFakeFrames = (options: { origin: string, fetch: PageFetch, extension?: boolean }) => {
+export const createFakeFrames = (options: {
+  origin?: string
+  fetch?: PageFetch
+  network?: Network
+  extension?: boolean
+  /** What a sign-in window's `has` answers; the jar's flag by default. */
+  signedIn?: () => boolean
+}) => {
   const jar = { signedIn: true }
-  const counts = { attaches: 0, evaluates: 0, windows: 0 }
+  const cookies: Cookie[] = []
+  const counts = { attaches: 0, evaluates: 0, windows: 0, allows: 0, blanks: [] as string[] }
   let declined = false
   const pages: Page[] = []
   const iframes = new Set<HTMLIFrameElement>()
 
   const gone = () => platformError('unavailable', 'frame: the attachment ended')
 
-  const document = (app: { listeners: Set<(event: PageEvent) => void> }): Doc => {
+  const matching = (host: string) => cookies.filter(cookie => (cookie.hostOnly ? host === cookie.domain : host === cookie.domain || host.endsWith(`.${cookie.domain}`)))
+
+  const store = (url: URL, lines: string[]) => {
+    for (const line of lines) {
+      const [pair = '', ...attributes] = line.split(';').map(part => part.trim())
+      const at = pair.indexOf('=')
+      const name = pair.slice(0, at)
+      const fields = new Map(attributes.map(attribute => {
+        const [key = '', value = ''] = attribute.split('=')
+        return [key.toLowerCase(), value] as const
+      }))
+      const domain = fields.get('domain')?.replace(/^\./, '') ?? url.hostname
+      const index = cookies.findIndex(cookie => cookie.name === name && cookie.domain === domain)
+      if (index >= 0) cookies.splice(index, 1)
+      if (Number(fields.get('max-age') ?? 1) <= 0) continue
+      cookies.push({ name, value: pair.slice(at + 1), domain, hostOnly: !fields.has('domain'), httpOnly: fields.has('httponly') })
+    }
+  }
+
+  const sent = (url: URL) => Object.fromEntries(matching(url.hostname).map(cookie => [cookie.name, cookie.value]))
+
+  const respond = (answer: MockResponse, url: URL, cross: boolean, redirected: boolean) => {
+    const exposed = [...SAFE_RESPONSE, ...listed(answer.headers['access-control-expose-headers'])]
+    const headers = Object.entries(answer.headers).filter(([name]) => !cross || exposed.includes(name.toLowerCase()))
+    const body = [101, 204, 205, 304].includes(answer.status) ? null : answer.body as BodyInit | null
+    const response = new Response(body, { status: answer.status, headers })
+    return Object.defineProperties(response, {
+      url: { value: url.href },
+      redirected: { value: redirected },
+      type: { value: cross ? 'cors' : 'basic' },
+    })
+  }
+
+  const opaqueRedirect = (url: URL) =>
+    Object.defineProperties(new Response(null), { status: { value: 0 }, ok: { value: false }, type: { value: 'opaqueredirect' }, url: { value: url.href } })
+
+  const allowedBy = (answer: MockResponse, origin: string, credentials: RequestCredentials) => {
+    const allowOrigin = answer.headers['access-control-allow-origin']
+    if (credentials === 'include') return allowOrigin === origin && answer.headers['access-control-allow-credentials'] === 'true'
+    return allowOrigin === origin || allowOrigin === '*'
+  }
+
+  const preflight = async (network: Network, url: URL, origin: string, method: string, headers: Record<string, string>, credentials: RequestCredentials) => {
+    const asked = Object.keys(headers).filter(name => !isSimpleHeader(name, headers[name] ?? '')).sort()
+    if (['GET', 'HEAD', 'POST'].includes(method) && asked.length === 0) return
+    const answer = await network({
+      method: 'OPTIONS',
+      url: url.href,
+      headers: { 'access-control-request-method': method, ...(asked.length ? { 'access-control-request-headers': asked.join(',') } : {}) },
+      body: null,
+      origin,
+      cookies: {},
+    })
+    const methods = listed(answer.headers['access-control-allow-methods'])
+    const names = listed(answer.headers['access-control-allow-headers'])
+    const ok = answer.status >= 200 && answer.status < 300 && allowedBy(answer, origin, credentials)
+      && (['GET', 'HEAD', 'POST'].includes(method) || methods.includes(method.toLowerCase()))
+      && asked.every(name => names.includes(name))
+    if (!ok) throw failed()
+  }
+
+  /** A request of the document at `from`, as its `fetch` makes it. */
+  const browse = async (network: Network, from: URL, input: string, init: Init = {}): Promise<Response> => {
+    let url = new URL(input, from)
+    let method = (init.method ?? 'GET').toUpperCase()
+    const headers = lowerHeaders(init.headers)
+    let body = bytesOf(init.body)
+    const credentials = init.credentials ?? 'same-origin'
+    const redirect = init.redirect ?? 'follow'
+    for (let hops = 0; hops < 20; hops++) {
+      const cross = url.origin !== from.origin
+      const withCookies = credentials === 'include' || (credentials === 'same-origin' && !cross)
+      if (cross) await preflight(network, url, from.origin, method, headers, credentials)
+      const answer = await network({ method, url: url.href, headers, body, origin: from.origin, cookies: withCookies ? sent(url) : {} })
+      if (withCookies) store(url, answer.cookies)
+      if (cross && !allowedBy(answer, from.origin, credentials)) throw failed()
+      const location = answer.headers.location
+      if (answer.status >= 300 && answer.status < 400 && answer.status !== 304 && location) {
+        if (redirect === 'manual') return opaqueRedirect(url)
+        if (redirect === 'error') throw failed()
+        url = new URL(location, url)
+        if (answer.status === 303 || method === 'POST') {
+          method = 'GET'
+          body = null
+        }
+        continue
+      }
+      return respond(answer, url, cross, hops > 0)
+    }
+    throw failed()
+  }
+
+  const document = (app: { listeners: Set<(event: PageEvent) => void> }, url: URL): Doc => {
     const listeners = new Set<(event: PageEvent) => void>()
+    const { network } = options
+    const fetch = network
+      ? (input: string, init?: Init) => browse(network, url, String(input), init)
+      : (input: string, init?: RequestInit) => (options.fetch as PageFetch)(new Request(new URL(input, url), init), { ...jar })
     const context = createContext({
-      fetch: (input: string, init?: RequestInit) => options.fetch(new Request(new URL(input, options.origin), init), { ...jar }),
+      fetch,
       MessageChannel,
       ReadableStream,
       crypto,
+      TextEncoder,
+      TextDecoder,
+      URL,
+      URLSearchParams,
+      Headers,
+      Response,
+      setTimeout,
+      clearTimeout,
+      location: { href: url.href, origin: url.origin, host: url.host, hostname: url.hostname },
+      document: {
+        get cookie() {
+          return matching(url.hostname).filter(cookie => !cookie.httpOnly).map(cookie => `${cookie.name}=${cookie.value}`).join('; ')
+        },
+      },
       addEventListener: (type: string, listener: (event: PageEvent) => void) => {
         if (type === 'message') listeners.add(listener)
       },
@@ -46,35 +205,52 @@ export const createFakeFrames = (options: { origin: string, fetch: PageFetch, ex
       },
       parent: {
         postMessage: (data: unknown) => {
-          for (const listener of app.listeners) listener({ data: structuredClone(data), origin: options.origin, ports: [] })
+          for (const listener of app.listeners) listener({ data: structuredClone(data), origin: url.origin, ports: [] })
         },
       },
     })
-    return { context, listeners, ports: [] }
+    return { context, listeners, ports: [], url }
   }
 
-  const attach = (iframe: HTMLIFrameElement): Page => {
+  /** Where a top-level load of `target` ends, following its redirects, with the cookies it sets kept. */
+  const load = async (target: URL) => {
+    const { network } = options
+    if (!network) return target
+    let url = target
+    for (let hops = 0; hops < 20; hops++) {
+      const answer = await network({ method: 'GET', url: url.href, headers: {}, body: null, origin: null, cookies: sent(url) })
+      store(url, answer.cookies)
+      const location = answer.headers.location
+      if (!(answer.status >= 300 && answer.status < 400 && location)) return url
+      url = new URL(location, url)
+    }
+    throw platformError('unavailable', 'frame: too many redirects')
+  }
+
+  const attach = (iframe: HTMLIFrameElement, native: boolean, blank: string | undefined): Page => {
     if (iframes.has(iframe)) throw platformError('unavailable', 'cloud.attachFrame: this iframe is already attached; use a fresh iframe')
+    if (blank !== undefined && native) throw platformError('invalid', 'attachFrame: blank runs on the cloud render proxy, which has no browser cookies')
     iframes.add(iframe)
     counts.attaches++
+    if (blank !== undefined) counts.blanks.push(blank)
     const messages = new Set<(event: PageEvent) => void>()
     const documents = new Set<() => void>()
-    let doc = document({ listeners: messages })
+    let doc = document({ listeners: messages }, new URL(blank ?? (options.origin ? `${options.origin}/` : 'about:blank')))
     let closed = false
     let dead = false
     const live = () => {
       if (closed || dead) throw gone()
     }
-    const navigate = () => {
+    const navigate = (to = doc.url) => {
       for (const port of doc.ports) port.close()
-      doc = document({ listeners: messages })
+      doc = document({ listeners: messages }, to)
       for (const listener of [...documents]) listener()
     }
     const page: AttachedPage = {
-      backend: 'cloud',
-      goto: async () => {
+      backend: native ? 'extension' : 'cloud',
+      goto: async url => {
         live()
-        navigate()
+        navigate(await load(new URL(url)))
       },
       evaluate: async <R, A>(run: ((arg: A) => R | Promise<R>) | string, arg?: A): Promise<R> => {
         live()
@@ -85,7 +261,7 @@ export const createFakeFrames = (options: { origin: string, fetch: PageFetch, ex
       },
       post: async (message, targetOrigin, transfer = []) => {
         if (closed) throw gone()
-        if (dead || new URL(targetOrigin).origin !== options.origin) return
+        if (dead || new URL(targetOrigin).origin !== doc.url.origin) return
         const target = doc
         const ports = transfer.filter((each): each is MessagePort => each instanceof MessagePort)
         target.ports.push(...ports)
@@ -108,6 +284,7 @@ export const createFakeFrames = (options: { origin: string, fetch: PageFetch, ex
       },
       allow: async () => {
         live()
+        counts.allows++
         return !declined
       },
       close: () => {
@@ -122,7 +299,7 @@ export const createFakeFrames = (options: { origin: string, fetch: PageFetch, ex
       dead = true
       for (const port of doc.ports) port.close()
     }
-    const made = { page, navigate, spurious, die, closed: () => closed }
+    const made = { page, navigate: () => navigate(), spurious, die, closed: () => closed, origin: () => doc.url.origin }
     pages.push(made)
     return made
   }
@@ -130,19 +307,19 @@ export const createFakeFrames = (options: { origin: string, fetch: PageFetch, ex
   const frames: Platform['frames'] = {
     extension: () => options.extension ?? false,
     warm: () => {},
-    attach: async ({ iframe }) => attach(iframe).page,
+    attach: async ({ iframe, jar: kind, blank }) => attach(iframe, kind === 'native', blank).page,
     window: async (): Promise<SignInWindow> => {
       counts.windows++
       let close = () => {}
       const closed = new Promise<void>(resolve => {
         close = resolve
       })
-      return { closed, close: async () => close(), has: async () => jar.signedIn }
+      return { closed, close: async () => close(), has: async () => options.signedIn?.() ?? jar.signedIn }
     },
   }
 
-  const latest = () => {
-    const page = pages.findLast(each => !each.closed())
+  const latest = (origin?: string) => {
+    const page = pages.findLast(each => !each.closed() && (origin === undefined || each.origin() === origin))
     if (!page) throw new Error('No page is attached.')
     return page
   }
@@ -150,12 +327,12 @@ export const createFakeFrames = (options: { origin: string, fetch: PageFetch, ex
   return {
     frames,
     counts,
-    /** A new document in the latest live page: what was installed is gone, and `document` listeners fire. */
-    navigate: () => latest().navigate(),
+    /** A new document in the latest live page (of `origin`): what was installed is gone, and `document` listeners fire. */
+    navigate: (origin?: string) => latest(origin).navigate(),
     /** A `document` event for the document the page already holds, which still runs what was installed. */
-    spurious: () => latest().spurious(),
-    /** The latest page stops delivering anything, and its calls reject, with no `document` event. */
-    die: () => latest().die(),
+    spurious: (origin?: string) => latest(origin).spurious(),
+    /** The latest page (of `origin`) stops delivering anything, and its calls reject, with no `document` event. */
+    die: (origin?: string) => latest(origin).die(),
     signOut: () => {
       jar.signedIn = false
     },
@@ -167,6 +344,27 @@ export const createFakeFrames = (options: { origin: string, fetch: PageFetch, ex
       declined = true
     },
     open: () => pages.filter(each => !each.closed()).length,
+    /** The origin of every live page, in the order they were attached. */
+    origins: () => pages.filter(each => !each.closed()).map(each => each.origin()),
+    /** A top-level request to `url`, as the person's own browser makes one, keeping the cookies it sets. */
+    visit: async (url: string, init: Init = {}) => {
+      const target = new URL(url)
+      const answer = await (options.network as Network)({
+        method: init.method ?? 'GET',
+        url: target.href,
+        headers: lowerHeaders(init.headers),
+        body: bytesOf(init.body),
+        origin: target.origin,
+        cookies: sent(target),
+      })
+      store(target, answer.cookies)
+      return answer
+    },
+    /** Every cookie the jar holds, by name, for `host`. */
+    cookies: (host: string) => Object.fromEntries(matching(host).map(cookie => [cookie.name, cookie.value])),
+    clearCookies: () => {
+      cookies.length = 0
+    },
     closeAll: () => {
       for (const each of pages) each.page.close()
     },

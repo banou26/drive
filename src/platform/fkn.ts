@@ -107,9 +107,9 @@ export const createFknPlatform = (): Platform => ({
   frames: {
     extension: () => isExtensionExposed(),
     warm: () => void root().catch(() => {}),
-    attach: async ({ iframe, domains, jar }) => {
+    attach: async ({ iframe, domains, jar, blank }) => {
       const { attachFrame } = await translate(root())
-      return pageOf(await translate(attachFrame({ iframe, domains, cookies: jar })), iframe)
+      return pageOf(await translate(attachFrame({ iframe, domains, cookies: jar, ...(blank ? { blank: { url: blank } } : {}) })), iframe)
     },
     window: async ({ url, domains, jar }) => {
       // With the library already here the window opens on the click itself: a wait first can cost the click's activation.

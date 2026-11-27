@@ -3,11 +3,21 @@
 import type { SiteAgent } from '../../../src/backends/site/agent'
 import type { FromAgent, ToAgent } from '../../../src/backends/site/protocol'
 
+import { readFileSync } from 'node:fs'
+import { join, resolve } from 'node:path'
 import { createContext, runInContext } from 'node:vm'
 
 import { afterEach, expect, test } from 'vite-plus/test'
 
+import { createBridge } from '../../../src/backends/site/bridge'
+import { GOOGLE_DRIVE } from '../../../src/backends/site/google'
+import { PROVIDERS } from '../../../src/backends/site/providers'
+import { readerAgent } from '../../../src/backends/site/reader'
+import { readAll } from '../../../src/crypto/bytes'
 import { memoryAgent } from './memory-provider'
+import { mount } from './rig'
+import { createFakeFrames } from '../../fake/frames'
+import { ACCOUNTS, createGoogleService, USERCONTENT } from '../../fake/google-service'
 import { createMemoryService, SERVICE_ORIGIN } from '../../fake/memory-service'
 
 const API = 'https://files.example.test/api'
@@ -86,4 +96,60 @@ test('an agent that reads a constant of its module fails there with a ReferenceE
   expect(thrown(() => leaky(channel.port2, { folder: 'Drive' }))).toBe(null)
   const rebuilt = rebuild(leaky, () => Promise.reject(new Error('unused')))
   expect(thrown(() => rebuilt(channel.port2, { folder: 'Drive' }))).toMatchObject({ name: 'ReferenceError', message: 'API is not defined' })
+})
+
+const ROOT = resolve(import.meta.dirname, '../../..')
+const AGENT_SHAPE = /^(\(|async\s*\(|async\s+function\b|function\b|(async\s+)?[A-Za-z_$][\w$]*\s*=>)/
+
+/** The names a module declares or imports at its top level, which its agent's source must not name. */
+const outerNames = (file: string) => {
+  const source = readFileSync(join(ROOT, file), 'utf8')
+  const declared = [...source.matchAll(/^(?:export\s+)?(?:const|let|function|type)\s+([A-Za-z_$][\w$]*)/gm)].map(match => match[1] ?? '')
+  const imported = [...source.matchAll(/^import\s+(?:type\s+)?\{([^}]*)\}/gm)].flatMap(match => (match[1] ?? '').split(',').map(name => name.trim().split(/\s+as\s+/).at(-1) ?? ''))
+  return [...declared, ...imported].filter(Boolean)
+}
+
+const AGENTS: Array<[string, SiteAgent, string]> = [
+  ...[...PROVIDERS.values()].map(provider => [provider.id, provider.agent, `src/backends/site/${provider.id.split('-')[0]}.ts`] as [string, SiteAgent, string]),
+  ['the reader', readerAgent, 'src/backends/site/reader.ts'],
+]
+
+test('every production provider\'s agent and the reader agent is one function that names nothing of its module', () => {
+  expect(AGENTS.map(([name]) => name)).toEqual(['google-drive', 'the reader'])
+  for (const [name, agent, file] of AGENTS) {
+    const source = agent.toString().trim()
+    expect(AGENT_SHAPE.test(source), name).toBe(true)
+    expect(typeof runInContext(`(${source})`, createContext({})), name).toBe('function')
+    const named = outerNames(file).filter(outer => new RegExp(`(?<![\\w$.'"])${outer.replace(/\$/g, '\\$')}(?![\\w$])`).test(source))
+    expect(named, name).toEqual([])
+  }
+})
+
+test('the Google agent and the reader agent, rebuilt in pages holding only a page\'s globals, store, list and read back a file', async () => {
+  const google = createGoogleService()
+  const fake = createFakeFrames({ network: google.handle })
+  await fake.visit(`${ACCOUNTS}/signin`, { method: 'POST' })
+  const page = await fake.frames.attach({ iframe: mount(), domains: GOOGLE_DRIVE.domains, jar: 'persistent', blank: `${GOOGLE_DRIVE.origin}/` })
+  const bridge = createBridge({ page, provider: GOOGLE_DRIVE, folder: 'Apps/Drive' })
+  const call = bridge.call as unknown as (op: string, args: unknown[]) => Promise<unknown>
+  const readerPage = await fake.frames.attach({ iframe: mount(), domains: GOOGLE_DRIVE.domains, jar: 'persistent', blank: `${USERCONTENT}/` })
+  const reader = createBridge({ page: readerPage, provider: { origin: USERCONTENT, agent: readerAgent }, folder: '' })
+  try {
+    expect(await call('whoami', [])).toBe('perm-0123')
+    const upload = await call('begin', ['notes/a.txt', 5]) as string
+    await call('write', [upload, 0, new TextEncoder().encode('hello')])
+    await call('commit', [upload])
+    expect(google.files()).toEqual(['Apps/Drive/notes/a.txt'])
+    expect(await call('list', ['notes'])).toMatchObject([{ path: 'notes/a.txt', size: 5 }])
+    const reference = await call('locate', ['notes/a.txt'])
+    expect(reference).toMatchObject({ size: 5 })
+    const unlocked = await call('unlock', [reference])
+    const url = GOOGLE_DRIVE.reader?.url(unlocked) ?? ''
+    expect(new TextDecoder().decode(await readAll(reader.read(url, 1, 4)))).toBe('ell')
+    await expect(readAll(bridge.read('notes/a.txt', 0, 5))).rejects.toMatchObject({ code: 'unavailable' })
+  } finally {
+    bridge.close()
+    reader.close()
+    fake.closeAll()
+  }
 })

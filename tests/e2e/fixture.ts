@@ -26,6 +26,15 @@ const storageAnswer = (message: ConsoleMessage) => {
     && (new URL(at).origin !== new URL(page).origin || new URL(at).pathname.startsWith('/__site/api/'))
 }
 
+// A service's own page in a frame logs what the browser refused it, such as Google Drive's sign-in redirect that its
+// page cannot read and takes for signed out. Only those, and only from a document on one of the routed Google hosts.
+const SERVICE_HOSTS = ['drive.google.com', 'drive.usercontent.google.com', 'accounts.google.com', 'clients6.google.com']
+const serviceRefusal = (message: ConsoleMessage) => {
+  const at = message.location().url
+  return URL.canParse(at) && SERVICE_HOSTS.includes(new URL(at).host)
+    && /has been blocked by CORS policy|^Failed to load resource: (net::ERR_FAILED|the server responded with a status of (40\d|50\d))/.test(message.text())
+}
+
 export const test = base.extend<Options & Fixtures>({
   nativePicker: [false, { option: true }],
   problems: [async ({ context, nativePicker }, use) => {
@@ -46,7 +55,7 @@ export const test = base.extend<Options & Fixtures>({
       })
     }
     context.on('console', message => {
-      if (message.type() === 'error' && !storageAnswer(message)) problems.push(`console: ${message.text()}`)
+      if (message.type() === 'error' && !storageAnswer(message) && !serviceRefusal(message)) problems.push(`console: ${message.text()}`)
     })
     context.on('weberror', error => problems.push(`page: ${error.error().message}`))
     context.on('page', page => {
@@ -84,7 +93,7 @@ type Fake = {
   seedSynthetic: (name: string, size: number, headHex: string, counted?: boolean) => Promise<void>
   openMedia: (name: string) => Promise<string>
   seedPhotos: (count: number, options: SeedPhotos) => Promise<void>
-  reloadSiteFrame: () => void
+  reloadSiteFrame: (origin?: string) => void
   declineFrames: (on: boolean) => void
   setExtension: (on: boolean) => void
 }

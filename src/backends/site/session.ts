@@ -2,11 +2,13 @@ import type { SiteConfig } from '../../domain/types'
 import type { AttachedPage, Platform, SignInWindow } from '../../platform/port'
 import type { SiteProvider } from './agent'
 import type { Bridge } from './bridge'
-
+import type { Source } from './located'
 import type { Schedule } from './schedule'
 
 import { createBridge } from './bridge'
-import { isPageLost, siteError } from './protocol'
+import { locatedRead } from './located'
+import { isPageLost, pageLost, siteError } from './protocol'
+import { readerAgent } from './reader'
 import { timer } from './schedule'
 
 export type SiteStatus = 'ready' | 'signed-out' | 'unknown'
@@ -26,6 +28,10 @@ export const createSeen = (seen = false): Seen => ({
  * signed out every operation rejects `denied` at once and the frame is not touched, until `signIn` finds the person
  * signed in again. A session starts signed out on a device that never signed in, so only `signIn`, which follows a
  * click, ever attaches the page there and asks to run code on it.
+ * On FKN's jar a `blank` provider runs in an empty page presented at its origin; on the extension the page loads the
+ * service's app, and a redirect off its origin is signed out. A provider with a `reader` reads bytes through a second
+ * page on the reader's origin, empty on FKN's jar and the reader's `page` on the extension, attached on the first read
+ * and closed with the first.
  */
 export type SiteSession = Pick<Bridge, 'call' | 'read' | 'upload'> & {
   status: () => SiteStatus
@@ -53,7 +59,9 @@ export type SiteSessionOptions = {
   pollMs?: number
 }
 
-type Held = { page: AttachedPage, bridge: Bridge }
+type Linked = { page: AttachedPage, bridge: Bridge }
+
+type Held = Linked & { reader: Promise<Linked> | null, dropped: boolean }
 
 const signedOut = () => siteError('denied', 'Sign in to this storage again.')
 
@@ -76,11 +84,28 @@ export const createSiteSession = (options: SiteSessionOptions): SiteSession => {
   const drop = () => {
     const was = held
     held = null
-    void was?.then(({ page, bridge }) => {
+    const close = ({ page, bridge }: Linked) => {
       bridge.close()
       page.close()
+    }
+    void was?.then(dropped => {
+      dropped.dropped = true
+      close(dropped)
+      void dropped.reader?.then(close, () => {})
     }, () => {})
   }
+
+  const reason = `Keep your Drive files in your ${provider.name} storage`
+
+  const attachFrame = async (blank?: string) => {
+    const iframe = options.mount()
+    return frames.attach({ iframe, domains: provider.domains, jar: config.jar, ...(blank ? { blank } : {}) }).catch((error: unknown) => {
+      iframe.remove()
+      throw error
+    })
+  }
+
+  const notAllowed = () => siteError('denied', `Running code on ${provider.name} was not allowed.`)
 
   const whoami = async ({ bridge }: Held) => {
     try {
@@ -93,24 +118,66 @@ export const createSiteSession = (options: SiteSessionOptions): SiteSession => {
   }
 
   const attach = async (): Promise<Held> => {
-    const iframe = options.mount()
-    const page = await frames.attach({ iframe, domains: provider.domains, jar: config.jar }).catch((error: unknown) => {
-      iframe.remove()
-      throw error
-    })
+    const blank = config.jar === 'persistent' && provider.blank
+    const page = await attachFrame(blank ? `${provider.origin}/` : undefined)
     try {
-      if (!await page.allow(`Keep your Drive files in your ${provider.name} storage`)) {
+      if (!await page.allow(reason)) {
         setStatus('signed-out')
-        throw siteError('denied', `Running code on ${provider.name} was not allowed.`)
+        throw notAllowed()
       }
-      await page.goto(provider.appUrl)
-      const made = { page, bridge: createBridge({ page, provider, folder: config.folder, schedule }) }
+      if (!blank) {
+        await page.goto(provider.appUrl)
+        if (config.jar === 'native' && await page.evaluate<string>('location.origin') !== provider.origin) {
+          setStatus('signed-out')
+          throw siteError('signed-out', `Sign in to ${provider.name} again.`)
+        }
+      }
+      const made = { page, bridge: createBridge({ page, provider, folder: config.folder, schedule }), reader: null, dropped: false }
       await whoami(made)
       return made
     } catch (error) {
       page.close()
       throw error
     }
+  }
+
+  const attachReader = async ({ origin, page: readerPage }: { origin: string, page: string }): Promise<Linked> => {
+    const persistent = config.jar === 'persistent'
+    const page = await attachFrame(persistent ? `${origin}/` : undefined)
+    try {
+      if (!await page.allow(reason)) throw notAllowed()
+      if (!persistent) {
+        await page.goto(readerPage)
+        if (await page.evaluate<string>('location.origin') !== origin) throw siteError('unavailable', `${provider.name} did not open its file page.`)
+      }
+      return { page, bridge: createBridge({ page, provider: { origin, agent: readerAgent }, folder: '', schedule }) }
+    } catch (error) {
+      page.close()
+      throw error
+    }
+  }
+
+  /** The reader's page, attached on the first read and kept with the session. */
+  const sourceOf = async (held: Held): Promise<Source> => {
+    const reader = provider.reader
+    if (!reader) throw siteError('unavailable', `${provider.name} reads its files itself.`)
+    if (held.dropped) throw pageLost('This page was closed.')
+    held.reader ??= attachReader(reader).catch((error: unknown) => {
+      held.reader = null
+      throw error
+    })
+    const { bridge } = await held.reader
+    if (held.dropped) throw pageLost('This page was closed.')
+    return (reference, start, end, signal) => bridge.read(reader.url(reference), start, end, signal)
+  }
+
+  const streamOf = (held: Held, path: string, start: number, end: number, signal?: AbortSignal) => {
+    if (!provider.reader) return held.bridge.read(path, start, end, signal)
+    return locatedRead({
+      locate: () => held.bridge.call('locate', [path]),
+      unlock: reference => held.bridge.call('unlock', [reference]),
+      source: () => sourceOf(held),
+    }, start, end, signal)
   }
 
   const open = (): Promise<Held> => {
@@ -162,7 +229,7 @@ export const createSiteSession = (options: SiteSessionOptions): SiteSession => {
       },
       pull: async controller => {
         try {
-          inner ??= (await open()).bridge.read(path, start, stop, signal).getReader()
+          inner ??= streamOf(await open(), path, start, stop, signal).getReader()
           const next = await inner.read()
           if (next.done) {
             finish()

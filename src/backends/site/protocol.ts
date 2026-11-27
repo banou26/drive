@@ -20,6 +20,11 @@ export const isPageLost = (error: unknown) => (error as { lost?: unknown } | nul
  * `begin` answers the service's upload handle, which `write`, `commit`, `abort` and `offset` name. `offset` answers how
  * many bytes the service holds for an upload, and rejects `not-found` once it no longer knows it. `ping` answers at once,
  * to tell a page that still runs the agent from one that was replaced.
+ * An upload handle is all an agent has to go on after its page was replaced, so it carries whatever `offset`, `write`
+ * and `commit` need: a fresh agent knows nothing of the one before it.
+ * `locate` and `unlock` exist only on an agent whose provider has a `reader`: `locate` answers a reference to a file
+ * (it must carry `size`) or `null`, and `unlock` answers a reference to read instead when the first was refused.
+ * The reader agent knows one operation beside `ping`: `open` with an address in place of a path.
  */
 export type SiteOps = {
   whoami: { args: [], value: string }
@@ -34,6 +39,8 @@ export type SiteOps = {
   abort: { args: [upload: string], value: null }
   offset: { args: [upload: string], value: number }
   ping: { args: [], value: null }
+  locate: { args: [path: string], value: { size: number } | null }
+  unlock: { args: [reference: unknown], value: { size: number } }
 }
 
 export type SiteOp = keyof SiteOps

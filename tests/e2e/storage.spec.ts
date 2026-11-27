@@ -15,6 +15,9 @@ test('the privacy page says what is kept of storage a person adds', async ({ pag
   await expect(page.getByText('a file read this way passes through the FKN relay unencrypted')).toBeVisible()
   await expect(page.getByRole('heading', { name: 'Storage in another service', level: 2 })).toBeVisible()
   await expect(page.getByText('If you add storage inside another service, Drive opens that service\'s own web app in a frame and stores your files through it, in the session you signed in to there.')).toBeVisible()
+  await expect(page.getByText('Google Drive is the service Drive can use this way today.')).toBeVisible()
+  await expect(page.getByText('Without the extension, that service is reached through FKN\'s servers, so it sees an FKN address and not yours. What you upload and download there counts toward a daily volume: a free FKN account moves 5 GB a day at full speed and is slowed after that until the next day (UTC). Files there are encrypted in your browser unless you turn encryption off for that storage. With encryption off, they pass through FKN\'s servers readable.')).toBeVisible()
+  await expect(page.getByText('daily relay volume')).toHaveCount(0)
 })
 
 test('the Storage screen lists FKN Storage as the default', async ({ page }) => {
@@ -30,7 +33,7 @@ test('the Add dialog refuses an http endpoint, hides its secret, and offers no f
   await page.getByRole('button', { name: 'Add storage' }).click()
   const dialog = page.getByRole('dialog', { name: 'Add storage' })
   const field = (label: string) => dialog.getByLabel(label, { exact: true })
-  await expect(field('Kind').locator('option')).toHaveText(['S3', 'WebDAV', 'Memory Files'])
+  await expect(field('Kind').locator('option')).toHaveText(['S3', 'WebDAV', 'Memory Files', 'Google Drive'])
   await field('Name').fill('Example')
   await field('Endpoint').fill('http://example.com')
   for (const label of ['Endpoint', 'Region', 'Bucket', 'Access key ID', 'Secret access key', 'Folder (optional)']) {

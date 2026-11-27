@@ -142,7 +142,11 @@ export type Platform = {
     extension: () => boolean
     /** Loads what `attach` and `window` need ahead of a click, so `window` can open on the click itself. */
     warm: () => void
-    attach: (options: { iframe: HTMLIFrameElement, domains: string[], jar: FrameJar }) => Promise<AttachedPage>
+    /**
+     * `blank` starts the frame on an empty page presented at that url, with nothing loaded from the site: the page's
+     * origin and cookies are the site's, at a fraction of the cost. The cloud only: `native` rejects it.
+     */
+    attach: (options: { iframe: HTMLIFrameElement, domains: string[], jar: FrameJar, blank?: string }) => Promise<AttachedPage>
     /** Opens the window. Called first thing in a click handler, or the browser refuses it. */
     window: (options: { url: string, domains: string[], jar: FrameJar }) => Promise<SignInWindow>
   }

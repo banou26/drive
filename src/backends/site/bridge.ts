@@ -37,7 +37,7 @@ export type Bridge = {
  */
 export type BridgeOptions = {
   page: AttachedPage
-  provider: SiteProvider
+  provider: Pick<SiteProvider, 'origin' | 'agent'>
   folder: string
   schedule?: Schedule
   timeoutMs?: number
@@ -61,7 +61,7 @@ const install = (arg: { key: string, folder: string }, agent: (port: MessagePort
 export const createBridge = (options: BridgeOptions): Bridge => {
   const { page, provider, folder, schedule = timer, timeoutMs = 60_000, pingMs = 2_000 } = options
   const agentSource = provider.agent.toString().trim()
-  if (!AGENT_SHAPE.test(agentSource)) throw new Error(`The agent of ${provider.id} is not an arrow function or a function expression.`)
+  if (!AGENT_SHAPE.test(agentSource)) throw new Error(`The agent for ${provider.origin} is not an arrow function or a function expression.`)
   let nextId = 1
   let link: Promise<Link> | null = null
   let current: Link | null = null
