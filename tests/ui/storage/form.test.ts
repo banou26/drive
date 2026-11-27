@@ -108,6 +108,16 @@ describe('checkForm answers a config the library accepts', () => {
     expect(accepted(site({ native: true }))).toMatchObject({ jar: 'native' })
   })
 
+  test('an existing site storage keeps the session it was added on when it is edited, whatever its service allows', () => {
+    const entry = { id: 'b1', kind: 'site', name: 'Files', provider: 'google-drive', jar: 'native', folder: 'FKN Drive', encrypted: true, mirror: false } as const
+    const edited = checkForm({ ...formOf(entry), name: 'Renamed', mirror: true }, SERVICES, true)
+    expect(edited).toMatchObject({ config: { name: 'Renamed', mirror: true, provider: 'google-drive', jar: 'native' } })
+    expect(checkForm(formOf({ ...entry, jar: 'persistent' }), SERVICES, true)).toMatchObject({ config: { jar: 'persistent' } })
+    expect(checkForm(formOf({ ...entry, provider: 'memory' }), SERVICES, true)).toMatchObject({ config: { provider: 'memory', jar: 'native' } })
+    // The same form taken as a new storage is clamped, which is what saved an edit on another jar before.
+    expect(checkForm(formOf(entry), SERVICES)).toMatchObject({ config: { jar: 'persistent' } })
+  })
+
   test('formOf reads back what checkForm saved', () => {
     for (const form of [s3({ prefix: 'a/b', pathStyle: true }), dav({ signIn: 'password', username: 'me', password: 'pw' }), dav({ signIn: 'token', token: 't' }), local(), site({ folder: 'A/B', native: true })]) {
       const config = stored(form)

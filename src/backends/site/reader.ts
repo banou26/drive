@@ -13,10 +13,13 @@ export const readerAgent: SiteAgent = port => {
 
   const failure = (message: string) => ({ code: 'unavailable', message })
 
-  // Only this agent's own failures carry their words out; anything else says nothing of what it read.
+  // Only this agent's own failures carry their words out; anything else says nothing of what it read. A DOMException
+  // has a `code` too, a number, and is not one of them.
   const fail = (id: number, error: unknown) => {
     const { code, message } = error as { code?: string, message?: string }
-    port.postMessage(code && message ? { id, ok: false, code, message } : { id, ok: false, code: 'unavailable', message: 'The file could not be read.' })
+    port.postMessage(typeof code === 'string' && typeof message === 'string'
+      ? { id, ok: false, code, message }
+      : { id, ok: false, code: 'unavailable', message: 'The file could not be read.' })
   }
 
   const fetched = async (url: string, start: number, end: number) => {

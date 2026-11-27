@@ -114,23 +114,24 @@ const checkWebDav = (form: StorageForm, common: Common): Checked => {
 /** A service a site storage can be in, and whether it works in the browser's own session. */
 export type SiteService = { id: string, native: boolean }
 
-const checkSite = (form: StorageForm, common: Common, services: readonly SiteService[]): Checked => {
+const checkSite = (form: StorageForm, common: Common, services: readonly SiteService[], existing: boolean): Checked => {
   const folder = form.folder.split('/').map(segment => segment.trim()).filter(Boolean).join('/')
   const problem = required('folder', folder, 255, 'Enter a folder.')
   if (problem) return problem
-  const native = form.native && services.some(service => service.id === form.provider && service.native)
+  const native = form.native && (existing || services.some(service => service.id === form.provider && service.native))
   return { config: { kind: 'site', ...common, provider: form.provider, jar: native ? 'native' : 'persistent', folder } }
 }
 
 /**
- * The config the form describes, or the first field that cannot be used and the line to show under it. A site storage
- * is on the browser's own session only when its service in `services` works there.
+ * The config the form describes, or the first field that cannot be used and the line to show under it. A new site
+ * storage is on the browser's own session only when its service in `services` works there. An `existing` one keeps the
+ * session it was added on, which nothing here changes: saving its name must not move it to another cookie jar.
  */
-export const checkForm = (form: StorageForm, services: readonly SiteService[] = []): Checked => {
+export const checkForm = (form: StorageForm, services: readonly SiteService[] = [], existing = false): Checked => {
   const common = { name: form.name.trim(), encrypted: form.encrypted, mirror: form.mirror }
   const problem = required('name', common.name, 100, 'Enter a name.')
   if (problem) return problem
   if (form.kind === 'local') return { config: { kind: 'local', ...common } }
-  if (form.kind === 'site') return checkSite(form, common, services)
+  if (form.kind === 'site') return checkSite(form, common, services, existing)
   return form.kind === 'webdav' ? checkWebDav(form, common) : checkS3(form, common)
 }

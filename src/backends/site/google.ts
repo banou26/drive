@@ -381,7 +381,7 @@ export const googleAgent: SiteAgent = (port, options) => {
   // Only this agent's own failures carry their words out; anything else (a body that does not parse) says nothing of what it read.
   const fail = (id: number, error: unknown) => {
     const { code, message } = error as Partial<Failure>
-    port.postMessage(code && message
+    port.postMessage(typeof code === 'string' && typeof message === 'string'
       ? { id, ok: false, code, message }
       : { id, ok: false, code: 'unavailable', message: 'Google Drive answered something Drive does not read.' })
   }

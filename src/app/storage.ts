@@ -106,6 +106,9 @@ export const createStorage = (parts: Parts, deps: {
       const entry = entryOf(id)
       if (!entry) return refuse('That storage is gone.')
       if (entry.kind !== config.kind || entry.encrypted !== config.encrypted) return refuse('A storage keeps its kind and its mode.')
+      if (entry.kind === 'site' && config.kind === 'site' && (entry.provider !== config.provider || entry.jar !== config.jar)) {
+        return refuse('A storage keeps its service and its session.')
+      }
       return setConfig(id, config)
     },
     setPrimary: id => (id === FKN_BACKEND || entryOf(id) ? setStorage({ primary: id }) : refuse('That storage is gone.')),

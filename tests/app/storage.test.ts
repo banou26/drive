@@ -23,6 +23,11 @@ describe('settings', () => {
     const id = await d.storage.add(dav('Box', true))
     await expect(d.storage.update(id, dav('Box', false))).rejects.toThrow('keeps its kind and its mode')
     await expect(d.storage.update(id, { kind: 'local', name: 'Box', encrypted: true, mirror: false })).rejects.toThrow('keeps its kind and its mode')
+    const site = { kind: 'site', name: 'Files', provider: 'google-drive', jar: 'native', folder: 'FKN Drive', encrypted: true, mirror: false } as const
+    const siteId = await d.storage.add(site)
+    await expect(d.storage.update(siteId, { ...site, jar: 'persistent' })).rejects.toThrow('keeps its service and its session')
+    await expect(d.storage.update(siteId, { ...site, provider: 'memory' })).rejects.toThrow('keeps its service and its session')
+    await d.storage.update(siteId, { ...site, name: 'Renamed', mirror: true })
     await expect(d.storage.update('gone', dav('Box', true))).rejects.toThrow('gone')
     await expect(d.storage.setPrimary('gone')).rejects.toThrow('gone')
     await expect(d.storage.setMirror('gone', true)).rejects.toThrow('gone')

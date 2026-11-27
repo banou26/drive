@@ -77,7 +77,7 @@ const StorageDialog = ({ entry, onClose }: Props) => {
   )
 
   const tested = async (): Promise<BackendConfig | null> => {
-    const checked = checkForm(form, session.storage.services)
+    const checked = checkForm(form, session.storage.services, entry !== null)
     const missing = form.kind === 'local' && !entry && !folder ? { field: 'folder' as const, message: 'Choose a folder.' } : null
     if ('field' in checked || missing) {
       setProblem('field' in checked ? checked : missing)

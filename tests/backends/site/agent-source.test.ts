@@ -163,3 +163,30 @@ test('the reader agent answers an error that is not its own with a fixed line th
   const reading = talk(channel.port1).open([`${USERCONTENT}/download?id=x`, 0, 4])
   expect(await reading.pull()).toMatchObject({ ok: false, code: 'unavailable', message: 'The file could not be read.' })
 })
+
+test('the Google agent takes a DOMException, whose code is a number, for an error that is not its own', async () => {
+  // A sandboxed document refuses its cookies with a SecurityError, a DOMException whose `code` is 18.
+  const document = {
+    get cookie(): string {
+      throw new DOMException('secret cookie text', 'SecurityError')
+    },
+  }
+  const context = createContext({ fetch: () => Promise.reject(new Error('unused')), MessageChannel, URL, URLSearchParams, document })
+  const agent = runInContext(`(${GOOGLE_DRIVE.agent.toString()})`, context) as SiteAgent
+  const channel = new MessageChannel()
+  ports.push(channel.port1, channel.port2)
+  agent(channel.port2, { folder: 'Drive' })
+  expect(new DOMException('x', 'SecurityError').code).toBe(18)
+  expect(await talk(channel.port1).op('whoami', [])).toEqual({ id: expect.any(Number), ok: false, code: 'unavailable', message: 'Google Drive answered something Drive does not read.' })
+})
+
+test('the reader agent takes a DOMException, whose code is a number, for an error that is not its own', async () => {
+  const body = new ReadableStream<Uint8Array>({ pull: controller => controller.error(new DOMException('secret body text', 'AbortError')) })
+  const agent = rebuild(readerAgent, async () => new Response(body, { status: 206, headers: { 'content-range': 'bytes 0-3/4', 'content-length': '4' } }))
+  const channel = new MessageChannel()
+  ports.push(channel.port1, channel.port2)
+  agent(channel.port2, { folder: '' })
+  const reading = talk(channel.port1).open([`${USERCONTENT}/download?id=x`, 0, 4])
+  expect(new DOMException('x', 'AbortError').code).toBe(20)
+  expect(await reading.pull()).toEqual({ id: expect.any(Number), ok: false, code: 'unavailable', message: 'The file could not be read.' })
+})
