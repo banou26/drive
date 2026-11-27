@@ -1,0 +1,51 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Attached frame spike</title>
+    <style>
+      body { margin: 16px; font: 14px/1.45 system-ui, sans-serif; max-width: 860px; }
+      fieldset { margin: 0 0 12px; padding: 8px 12px; border: 1px solid #999; }
+      label { display: inline-block; margin: 4px 12px 4px 0; }
+      input[type='text'] { width: 420px; font: inherit; }
+      button { font: inherit; margin: 4px 8px 4px 0; padding: 4px 10px; }
+      #frames iframe { width: 100%; height: 320px; border: 1px solid #999; }
+      #frames.small iframe { width: 1px; height: 1px; position: fixed; left: -10px; top: 0; }
+      pre { padding: 8px; border: 1px solid #999; white-space: pre-wrap; word-break: break-word; min-height: 160px; }
+    </style>
+  </head>
+  <body>
+    <h1>Attached frame spike</h1>
+    <fieldset>
+      <legend>Session</legend>
+      <label>Jar <select id="jar"><option value="persistent">persistent (no extension)</option><option value="native">native (extension)</option></select></label>
+      <label>Frame <select id="size"><option value="visible">visible</option><option value="small">1x1 off screen</option></select></label>
+      <br />
+      <label>App url <input id="app" type="text" value="https://drive.google.com/drive/my-drive" /></label>
+      <br />
+      <label>Sign-in url <input id="signin" type="text" value="https://accounts.google.com/ServiceLogin?continue=https://drive.google.com/drive/my-drive" /></label>
+      <br />
+      <label>Domains <input id="domains" type="text" value="drive.google.com,accounts.google.com,google.com,clients6.google.com,drive.usercontent.google.com,googleusercontent.com" /></label>
+    </fieldset>
+    <fieldset>
+      <legend>Steps</legend>
+      <button id="extension">0 Extension?</button>
+      <button id="window">1 Sign-in window</button>
+      <button id="attach">2 Attach and allow</button>
+      <button id="goto">3 Go to app url</button>
+      <button id="where">4 Where am I</button>
+      <button id="port">5 Port round trip</button>
+      <button id="speed">6 Port speed (64 MiB each way)</button>
+      <button id="watch">7 Watch requests for 50 s</button>
+      <button id="close">Close frame</button>
+      <br />
+      <label>Url for a ranged read <input id="range" type="text" value="" placeholder="paste a download address, see the checklist" /></label>
+      <button id="read">8 Ranged read</button>
+    </fieldset>
+    <button id="copy">Copy the log</button>
+    <pre id="log"></pre>
+    <div id="frames"></div>
+    <script type="module" src="./spike.ts"></script>
+  </body>
+</html>
