@@ -4,6 +4,7 @@ import type { Locks } from '../library/library'
 import type { MediaTools } from '../media/tools'
 import type { PackWriter } from './packs'
 import type { Parts } from './purge'
+import type { VideoThumbs } from './video-thumbs'
 
 import { openContent } from '../backends/open'
 import { isPack } from '../domain/photos'
@@ -20,6 +21,7 @@ export type Backfill = {
 }
 
 const MAX_UNDESCRIBED = 64 * 1_048_576
+const MAX_VIDEO = 200 * 1_048_576
 // Browsers disagree on a HEIC file's declared type, and some give none, so its name stands in.
 const HEIF_NAME = /\.hei[cf]$/i
 
@@ -41,20 +43,22 @@ const namedOf = (view: LibraryView, contentId: Id): Named | undefined => {
   return files.get(contentId)
 }
 
-const wanted = (view: LibraryView, content: Content) =>
+const wanted = (view: LibraryView, content: Content, videos: boolean) =>
   !isPack(content) && (content.media
-    ? content.media.kind === 'image' && !content.thumbs
+    ? !content.thumbs && (content.media.kind === 'image' || (videos && content.size <= MAX_VIDEO))
     : (content.mime.startsWith('image/') || !!namedOf(view, content.id)?.heif) && content.size <= MAX_UNDESCRIBED)
 
 /**
  * One content at a time, under a lock so one context of the library does it: a live photo with no pictures gets them,
- * and an image stored with no media (at most 64 MiB), or a file named `.heic` or `.heif`, gets its media first. A content that fails is not tried again in
- * this session, nor one already handed to the pack writer.
+ * and an image stored with no media (at most 64 MiB), or a file named `.heic` or `.heif`, gets its media first. A live
+ * video of at most 200 MiB with no pictures gets them from ranged reads when `videos` is given. A content that fails is
+ * not tried again in this session, nor one already handed to the pack writer.
  */
 export const createBackfill = (options: {
   parts: Parts
   media: MediaTools
   packs: PackWriter
+  videos?: VideoThumbs
   locks?: Locks
   health?: Health
   deviceZone?: () => number
@@ -70,6 +74,10 @@ export const createBackfill = (options: {
 
   const fill = async (content: Content) => {
     const source = await openContent(parts.backends(), content, abort.signal, options.health)
+    if (content.media?.kind === 'video') {
+      const read = (offset: number, length: number) => new Response(source.read(offset, Math.min(source.size, offset + length), abort.signal)).arrayBuffer()
+      return options.videos?.make(content.id, { size: source.size, read })
+    }
     const file = await new Response(source.read(0, source.size, abort.signal)).blob()
     let described = content.media
     if (!described) {
@@ -86,7 +94,7 @@ export const createBackfill = (options: {
     for (;;) {
       if (closed || library.status() !== 'ready') return
       const view = library.view()
-      const next = liveContents(view).find(content => !tried.has(content.id) && wanted(view, content))
+      const next = liveContents(view).find(content => !tried.has(content.id) && wanted(view, content, !!options.videos))
       if (!next) return
       tried.add(next.id)
       await fill(next).catch(() => {})

@@ -21,10 +21,11 @@
     "test:e2e:storage": "npm run build:test && node scripts/e2e-storage.mjs"
   },
   "dependencies": {
-    "@banou/media-player": "^0.10.63",
+    "@banou/media-player": "^0.10.65",
     "@banou/ponyfill": "^0.0.17",
     "@emotion/react": "^11.14.0",
     "@fkn/lib": "^0.9.87",
+    "libav-wasm": "^0.8.17",
     "libheif-js": "^1.23.5",
     "lucide-react": "^0.536.0",
     "preact": "^11.2.0",

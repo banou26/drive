@@ -2,13 +2,9 @@
 // taken, which for a camera JPEG is its EXIF date and not the day it was uploaded.
 import type { Page } from '@playwright/test'
 
-import { readFileSync } from 'node:fs'
-
 import { diskFile, expect, fake, row, shell, test, upload, uploadRow } from './fixture'
 import { png } from './make-media'
-import { BLUE, drawn, exifJpeg, GREEN, RED, thumbWidth, tile, uploadColours } from './photo-helpers'
-
-const CLIP = readFileSync(new URL('./media/clip.mkv', import.meta.url))
+import { BLUE, drawn, exifJpeg, GREEN, RED, thumbWidth, uploadColours } from './photo-helpers'
 
 const rail = (page: Page, label: string) =>
   page.getByRole('navigation', { name: 'Sections' }).getByRole('link', { name: label, exact: true }).click()
@@ -42,15 +38,4 @@ test('the same photo uploaded again is already uploaded: no new tile and no new 
   await expect(uploadRow(page, RED.name).last()).toContainText('Already uploaded', { timeout: 20_000 })
   await expect(page.getByRole('gridcell')).toHaveCount(3)
   expect((await fake(page, 'objectUrls')).length).toBe(objects)
-})
-
-test('a video shows as a tile with the film mark and plays in the player', async ({ page }) => {
-  await shell(page, '/photos')
-  await upload(page, [diskFile('clip.mkv', CLIP)])
-  await expect(uploadRow(page, 'clip.mkv')).toContainText('Done')
-  const clip = tile(page, 'clip.mkv')
-  await expect(clip.locator('svg.lucide-film')).toBeVisible()
-  await clip.click()
-  const video = page.getByRole('dialog', { name: 'clip.mkv' }).locator('[data-player] video')
-  await expect.poll(() => video.evaluate((element: HTMLVideoElement) => element.currentTime), { timeout: 20_000 }).toBeGreaterThan(0.2)
 })

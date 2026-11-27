@@ -7,6 +7,7 @@ import type { UploadJob } from './job'
 import type { JobStore } from './journal'
 import type { PackWriter } from './packs'
 import type { Picked } from './plan'
+import type { VideoThumbs } from './video-thumbs'
 
 export type { Picked }
 
@@ -50,6 +51,8 @@ export type UploadsOptions = {
   media: MediaTools
   /** Where the pictures of uploaded photos go. Without one, none are made. */
   packs?: PackWriter
+  /** Where the poster and seek previews of uploaded videos are made. Without it, none are made. */
+  videos?: VideoThumbs
   /** Minutes east of UTC on this device, for photos that do not say where they were taken. */
   deviceZone?: () => number
   now?: () => number

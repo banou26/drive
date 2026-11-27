@@ -3,7 +3,7 @@ import type { Reply, Request } from './tools'
 
 import { describe } from './describe'
 import { hashFile } from './sha256'
-import { makePicture, makeThumb } from './thumb'
+import { makePicture, makeThumb, shrink } from './thumb'
 
 const running = new Map<number, AbortController>()
 
@@ -18,6 +18,7 @@ const work = (request: Exclude<Request, { op: 'cancel' }>, signal: AbortSignal):
   if (request.op === 'hash') return hashFile(request.file, signal)
   if (request.op === 'describe') return describe(request.file, request.modifiedAt, request.deviceZone, decode)
   if (request.op === 'picture') return makePicture(request.file)
+  if (request.op === 'shrink') return shrink(request.file, request.edge, request.quality)
   return makeThumb(request.file)
 }
 
@@ -33,7 +34,7 @@ addEventListener('message', (event: MessageEvent<Request>) => {
   running.set(request.id, abort)
   work(request, abort.signal).then(
     value => {
-      const bytes = (value as { bytes?: unknown } | null)?.bytes
+      const bytes = value instanceof Uint8Array ? value : (value as { bytes?: unknown } | null)?.bytes
       reply({ id: request.id, value }, bytes instanceof Uint8Array ? [bytes.buffer] : [])
     },
     (error: unknown) => reply({ id: request.id, error: String(error) }),

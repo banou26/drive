@@ -1,6 +1,7 @@
 import type { SiteProvider } from '../backends/site/agent'
 import type { Seen } from '../backends/site/session'
 import type { Platform } from '../platform/port'
+import type { VideoFrames } from '../transfer/video-thumbs'
 import type { App } from './app'
 
 import { createIdbLocalHandles } from '../backends/local-handles'
@@ -50,7 +51,7 @@ const seen = (backendId: string): Seen => {
   }
 }
 
-export const startApp = (platform: Platform, providers: ReadonlyMap<string, SiteProvider>): App => {
+export const startApp = (platform: Platform, providers: ReadonlyMap<string, SiteProvider>, frames: VideoFrames): App => {
   const app = createApp(platform, {
     now: Date.now,
     origin: location.origin,
@@ -61,6 +62,7 @@ export const startApp = (platform: Platform, providers: ReadonlyMap<string, Site
     jobs: createIdbJobStore,
     handles: createIdbLocalHandles,
     media: createMediaWorker(),
+    frames,
     mount,
     seen,
     providers,

@@ -11,6 +11,7 @@ import type { DownloadParts, Save } from '../transfer/download'
 import type { JobStore } from '../transfer/journal'
 import type { Reconciler } from '../transfer/reconcile'
 import type { Presence, Uploads } from '../transfer/uploads'
+import type { VideoFrames } from '../transfer/video-thumbs'
 import type { Actions } from './actions'
 import type { Albums } from './albums'
 import type { StorageCommands } from './storage'
@@ -32,6 +33,7 @@ import { purge, sweepTrash } from '../transfer/purge'
 import { createReconciler } from '../transfer/reconcile'
 import { prepareShare, stopSharing } from '../transfer/reshare'
 import { createUploads } from '../transfer/uploads'
+import { createVideoThumbs } from '../transfer/video-thumbs'
 import { createActions } from './actions'
 import { createAlbums } from './albums'
 import { createStorage } from './storage'
@@ -53,7 +55,7 @@ export type Session = {
   /** The session's media tools, closed with it. */
   media: MediaTools
   /** The bytes of one small picture. */
-  thumb: (slice: PackSlice, signal?: AbortSignal) => Promise<Uint8Array>
+  thumb: (slice: PackSlice, signal?: AbortSignal) => Promise<Uint8Array<ArrayBuffer>>
   download: { file: (id: Id) => Promise<void>, selection: (ids: readonly Id[]) => Promise<void> }
   /** Ranged reads of a file's content. */
   open: (id: Id) => Promise<ByteSource>
@@ -84,6 +86,8 @@ export type SessionOptions = {
   jobs: (libraryId: string) => JobStore
   /** Hashing, media and pictures, off the page. The session closes them. */
   media: MediaTools
+  /** Decodes pictures of a video. Without it, videos get no poster and no seek previews. */
+  frames?: VideoFrames
   /** The local folders chosen on this device, in memory by default. */
   handles?: (libraryId: string) => LocalHandles
   /** A NEW iframe, already in the document, on every call, for a site storage to attach its service's page to. Without it such a storage cannot be reached. */
@@ -176,6 +180,7 @@ export const createSession = (options: SessionOptions): Session => {
   const journal = deferredJournal(whenKnown(library, options.jobs))
   const refresh = () => quota.refresh().catch(() => {})
   const packs = createPackWriter({ parts: { library, backends } })
+  const videos = options.frames ? createVideoThumbs({ parts: { library, backends }, media: options.media, frames: options.frames }) : undefined
   const uploads = createUploads({
     library,
     backends,
@@ -186,6 +191,7 @@ export const createSession = (options: SessionOptions): Session => {
     refreshQuota: refresh,
     media: options.media,
     packs,
+    videos,
     now,
   })
   const parts: DownloadParts = { library, backends, save: options.save, health }
@@ -194,7 +200,7 @@ export const createSession = (options: SessionOptions): Session => {
   const actions = createActions(library, { now })
   const albums = createAlbums(library, { now })
   const thumbs = createPackReader({ parts, health })
-  const backfill = createBackfill({ parts, media: options.media, packs, locks: options.locks, health })
+  const backfill = createBackfill({ parts, media: options.media, packs, videos, locks: options.locks, health })
   let uploading = false
   const stopUploads = uploads.subscribe(() => {
     const busy = uploads.busy()
@@ -255,6 +261,7 @@ export const createSession = (options: SessionOptions): Session => {
       stopUploads()
       uploads.close()
       backfill.close()
+      videos?.close()
       packs.close()
       options.media.close()
       reconciler.close()

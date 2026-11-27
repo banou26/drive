@@ -114,7 +114,7 @@ const Open = ({ node, content }: { node: FileNode, content: Content }) => {
         <div css={bodyStyle}>
           <IconButton css={edgeStyle} icon={ChevronLeft} label="Previous" disabled={!previous} onClick={() => previous && viewer.show(previous)} />
           <div>
-            <FileBody key={node.id} id={node.id} name={node.name} size={content.size} onDownload={download} />
+            <FileBody key={node.id} id={node.id} name={node.name} size={content.size} seek={content.thumbs?.seek} onDownload={download} />
           </div>
           <IconButton css={edgeStyle} icon={ChevronRight} label="Next" disabled={!next} onClick={() => next && viewer.show(next)} />
           {error?.id === node.id ? <p role="alert" css={errorStyle}>{error.text}</p> : null}

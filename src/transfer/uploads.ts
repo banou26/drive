@@ -36,6 +36,7 @@ export const createUploads = (options: UploadsOptions): Uploads => {
   const facts = createFactFinder({
     media: options.media,
     packs: options.packs,
+    videos: options.videos,
     deviceZone: options.deviceZone ?? (() => -new Date(now()).getTimezoneOffset()),
   })
   const listeners = new Set<() => void>()
@@ -112,7 +113,7 @@ export const createUploads = (options: UploadsOptions): Uploads => {
     if (!apply(job.id, { type: 'committed' })) return
     void options.refreshQuota().catch(() => {})
     const source = sources.get(job.id)
-    if (known.media?.kind === 'image' && source) facts.thumbnail(job.contentId, source)
+    if (known.media && source) facts.thumbnail(job.contentId, source, known.media.kind)
   }
 
   const uploaded = async (id: Id, stored: Stored) => {

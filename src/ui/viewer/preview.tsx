@@ -2,6 +2,7 @@ import type { ComponentType } from 'react'
 import type { MediaTools } from '../../app/media'
 import type { ByteSource } from '../../backends/port'
 import type { Media } from '../../transfer/media'
+import type { SeekFrames } from './video'
 
 import { css } from '@emotion/react'
 import { File } from 'lucide-react'
@@ -57,11 +58,13 @@ type Props = {
   source: ByteSource
   /** Decodes what the browser cannot show itself. */
   media: MediaTools
+  /** A video's stored seek previews, when it has them. */
+  seek?: SeekFrames
   onDownload: () => void
   onError?: (error: unknown) => void
 }
 
-type VideoProps = { source: ByteSource, onFail: () => void }
+type VideoProps = { source: ByteSource, seek?: SeekFrames, onFail: () => void }
 
 const MAX_PICTURE = 100 * 1_048_576
 
@@ -69,7 +72,7 @@ const bytesOf = async (stream: ReadableStream<Uint8Array>) => new Uint8Array(awa
 
 const sourceOf = (blob: Blob): ByteSource => ({ size: blob.size, read: (start, end) => blob.slice(start, end).stream() })
 
-const VideoSlot = ({ source, onFail }: VideoProps) => {
+const VideoSlot = ({ source, seek, onFail }: VideoProps) => {
   const [Player, setPlayer] = useState<ComponentType<VideoProps> | null>(null)
   const failed = useRef(onFail)
   useEffect(() => {
@@ -84,11 +87,11 @@ const VideoSlot = ({ source, onFail }: VideoProps) => {
     }
   }, [])
 
-  return Player ? <Player source={source} onFail={onFail} /> : <Fallback line="Loading" delayed />
+  return Player ? <Player source={source} seek={seek} onFail={onFail} /> : <Fallback line="Loading" delayed />
 }
 
 /** A file's content, shown by what its first bytes are and never by its name or declared type alone. */
-const Preview = ({ name, size, source, media: tools, onDownload, onError }: Props) => {
+const Preview = ({ name, size, source, media: tools, seek, onDownload, onError }: Props) => {
   const [shown, setShown] = useState<Shown>(null)
   const reported = useRef(onError)
   useEffect(() => {
@@ -141,7 +144,7 @@ const Preview = ({ name, size, source, media: tools, onDownload, onError }: Prop
 
   if (shown === null) return <Fallback line="Loading" delayed />
   if (shown === 'failed') return <Fallback line="This file cannot be opened." onDownload={onDownload} />
-  if (shown === 'video') return <VideoSlot source={source} onFail={fail} />
+  if (shown === 'video') return <VideoSlot source={source} seek={seek} onFail={fail} />
   if (shown === 'none') {
     return (
       <Fallback line="No preview for this file." onDownload={onDownload}>

@@ -1,23 +1,26 @@
-import type { Id } from '../domain/types'
+import type { Id, Media } from '../domain/types'
 import type { MediaTools } from '../media/tools'
 import type { UploadJob } from './job'
 import type { PackWriter } from './packs'
 import type { Facts } from './plan'
+import type { VideoThumbs } from './video-thumbs'
 
-/** The hash and media of each upload's file, asked for once when it starts, and the pictures of photos, made one at a time. */
+import { blobFile } from './video-thumbs'
+
+/** The hash and media of each upload's file, asked for once when it starts, and the pictures of photos and videos, made one at a time. */
 export type FactFinder = {
   /** Starts the asks for a job, or answers the ones already running. Never rejects: what failed is `null`. */
   of: (job: UploadJob, source: Blob) => Promise<Facts>
   /** What was learned for a job, or nothing when it was never started here. */
   known: (id: Id) => Promise<Facts>
   forget: (id: Id) => void
-  thumbnail: (contentId: Id, source: Blob) => void
+  thumbnail: (contentId: Id, source: Blob, kind: Media['kind']) => void
   close: () => void
 }
 
 const NOTHING: Facts = { sha256: null, media: null }
 
-export const createFactFinder = (options: { media: MediaTools, packs?: PackWriter, deviceZone: () => number }): FactFinder => {
+export const createFactFinder = (options: { media: MediaTools, packs?: PackWriter, videos?: VideoThumbs, deviceZone: () => number }): FactFinder => {
   const { media, packs } = options
   const running = new Map<Id, { abort: AbortController, known: Promise<Facts> }>()
   let thumbing = Promise.resolve()
@@ -42,7 +45,8 @@ export const createFactFinder = (options: { media: MediaTools, packs?: PackWrite
     },
     known: id => running.get(id)?.known ?? Promise.resolve(NOTHING),
     forget,
-    thumbnail: (contentId, source) => {
+    thumbnail: (contentId, source, kind) => {
+      if (kind === 'video') return void options.videos?.make(contentId, blobFile(source))
       if (!packs) return
       thumbing = thumbing.then(async () => {
         const made = closed ? null : await media.thumb(source).catch(() => null)

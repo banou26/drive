@@ -22,7 +22,7 @@ applyTheme(getThemePref())
 
 const start = async () => {
   const { platform, providers } = await loadPlatform()
-  const app = startApp(platform, providers)
+  const app = startApp(platform, providers, (file, options) => import('./ui/viewer/video-frames').then(module => module.videoFrames(file, options)))
   if (import.meta.env.VITE_DRIVE_MOCK === '1') Object.assign(globalThis, { __driveApp: app })
   const root = document.createElement('div')
   root.id = 'drive-root'

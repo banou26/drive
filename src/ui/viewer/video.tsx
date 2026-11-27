@@ -1,8 +1,10 @@
+import type { ExternalThumbnails } from '@banou/media-player'
 import type { ByteSource } from '../../backends/port'
+import type { PackSlice } from '../../domain/types'
 
 import MediaPlayer, { usePlayer } from '@banou/media-player'
 import { css } from '@emotion/react'
-import { useCallback, useEffect } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 
 import { playerAssets } from './player-assets'
 
@@ -26,9 +28,51 @@ const StartMuted = () => {
   return null
 }
 
-type Props = { source: ByteSource, onFail: () => void }
+/** A video's stored seek previews, frame `i` covering `i * every` to `(i + 1) * every` ms, and how to read one. */
+export type SeekFrames = { every: number, frames: readonly PackSlice[], read: (slice: PackSlice, signal: AbortSignal) => Promise<Uint8Array<ArrayBuffer>> }
 
-const Video = ({ source, onFail }: Props) => {
+const keyOf = (slice: PackSlice) => `${slice.pack} ${slice.offset} ${slice.length}`
+
+/** The previews of `seek`, read once while mounted. Nothing answers until all of them are in. */
+const useStoredThumbnails = (seek: SeekFrames | undefined): ExternalThumbnails | undefined => {
+  const [blobs, setBlobs] = useState<Blob[] | null>(null)
+  const latest = useRef(seek)
+  useEffect(() => {
+    latest.current = seek
+  })
+  const key = seek ? `${seek.every} ${seek.frames.map(keyOf).join()}` : ''
+
+  useEffect(() => {
+    const current = latest.current
+    if (!current || key === '') return
+    const abort = new AbortController()
+    const reads = new Map<string, Promise<Blob>>()
+    const blobOf = (slice: PackSlice) => {
+      const made = reads.get(keyOf(slice)) ?? current.read(slice, abort.signal).then(bytes => new Blob([bytes]))
+      reads.set(keyOf(slice), made)
+      return made
+    }
+    Promise.all(current.frames.map(blobOf)).then(made => !abort.signal.aborted && setBlobs(made), () => {})
+    return () => {
+      abort.abort()
+      setBlobs(null)
+    }
+  }, [key])
+
+  const every = seek?.every
+  return useMemo(() => (every === undefined ? undefined : {
+    at: (time: number) => {
+      const index = Math.floor((time * 1000) / every)
+      const blob = index >= 0 ? blobs?.[index] : undefined
+      return blob && { blob, startTime: (index * every) / 1000, endTime: ((index + 1) * every) / 1000 }
+    },
+  }), [every, blobs])
+}
+
+type Props = { source: ByteSource, seek?: SeekFrames, onFail: () => void }
+
+const Video = ({ source, seek, onFail }: Props) => {
+  const thumbnails = useStoredThumbnails(seek)
   const read = useCallback(
     (offset: number, size: number) => new Response(source.read(offset, Math.min(source.size, offset + size))).arrayBuffer(),
     [source],
@@ -36,14 +80,14 @@ const Video = ({ source, onFail }: Props) => {
 
   return (
     <div css={style} data-player>
-      {/* Seek previews are off: making them reads the whole file, and here every read is a download. */}
+      {/* Without stored previews they are off: making them reads the whole file, and here every read is a download. */}
       <MediaPlayer
         {...ASSETS}
         read={read}
         size={source.size}
         autoplay
         shortcuts="player"
-        thumbnailsEnabled={false}
+        {...(thumbnails ? { thumbnails } : { thumbnailsEnabled: false })}
         onPlaybackError={onFail}
       >
         <StartMuted />

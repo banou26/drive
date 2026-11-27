@@ -79,6 +79,7 @@ export const bodyStyle = css`
   flex: 1;
   min-width: 0;
   grid-template-columns: 48px minmax(0, 1fr) 48px;
+  grid-template-rows: minmax(0, 1fr);
   align-items: center;
   min-height: 0;
 

@@ -63,6 +63,7 @@ export const createMediaWorker = (): MediaTools => {
     hash: (file, signal) => call({ op: 'hash', file }, signal),
     describe: (file, modifiedAt, deviceZone, signal) => call({ op: 'describe', file, modifiedAt, deviceZone }, signal),
     thumb: (file, signal) => call({ op: 'thumb', file }, signal),
+    shrink: (file, edge = 160, quality = 0.6, signal) => call({ op: 'shrink', file, edge, quality }, signal),
     picture: (file, signal) => call({ op: 'picture', file }, signal),
     close: () => {
       worker?.terminate()

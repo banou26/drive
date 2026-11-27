@@ -3,6 +3,7 @@ import type { MediaTools } from '../../src/media/tools'
 import type { PackWriter } from '../../src/transfer/packs'
 
 import { createHash } from 'node:crypto'
+import { readFileSync } from 'node:fs'
 
 import { describe, expect, test } from 'vite-plus/test'
 
@@ -10,10 +11,12 @@ import { createFknBackend } from '../../src/backends/fkn'
 import { FKN_BACKEND, isFile } from '../../src/domain/types'
 import { createMemoryJobStore } from '../../src/transfer/journal'
 import { createPackReader, createPackWriter } from '../../src/transfer/packs'
+import { createVideoThumbs } from '../../src/transfer/video-thumbs'
 import { ACCOUNT, folder, gate, world } from '../library/helpers'
 import { png } from '../media/bytes'
 import { fakeMedia, PICTURE } from '../media/fake'
 import { named, phases, picked, rig, until } from './helpers'
+import { framesOver } from './photo-rig'
 
 const MODIFIED = 1_700_000_000_000
 const photo = (name: string, bytes: Uint8Array<ArrayBuffer> = png(640, 480, 32)) => new File([bytes], name, { type: 'image/png', lastModified: MODIFIED })
@@ -204,6 +207,28 @@ describe('pictures', () => {
     expect(thumbs?.tint).toBe('#102030')
     expect(await createPackReader({ parts: { library: setup.library, backends: () => setup.backends } }).read(thumbs!.grid)).toEqual(PICTURE)
     expect(contentOf(setup, 'notes.txt')?.thumbs).toBeUndefined()
+  })
+
+  test('a video gets its poster and previews after its commit, read from the picked file', async () => {
+    const setup = await rig()
+    const clip = readFileSync(new URL('../e2e/media/clip.mkv', import.meta.url))
+    const base = framesOver(2_000)
+    let first: ArrayBuffer | null = null
+    const videos = createVideoThumbs({
+      parts: { library: setup.library, backends: () => setup.backends },
+      media: fakeMedia(),
+      frames: async (file, options) => {
+        first = await file.read(0, 4)
+        return base(file, options)
+      },
+    })
+    const uploads = setup.start({ videos })
+    await uploads.add(picked([new File([clip], 'clip.mkv', { type: 'video/x-matroska', lastModified: MODIFIED })]), null)
+    await done(uploads)
+    await expect.poll(() => contentOf(setup, 'clip.mkv')?.thumbs).toBeDefined()
+    expect(contentOf(setup, 'clip.mkv')?.media).toMatchObject({ kind: 'video', durationMs: 2_000 })
+    expect(contentOf(setup, 'clip.mkv')?.thumbs?.seek).toMatchObject({ every: 2_000, frames: [expect.anything()] })
+    expect(new Uint8Array(first!)).toEqual(new Uint8Array(clip.subarray(0, 4)))
   })
 
   test('no picture is asked for before the commit', async () => {
