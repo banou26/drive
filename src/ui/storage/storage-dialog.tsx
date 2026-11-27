@@ -27,9 +27,9 @@ const folderStyle = css`
   }
 `
 
-type Problem = { field: FormField | 'folder', message: string }
+type Problem = { field: FormField, message: string }
 
-const KIND_OPTIONS: Array<{ value: StorageForm['kind'], label: string }> = [
+const KIND_OPTIONS: Array<{ value: string, label: string }> = [
   { value: 's3', label: 'S3' },
   { value: 'webdav', label: 'WebDAV' },
   { value: 'local', label: 'Folder on this device' },
@@ -47,7 +47,10 @@ const cancelled = (error: unknown) => error instanceof DOMException && error.nam
 
 type Props = { entry: BackendEntry | null, onClose: () => void }
 
-/** Adds a storage, or edits one. Save checks the fields, then tests the storage, and keeps it only when the test passes. */
+/**
+ * Adds a storage, or edits one. Save checks the fields, then tests the storage, and keeps it only when the test passes.
+ * A site storage has no session to test before it is added, and is signed in to from its row.
+ */
 const StorageDialog = ({ entry, onClose }: Props) => {
   const session = useSession()
   const [form, setForm] = useState<StorageForm>(() => (entry ? formOf(entry) : emptyForm('s3')))
@@ -84,6 +87,7 @@ const StorageDialog = ({ entry, onClose }: Props) => {
     if (form.kind === 'local' && entry && !folder && await session.storage.status(entry.id) === 'needs-folder') {
       return checked.config
     }
+    if (form.kind === 'site') return checked.config
     setBusy(true)
     setLine(null)
     const result = await session.storage.test({ ...checked.config, id: entry?.id ?? 'new' }, folder ?? undefined)
@@ -119,7 +123,17 @@ const StorageDialog = ({ entry, onClose }: Props) => {
     }
   }
 
-  const kinds = KIND_OPTIONS.filter(option => option.value !== 'local' || canPickFolder() || entry?.kind === 'local')
+  const sites = session.storage.services.map(service => ({ value: `site:${service.id}`, label: service.name }))
+  const own = entry?.kind === 'site' && !sites.some(site => site.value === `site:${entry.provider}`)
+  const kinds = [
+    ...KIND_OPTIONS.filter(option => option.value !== 'local' || canPickFolder() || entry?.kind === 'local'),
+    ...sites,
+    ...(own ? [{ value: `site:${entry.provider}`, label: 'Another service' }] : []),
+  ]
+  const kind = form.kind === 'site' ? `site:${form.provider}` : form.kind
+  const setKind = (value: string) =>
+    set(value.startsWith('site:') ? { kind: 'site', provider: value.slice(5) } : { kind: value as StorageForm['kind'] })
+  const site = form.kind === 'site'
 
   return (
     <Dialog title={entry ? 'Edit storage' : 'Add storage'} onClose={onClose}>
@@ -130,7 +144,7 @@ const StorageDialog = ({ entry, onClose }: Props) => {
           void save()
         }}
       >
-        <SelectField label="Kind" value={form.kind} options={kinds} disabled={entry !== null} onChange={kind => set({ kind })} />
+        <SelectField label="Kind" value={kind} options={kinds} disabled={entry !== null} onChange={setKind} />
         {field('name', 'Name', { verbatim: false })}
         {form.kind === 's3' ? (
           <>
@@ -161,12 +175,20 @@ const StorageDialog = ({ entry, onClose }: Props) => {
             <ProblemLine field="folder" problem={problem} />
           </div>
         ) : null}
+        {site && !entry ? (
+          <>
+            {field('folder', 'Folder', { verbatim: false })}
+            {session.storage.extension() ? (
+              <Check label="Use my browser's own session" checked={form.native} onChange={native => set({ native })} />
+            ) : null}
+          </>
+        ) : null}
         <Check label="Encrypt files" checked={form.encrypted} disabled={entry !== null} onChange={encrypted => set({ encrypted })} />
         {form.encrypted ? null : <p css={noteStyle}>File contents, names and folders will be readable on this storage.</p>}
         <div css={dialogFoot}>
           {line ? <p role="status" css={line.ok ? noteStyle : dialogError}>{line.text}</p> : null}
           <div css={dialogActions}>
-            <Button disabled={busy} onClick={() => void tested()}>Test</Button>
+            {site ? null : <Button disabled={busy} onClick={() => void tested()}>Test</Button>}
             <Button onClick={onClose}>Cancel</Button>
             <Button kind="primary" type="submit" disabled={busy}>Save</Button>
           </div>

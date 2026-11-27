@@ -15,7 +15,7 @@ export type FakeDeviceOptions = {
   lastAccount?: string | null
   locked?: boolean
   persist?: (state: FakeDeviceState) => Promise<void>
-  /** `tests/fake/frames.ts` in node; absent, every frame call rejects `unavailable`. */
+  /** `tests/fake/frames.ts` in node, `tests/fake/frames-browser.ts` in the test build; absent, every frame call rejects `unavailable`. */
   frames?: Platform['frames']
 }
 

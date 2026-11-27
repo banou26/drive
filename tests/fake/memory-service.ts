@@ -1,4 +1,4 @@
-import type { PageFetch } from '../../fake/frames'
+import type { PageFetch } from './frames'
 
 export const SERVICE_ORIGIN = 'https://files.example.test'
 
@@ -22,6 +22,8 @@ export const createMemoryService = () => {
     mostWriting: 0,
     served: 0,
     ranges: [] as string[],
+    /** Every ranged GET: the file's path, the range asked and the bytes served of it so far. */
+    reads: [] as Array<{ path: string, start: number, end: number, served: number }>,
     cancelled: 0,
     /** Bytes taken by every write, a byte sent twice counted twice. */
     taken: 0,
@@ -54,6 +56,8 @@ export const createMemoryService = () => {
     const start = match ? Number(match[1]) : 0
     const end = match ? Math.min(item.bytes.byteLength, Number(match[2]) + 1) : item.bytes.byteLength
     state.ranges.push(`${start}-${end}`)
+    const read = { path: pathOf(item), start, end, served: 0 }
+    state.reads.push(read)
     let at = start
     const body = new ReadableStream<Uint8Array>({
       pull: controller => {
@@ -61,6 +65,7 @@ export const createMemoryService = () => {
         const stop = Math.min(end, at + PIECE)
         controller.enqueue(item.bytes.slice(at, stop))
         state.served += stop - at
+        read.served += stop - at
         at = stop
       },
       cancel: () => {

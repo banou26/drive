@@ -1,6 +1,7 @@
 import type { LocalHandles } from '../backends/local-handles'
 import type { TestResult } from '../backends/raw'
 import type { SiteDeps } from '../backends/registry'
+import type { SiteProvider } from '../backends/site/agent'
 import type { SiteSession } from '../backends/site/session'
 import type { BackendConfig, BackendEntry, Content, Id, Replica } from '../domain/types'
 import type { Platform } from '../platform/port'
@@ -11,13 +12,20 @@ import { exposure } from '../domain/share-manifest'
 import { FKN_BACKEND } from '../domain/types'
 import { createMemoryLocalHandles } from '../backends/local-handles'
 import { testBackend } from '../backends/registry'
+import { PROVIDERS } from '../backends/site/providers'
 import { pool } from '../library/sync'
 import { isPack } from '../domain/photos'
 import { liveContents, targetsOf } from '../transfer/policy'
 
 export type { TestResult }
 
-export type StorageStatus = 'ready' | 'needs-folder' | 'needs-permission' | 'needs-sign-in'
+/**
+ * `needs-sign-in` is a site never signed in on this device, `signed-out` one signed out since, and `no-service` a
+ * site whose service this build cannot reach.
+ */
+export type StorageStatus = 'ready' | 'needs-folder' | 'needs-permission' | 'needs-sign-in' | 'signed-out' | 'no-service'
+
+export type Service = { id: string, name: string }
 
 /** The commands over added storage. Each is one commit unless said, and resolves once it is stored. */
 export type StorageCommands = {
@@ -39,8 +47,22 @@ export type StorageCommands = {
   evacuate: (id: string) => Promise<{ removed: number, kept: number }>
   /** Tries a storage before it is saved. `folder` stands in for a local storage's folder on this device. */
   test: (entry: BackendEntry, folder?: FileSystemDirectoryHandle) => Promise<TestResult>
-  /** Whether this device can use the storage: a local folder needs a folder chosen here and access to it, a site a session. */
+  /**
+   * Whether this device can use the storage: a local folder needs a folder chosen here and access to it, a site a session.
+   * A site not asked yet is asked now, which attaches its page.
+   */
   status: (id: Id) => Promise<StorageStatus>
+  /** Calls `listener` when a site's session changes, until the answer is called. */
+  watch: (id: Id, listener: () => void) => () => void
+  /** The services a site storage can be added in. */
+  services: Service[]
+  /** Whether a site storage can use the person's own browser session here. */
+  extension: () => boolean
+  /**
+   * Opens the service's sign-in window, so it must be called first thing in a click handler, and resolves `true` once
+   * the site is signed in, `false` when the window closed or the service was not allowed.
+   */
+  signIn: (id: Id) => Promise<boolean>
   linkFolder: (id: Id, handle: FileSystemDirectoryHandle) => Promise<void>
   /** Asks the person for access to the folder. Needs a user gesture. */
   allow: (id: Id) => Promise<boolean>
@@ -67,6 +89,11 @@ export const createStorage = (parts: Parts, deps: {
   const setStorage = (change: { primary?: string, fknMirror?: boolean }) =>
     library.commit([{ e: 'settings', id: SETTINGS_ID, g: 'storage', v: { ...library.view().storage, ...change } }])
   const entryOf = (id: Id) => library.view().backends.get(id)
+  const providers = deps.sites ? deps.sites.providers ?? PROVIDERS : new Map<string, SiteProvider>()
+  const sessionOf = (id: Id) => {
+    parts.backends()
+    return deps.site?.(id) ?? null
+  }
 
   return {
     add: async config => {
@@ -134,10 +161,27 @@ export const createStorage = (parts: Parts, deps: {
     },
     status: async id => {
       const kind = entryOf(id)?.kind
-      if (kind === 'site') return deps.site?.(id)?.status() === 'signed-out' ? 'needs-sign-in' : 'ready'
+      if (kind === 'site') {
+        const session = sessionOf(id)
+        if (!session) return 'no-service'
+        // Never asks the service: that would attach its page and ask to run code there on a page view, not a click.
+        if (session.status() !== 'signed-out') return 'ready'
+        return session.seen() ? 'signed-out' : 'needs-sign-in'
+      }
       if (kind !== 'local') return 'ready'
       if (!await deps.handles.get(id)) return 'needs-folder'
       return await deps.handles.permission(id) === 'granted' ? 'ready' : 'needs-permission'
+    },
+    watch: (id, listener) => sessionOf(id)?.subscribe(listener) ?? (() => {}),
+    services: [...providers.values()].map(({ id, name }) => ({ id, name })),
+    extension: () => deps.sites?.frames.extension() ?? false,
+    signIn: id => {
+      const entry = entryOf(id)
+      const session = sessionOf(id)
+      const provider = entry?.kind === 'site' ? providers.get(entry.provider) : undefined
+      if (!deps.sites || entry?.kind !== 'site' || !provider || !session) return refuse('This storage cannot be signed in to here.')
+      return deps.sites.frames.window({ url: provider.signInUrl, domains: provider.domains, jar: entry.jar })
+        .then(window => session.signIn(window), () => false)
     },
     linkFolder: async (id, handle) => {
       await deps.handles.set(id, handle)

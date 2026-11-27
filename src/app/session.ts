@@ -1,5 +1,7 @@
 import type { LocalHandles } from '../backends/local-handles'
 import type { Backend, ByteSource } from '../backends/port'
+import type { SiteProvider } from '../backends/site/agent'
+import type { Seen } from '../backends/site/session'
 import type { Id, PackSlice, Share } from '../domain/types'
 import type { Channel, Library, Locks } from '../library/library'
 import type { MediaTools } from '../media/tools'
@@ -84,6 +86,10 @@ export type SessionOptions = {
   handles?: (libraryId: string) => LocalHandles
   /** A NEW iframe, already in the document, on every call, for a site storage to attach its service's page to. Without it such a storage cannot be reached. */
   mount?: () => HTMLIFrameElement
+  /** Where a site storage remembers that this device signed in to it, in memory by default. */
+  seen?: (backendId: string) => Seen
+  /** The services a site storage can be in, the built-in list by default. */
+  providers?: ReadonlyMap<string, SiteProvider>
   /** Milliseconds from the first ready sync to the first collection, 60 s by default. */
   collectDelay?: number
   /** How a download reaches the disk; the service worker route by default. */
@@ -158,7 +164,9 @@ export const createSession = (options: SessionOptions): Session => {
   const { platform, now } = options
   const library = createLibrary({ files: platform.files, now, channel: options.channel, locks: options.locks })
   const handles = deferredHandles(whenKnown(library, options.handles ?? createMemoryLocalHandles))
-  const sites = options.mount ? { frames: platform.frames, mount: options.mount } : undefined
+  const sites = options.mount
+    ? { frames: platform.frames, mount: options.mount, providers: options.providers, seen: options.seen }
+    : undefined
   const registry = createBackends({ objects: platform.objects, relay: platform.relay, handles, sites })
   const backends = () => registry.for(library.view())
   const health = createHealth(now)

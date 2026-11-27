@@ -2,6 +2,8 @@ import { existsSync, readFileSync, statSync } from 'node:fs'
 import { createServer } from 'node:http'
 import { extname, join, normalize, resolve } from 'node:path'
 
+import { createSiteService } from './site-service.ts'
+
 const root = resolve(process.argv[2] ?? 'build-test')
 const port = Number(process.argv[3] ?? 4581)
 
@@ -35,8 +37,12 @@ const fileFor = pathname => {
   return existsSync(path) && statSync(path).isFile() ? path : null
 }
 
-createServer((req, res) => {
-  const pathname = new URL(req.url ?? '/', 'http://localhost').pathname
+const site = createSiteService()
+
+createServer(async (req, res) => {
+  const url = new URL(req.url ?? '/', 'http://localhost')
+  if (await site(req, res, url)) return
+  const pathname = url.pathname
   const file = fileFor(pathname) ?? join(root, 'index.html')
   for (const rule of rules) {
     if (rule.match.test(pathname)) for (const [name, value] of rule.headers) res.setHeader(name, value)

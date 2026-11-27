@@ -1,3 +1,5 @@
+import type { SiteProvider } from '../backends/site/agent'
+import type { Seen } from '../backends/site/session'
 import type { Platform } from '../platform/port'
 import type { App } from './app'
 
@@ -10,8 +12,45 @@ import { createApp } from './app'
 
 const SYNC_MS = 30_000
 
+let frames: HTMLDivElement | null = null
+
+/** A new iframe on every call, in one container kept off screen at the end of the body, where a site's page is attached. */
+const mount = () => {
+  if (!frames?.isConnected) {
+    frames = document.createElement('div')
+    frames.setAttribute('aria-hidden', 'true')
+    frames.tabIndex = -1
+    frames.style.cssText = 'position: fixed; top: 0; left: -10px; width: 1px; height: 1px; overflow: hidden'
+    document.body.append(frames)
+  }
+  const iframe = document.createElement('iframe')
+  iframe.tabIndex = -1
+  iframe.style.cssText = 'width: 1px; height: 1px; border: 0'
+  frames.append(iframe)
+  return iframe
+}
+
 /** The one place the app meets the DOM: tab identity, cross-tab delivery, and when to sync. */
-export const startApp = (platform: Platform): App => {
+/** One flag per site storage in this browser: that the person signed in to it here before. */
+const seen = (backendId: string): Seen => {
+  const key = `drive:site:${backendId}`
+  return {
+    get: () => {
+      try {
+        return localStorage.getItem(key) === '1'
+      } catch {
+        return false
+      }
+    },
+    set: () => {
+      try {
+        localStorage.setItem(key, '1')
+      } catch {}
+    },
+  }
+}
+
+export const startApp = (platform: Platform, providers: ReadonlyMap<string, SiteProvider>): App => {
   const app = createApp(platform, {
     now: Date.now,
     origin: location.origin,
@@ -22,6 +61,9 @@ export const startApp = (platform: Platform): App => {
     jobs: createIdbJobStore,
     handles: createIdbLocalHandles,
     media: createMediaWorker(),
+    mount,
+    seen,
+    providers,
   })
   const visible = () => document.visibilityState === 'visible'
   const sync = () => void app.sync().catch(() => {})

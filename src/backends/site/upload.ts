@@ -36,8 +36,10 @@ type Wire = {
 
 /**
  * Sends the data in chunks of 8 MiB, one write at a time. After a lost page it asks the service how many bytes it holds
- * and goes on from there, keeping the chunk in flight to send again what the service did not take. When the service no
- * longer knows the upload, a Blob starts again from `begin` and a stream rejects.
+ * and goes on from there, keeping the chunk in flight to send again what the service did not take; a write refused
+ * after that asks once more, since the lost page's own write may have landed late. When the service no longer knows the
+ * upload, every byte was acknowledged and a file of the upload's size is at `path`, its commit landed; otherwise a Blob starts again from `begin` and
+ * a stream rejects.
  */
 export const createUpload = ({ retried, request }: Wire): Upload => (path, data, { signal, onProgress } = {}) => {
   const fresh = () => chunks(data instanceof Blob ? data.stream() : data.stream)
@@ -45,22 +47,11 @@ export const createUpload = ({ retried, request }: Wire): Upload => (path, data,
   let handle: string | null = null
   let acked = 0
   let pending: Uint8Array | null = null
+  let resumed = false
+  let rechecked = false
+  let done = false
 
-  const resume = async (target: Link) => {
-    if (handle === null) return
-    const held = await (request(target, 'offset', [handle]) as Promise<number>).catch((error: unknown) => {
-      if ((error as { code?: unknown } | null)?.code !== 'not-found') throw error
-      return null
-    })
-    if (held === null) {
-      if (!(data instanceof Blob)) throw pageLost('The service no longer knows this upload, and a stream cannot be sent again.')
-      void source.return(undefined)
-      source = fresh()
-      handle = null
-      acked = 0
-      pending = null
-      return
-    }
+  const adopt = (held: number) => {
     const ahead = held - acked
     if (ahead < 0 || ahead > (pending?.byteLength ?? 0)) throw pageLost('The service holds another part of this upload.')
     if (ahead === 0 || !pending) return
@@ -69,8 +60,46 @@ export const createUpload = ({ retried, request }: Wire): Upload => (path, data,
     onProgress?.(acked)
   }
 
+  const resume = async (target: Link) => {
+    if (handle === null) return
+    const held = await (request(target, 'offset', [handle]) as Promise<number>).catch((error: unknown) => {
+      if ((error as { code?: unknown } | null)?.code !== 'not-found') throw error
+      return null
+    })
+    if (held !== null) {
+      resumed = true
+      return adopt(held)
+    }
+    if (acked === data.size && await request(target, 'size', [path]) === data.size) {
+      done = true
+      return
+    }
+    if (!(data instanceof Blob)) throw pageLost('The service no longer knows this upload, and a stream cannot be sent again.')
+    void source.return(undefined)
+    source = fresh()
+    handle = null
+    acked = 0
+    pending = null
+  }
+
+  const write = async (target: Link, upload: string, chunk: Uint8Array) => {
+    const sending = chunk.slice()
+    try {
+      await request(target, 'write', [upload, acked, sending], [sending.buffer])
+    } catch (error) {
+      if (error === LOST || !resumed || rechecked) throw error
+      rechecked = true
+      adopt(await request(target, 'offset', [upload]) as number)
+      return
+    }
+    acked += chunk.byteLength
+    pending = null
+    onProgress?.(acked)
+  }
+
   const send = async (target: Link) => {
     await resume(target)
+    if (done) return
     handle ??= await request(target, 'begin', [path, data.size]) as string
     try {
       for (;;) {
@@ -81,11 +110,7 @@ export const createUpload = ({ retried, request }: Wire): Upload => (path, data,
           pending = next.value
         }
         if (acked + pending.byteLength > data.size) throw siteError('unavailable', 'The data is longer than its size.')
-        const sending = pending.slice()
-        await request(target, 'write', [handle, acked, sending], [sending.buffer])
-        acked += pending.byteLength
-        pending = null
-        onProgress?.(acked)
+        await write(target, handle, pending)
       }
       if (acked !== data.size) throw siteError('unavailable', 'The data is shorter than its size.')
       await request(target, 'commit', [handle])

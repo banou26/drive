@@ -1,14 +1,17 @@
 import type { SiteAgent, SiteProvider } from '../../../src/backends/site/agent'
 
-import { SERVICE_ORIGIN } from './memory-service'
+import { SERVICE_ORIGIN } from '../../fake/memory-service'
 
 type Listed = { id: string, name: string, folder: boolean, size: number, modified: number }
 
 type Failure = { code: string, message: string }
 
-/** The reference agent: it speaks the memory service's API from inside its page and finds every path by listing. */
+/**
+ * The reference agent: it speaks the memory service's API from inside its page and finds every path by listing. The API
+ * is relative to the page, so the same agent works on the node fake's origin and under the e2e server's `/__site/`.
+ */
 export const memoryAgent: SiteAgent = (port, options) => {
-  const API = 'https://files.example.test/api'
+  const API = 'api'
   const MIB = 1_048_576
   const folders = new Map<string, Promise<string>>()
   const reads = new Map<number, { opening: Promise<ReadableStreamDefaultReader<Uint8Array> | null>, rest: Uint8Array | null }>()
@@ -182,6 +185,6 @@ export const MEMORY_PROVIDER: SiteProvider = {
   appUrl: `${SERVICE_ORIGIN}/app`,
   signInUrl: `${SERVICE_ORIGIN}/sign-in`,
   domains: ['files.example.test'],
-  signedIn: '[data-signed-in]',
+  signedIn: '#account',
   agent: memoryAgent,
 }

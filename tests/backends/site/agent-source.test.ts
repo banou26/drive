@@ -8,7 +8,7 @@ import { createContext, runInContext } from 'node:vm'
 import { afterEach, expect, test } from 'vite-plus/test'
 
 import { memoryAgent } from './memory-provider'
-import { createMemoryService } from './memory-service'
+import { createMemoryService, SERVICE_ORIGIN } from '../../fake/memory-service'
 
 const API = 'https://files.example.test/api'
 
@@ -53,7 +53,7 @@ const talk = (port: MessagePort) => {
 
 test('the memory agent, rebuilt from its source alone, stores and reads back a file', async () => {
   const service = createMemoryService()
-  const agent = rebuild(memoryAgent, (input, init) => service.fetch(new Request(input, init), { signedIn: true }))
+  const agent = rebuild(memoryAgent, (input, init) => service.fetch(new Request(new URL(input, SERVICE_ORIGIN), init), { signedIn: true }))
   const channel = new MessageChannel()
   ports.push(channel.port1, channel.port2)
   agent(channel.port2, { folder: 'Apps/Drive' })

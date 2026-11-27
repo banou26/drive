@@ -4,7 +4,7 @@ import type { BackendProgress } from '../../transfer/reconcile'
 
 import { FKN_BACKEND } from '../../domain/types'
 
-export type RowAction = 'Choose folder' | 'Allow access'
+export type RowAction = 'Choose folder' | 'Allow access' | 'Sign in' | 'Sign in again'
 
 export type RowLines = { name: string, details: string, state: string | null, action: RowAction | null }
 
@@ -23,9 +23,18 @@ export const TEST_LINES: Record<Exclude<TestResult, { ok: true }>['reason'] | 'o
 export const testLine = (result: TestResult, kind?: BackendEntry['kind']) =>
   !result.ok && kind === 'local' ? 'This folder cannot be used.' : TEST_LINES[result.ok ? 'ok' : result.reason]
 
+const STATUS_LINES: Partial<Record<StorageStatus, { state: string | null, action: RowAction | null }>> = {
+  'no-service': { state: 'This service is not available in this version.', action: null },
+  'needs-sign-in': { state: 'Not signed in on this device', action: 'Sign in' },
+  'signed-out': { state: 'Signed out', action: 'Sign in again' },
+  'needs-folder': { state: 'No folder chosen on this device', action: 'Choose folder' },
+  'needs-permission': { state: null, action: 'Allow access' },
+}
+
 /**
  * The two lines of a storage row. `entry` is `null` for FKN storage, and `progress` is set only while the storage is a
- * target of the settings. `working` is whether a pass of the reconciler is still running.
+ * target of the settings. `working` is whether a pass of the reconciler is still running. `service` is the name of a
+ * site storage's service, when this build knows it.
  */
 export const describeStorage = (
   entry: BackendEntry | null,
@@ -33,17 +42,18 @@ export const describeStorage = (
   progress: BackendProgress | undefined,
   status: StorageStatus,
   working = false,
+  service?: string,
 ): RowLines => {
   const id = entry?.id ?? FKN_BACKEND
   const primary = settings.primary === id
   const details = [
-    entry ? KINDS[entry.kind] : 'FKN',
+    entry ? (entry.kind === 'site' && service) || KINDS[entry.kind] : 'FKN',
     ...(primary ? ['Default'] : progress ? ['Keeps a copy'] : []),
     entry && !entry.encrypted ? 'Not encrypted' : 'Encrypted',
   ].join(' · ')
   const lines = { name: entry?.name ?? 'FKN Storage', details }
-  if (status === 'needs-folder') return { ...lines, state: 'No folder chosen on this device', action: 'Choose folder' }
-  if (status === 'needs-permission') return { ...lines, state: null, action: 'Allow access' }
+  const waiting = STATUS_LINES[status]
+  if (waiting) return { ...lines, ...waiting }
   const error = progress?.error ? ERRORS[progress.error] : undefined
   if (error) return { ...lines, state: error, action: null }
   if (!progress) return { ...lines, state: null, action: null }

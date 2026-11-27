@@ -16,6 +16,8 @@ const dav = (change: Partial<StorageForm> = {}): StorageForm => ({ ...emptyForm(
 
 const local = (change: Partial<StorageForm> = {}): StorageForm => ({ ...emptyForm('local'), name: 'Disk', ...change })
 
+const site = (change: Partial<StorageForm> = {}): StorageForm => ({ ...emptyForm('site', 'memory'), name: 'Files', ...change })
+
 const stored = (form: StorageForm) => {
   const checked = checkForm(form)
   if (!('config' in checked)) throw new Error(`refused: ${checked.message}`)
@@ -45,6 +47,10 @@ describe('checkForm refuses with the first bad field and one line', () => {
     ['a password over 1024 characters', dav({ signIn: 'password', username: 'me', password: 'p'.repeat(1025) }), 'password', 'Use at most 1024 characters.'],
     ['a token sign-in with no token', dav({ signIn: 'token', token: '  ' }), 'token', 'Enter a token.'],
     ['a token over 4096 characters', dav({ signIn: 'token', token: 't'.repeat(4097) }), 'token', 'Use at most 4096 characters.'],
+    ['a site with no name', site({ name: ' ' }), 'name', 'Enter a name.'],
+    ['a site folder that is empty', site({ folder: '  ' }), 'folder', 'Enter a folder.'],
+    ['a site folder of slashes only', site({ folder: ' / // ' }), 'folder', 'Enter a folder.'],
+    ['a site folder over 255 characters', site({ folder: 'f'.repeat(256) }), 'folder', 'Use at most 255 characters.'],
   ] as const)('%s', ([, form, field, message]) => {
     expect(checkForm(form)).toEqual({ field, message })
   })
@@ -86,8 +92,15 @@ describe('checkForm answers a config the library accepts', () => {
     expect(accepted(local({ encrypted: false, mirror: true }))).toEqual({ kind: 'local', name: 'Disk', encrypted: false, mirror: true })
   })
 
+  test('a site starts in the folder FKN Drive, loses empty and outer slashes, and is on FKN\'s jar unless the browser\'s own is chosen', () => {
+    expect(accepted(site())).toEqual({
+      kind: 'site', name: 'Files', provider: 'memory', jar: 'persistent', folder: 'FKN Drive', encrypted: true, mirror: false,
+    })
+    expect(accepted(site({ folder: ' /Apps//Drive / ', native: true, encrypted: false }))).toMatchObject({ folder: 'Apps/Drive', jar: 'native', encrypted: false })
+  })
+
   test('formOf reads back what checkForm saved', () => {
-    for (const form of [s3({ prefix: 'a/b', pathStyle: true }), dav({ signIn: 'password', username: 'me', password: 'pw' }), dav({ signIn: 'token', token: 't' }), local()]) {
+    for (const form of [s3({ prefix: 'a/b', pathStyle: true }), dav({ signIn: 'password', username: 'me', password: 'pw' }), dav({ signIn: 'token', token: 't' }), local(), site({ folder: 'A/B', native: true })]) {
       const config = stored(form)
       expect(stored(formOf({ ...config, id: 'b1' }))).toEqual(config)
     }

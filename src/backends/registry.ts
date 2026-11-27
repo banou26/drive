@@ -4,7 +4,7 @@ import type { LocalHandles } from './local-handles'
 import type { Backend } from './port'
 import type { RawStore, TestResult } from './raw'
 import type { SiteProvider } from './site/agent'
-import type { SiteSession } from './site/session'
+import type { Seen, SiteSession } from './site/session'
 
 import { FKN_BACKEND } from '../domain/types'
 import { createExternalBackend } from './external'
@@ -12,18 +12,20 @@ import { createFknBackend } from './fkn'
 import { createLocalStore } from './raw/local'
 import { createS3Store } from './raw/s3'
 import { createWebDavStore } from './raw/webdav'
-import { providerOf } from './site/providers'
+import { PROVIDERS } from './site/providers'
 import { createSiteSession } from './site/session'
 import { createRefusingStore, createSiteStore } from './site/store'
 
 /**
  * What storage inside another service's web app needs. `mount` answers a NEW iframe element on every call, since an
- * attachment cannot be made twice on one iframe. `provider` finds a provider by id, the built-in list by default.
+ * attachment cannot be made twice on one iframe. `providers` are the services this build knows, the built-in list by default.
  */
 export type SiteDeps = {
   frames: Platform['frames']
   mount: () => HTMLIFrameElement
-  provider?: (id: string) => SiteProvider | null
+  providers?: ReadonlyMap<string, SiteProvider>
+  /** Where a site backend remembers that this device signed in to it, in memory by default. */
+  seen?: (backendId: string) => Seen
 }
 
 export type BackendDeps = { objects: Platform['objects'], relay: Platform['relay'], handles: LocalHandles, sites?: SiteDeps }
@@ -35,9 +37,9 @@ const rawStoreOf = (entry: BackendEntry, deps: StoreDeps): { raw: RawStore, sess
   if (entry.kind === 'webdav') return { raw: createWebDavStore(entry), session: null }
   if (entry.kind === 'local') return { raw: createLocalStore(entry.id, deps.handles), session: null }
   if (!deps.sites) return { raw: createRefusingStore('unavailable', 'This storage is reached through a frame, which is not here.'), session: null }
-  const provider = (deps.sites.provider ?? providerOf)(entry.provider)
+  const provider = (deps.sites.providers ?? PROVIDERS).get(entry.provider)
   if (!provider) return { raw: createRefusingStore('not-found', `No storage service is known as ${entry.provider}.`), session: null }
-  const session = createSiteSession({ frames: deps.sites.frames, mount: deps.sites.mount, provider, config: entry })
+  const session = createSiteSession({ frames: deps.sites.frames, mount: deps.sites.mount, provider, config: entry, seen: deps.sites.seen?.(entry.id) })
   return { raw: createSiteStore(session), session }
 }
 

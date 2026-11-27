@@ -1,6 +1,7 @@
 // A site storage is added like any other, so the registry must build it into the same external backend: sealed objects
 // the service only ever sees as random names, or readable files at their tree paths, and a status the screens can show
 // when this device has to sign in there again.
+import type { Seen } from '../../../src/backends/site/session'
 import type { BackendEntry, LibraryView } from '../../../src/domain/types'
 
 import { afterEach, describe, expect, test } from 'vite-plus/test'
@@ -8,14 +9,15 @@ import { afterEach, describe, expect, test } from 'vite-plus/test'
 import { createStorage } from '../../../src/app/storage'
 import { createMemoryLocalHandles } from '../../../src/backends/local-handles'
 import { createBackends } from '../../../src/backends/registry'
+import { createSeen } from '../../../src/backends/site/session'
 import { readAll } from '../../../src/crypto/bytes'
 import { HEADER_SIZE, newKey, TAG_SIZE } from '../../../src/crypto/dkc1'
 import { emptyView } from '../../../src/domain/view'
 import { createFakeFrames } from '../../fake/frames'
 import { world } from '../../library/helpers'
 import { MEMORY_PROVIDER } from './memory-provider'
-import { createMemoryService, SERVICE_ORIGIN } from './memory-service'
-import { mount } from './rig'
+import { createMemoryService, SERVICE_ORIGIN } from '../../fake/memory-service'
+import { mount, mounted } from './rig'
 
 const relay = { fetch: () => Promise.reject(new Error('unused')) }
 
@@ -31,10 +33,13 @@ afterEach(() => {
   for (const close of closers.splice(0)) close()
 })
 
-const setup = () => {
+/** `signedInBefore` is what every site storage of this device remembers at the start. */
+const setup = (signedInBefore = true) => {
+  const flags = new Map<string, Seen>()
+  const seen = (id: string) => flags.get(id) ?? flags.set(id, createSeen(signedInBefore)).get(id) as Seen
   const service = createMemoryService()
   const fake = createFakeFrames({ origin: SERVICE_ORIGIN, fetch: service.fetch })
-  const sites = { frames: fake.frames, mount, provider: (id: string) => (id === 'memory' ? MEMORY_PROVIDER : null) }
+  const sites = { frames: fake.frames, mount, providers: new Map([['memory', MEMORY_PROVIDER]]), seen }
   const registry = createBackends({ objects: {} as never, relay, handles: createMemoryLocalHandles(), sites })
   closers.push(() => {
     registry.close()
@@ -80,21 +85,62 @@ describe('a site backend from the registry', () => {
     expect(fake.counts.attaches).toBe(0)
   })
 
-  test('storage.status answers needs-sign-in while the session is signed out, and ready after a sign-in', async () => {
-    const { fake, sites, registry } = setup()
+  const storageOver = async (signedInBefore = true) => {
+    const rig = setup(signedInBefore)
     const shared = world()
     const library = shared.open(shared.device().files)
     await library.sync()
-    const backends = () => registry.for(library.view())
-    const storage = createStorage({ library, backends }, { relay, handles: createMemoryLocalHandles(), sites, site: registry.site })
-    const id = await storage.add({ kind: 'site', name: 'Files', provider: 'memory', jar: 'persistent', folder: 'Drive', encrypted: true, mirror: false })
-    expect(await storage.status(id)).toBe('ready')
-    fake.signOut()
-    await expect(backends().get(id)!.put(new Blob(['x']))).rejects.toMatchObject({ code: 'denied' })
+    const backends = () => rig.registry.for(library.view())
+    const storage = createStorage({ library, backends }, { relay, handles: createMemoryLocalHandles(), sites: rig.sites, site: rig.registry.site })
+    const add = (provider = 'memory') =>
+      storage.add({ kind: 'site', name: 'Files', provider, jar: 'persistent', folder: 'Drive', encrypted: true, mirror: false })
+    return { ...rig, backends, storage, add }
+  }
+
+  test('on a device that never signed in, nothing attaches the page until the sign-in, and a later sign-out reads signed out', async () => {
+    const { fake, registry, backends, storage, add } = await storageOver(false)
+    const id = await add()
     expect(await storage.status(id)).toBe('needs-sign-in')
-    fake.signIn()
+    await expect(backends().get(id)!.put(new Blob(['x']))).rejects.toMatchObject({ code: 'denied' })
+    expect([fake.counts.attaches, fake.counts.evaluates]).toEqual([0, 0])
     const window = await fake.frames.window({ url: MEMORY_PROVIDER.signInUrl, domains: MEMORY_PROVIDER.domains, jar: 'persistent' })
     expect(await registry.site(id)!.signIn(window)).toBe(true)
+    expect([await storage.status(id), fake.counts.attaches]).toEqual(['ready', 1])
+    fake.signOut()
+    await expect(backends().get(id)!.put(new Blob(['x']))).rejects.toMatchObject({ code: 'denied' })
+    expect(await storage.status(id)).toBe('signed-out')
+  })
+
+  test('storage.status never asks the service: a device that signed in before reads ready with nothing attached', async () => {
+    const { fake, storage, add } = await storageOver()
+    expect([await storage.status(await add()), fake.counts.attaches, fake.counts.evaluates]).toEqual(['ready', 0, 0])
+  })
+
+  test('an attach that fails removes the iframe it was given', async () => {
+    const { sites, fake, backends, storage, add } = await storageOver()
+    const id = await add()
+    sites.frames = { ...fake.frames, attach: () => Promise.reject(new Error('The frame was refused.')) }
+    const before = mounted.removed
+    await expect(backends().get(id)!.put(new Blob(['x']))).rejects.toThrow()
+    expect(mounted.removed).toBe(before + 1)
     expect(await storage.status(id)).toBe('ready')
+  })
+
+  test('storage.status answers no-service for a provider this build does not know, and lists the ones it knows', async () => {
+    const { fake, storage, add } = await storageOver()
+    expect(await storage.status(await add('nowhere'))).toBe('no-service')
+    expect([fake.counts.attaches, storage.services]).toEqual([0, [{ id: 'memory', name: 'Memory Files' }]])
+  })
+
+  test('storage.signIn opens the service\'s sign-in window before anything else, and answers false when it cannot', async () => {
+    const { fake, sites, storage, add } = await storageOver(false)
+    const id = await add()
+    expect(await storage.status(id)).toBe('needs-sign-in')
+    const signing = storage.signIn(id)
+    expect(fake.counts.windows).toBe(1)
+    expect(await signing).toBe(true)
+    expect(await storage.status(id)).toBe('ready')
+    sites.frames = { ...fake.frames, window: () => Promise.reject(new Error('The window was blocked.')) }
+    expect(await storage.signIn(id)).toBe(false)
   })
 })

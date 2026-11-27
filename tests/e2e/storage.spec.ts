@@ -13,6 +13,8 @@ test('the privacy page says what is kept of storage a person adds', async ({ pag
   await expect(page.getByRole('heading', { name: 'Storage you add', level: 2 })).toBeVisible()
   await expect(page.getByText('If you add storage of your own (an S3 bucket, a WebDAV server or a folder on this device), its address and credentials are kept in your encrypted library and nowhere else.')).toBeVisible()
   await expect(page.getByText('a file read this way passes through the FKN relay unencrypted')).toBeVisible()
+  await expect(page.getByRole('heading', { name: 'Storage in another service', level: 2 })).toBeVisible()
+  await expect(page.getByText('If you add storage inside another service, Drive opens that service\'s own web app in a frame and stores your files through it, in the session you signed in to there.')).toBeVisible()
 })
 
 test('the Storage screen lists FKN Storage as the default', async ({ page }) => {
@@ -28,7 +30,7 @@ test('the Add dialog refuses an http endpoint, hides its secret, and offers no f
   await page.getByRole('button', { name: 'Add storage' }).click()
   const dialog = page.getByRole('dialog', { name: 'Add storage' })
   const field = (label: string) => dialog.getByLabel(label, { exact: true })
-  await expect(field('Kind').locator('option')).toHaveText(['S3', 'WebDAV'])
+  await expect(field('Kind').locator('option')).toHaveText(['S3', 'WebDAV', 'Memory Files'])
   await field('Name').fill('Example')
   await field('Endpoint').fill('http://example.com')
   for (const label of ['Endpoint', 'Region', 'Bucket', 'Access key ID', 'Secret access key', 'Folder (optional)']) {

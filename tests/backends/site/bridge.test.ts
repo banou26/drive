@@ -3,15 +3,14 @@
 // send no byte the service already took, and give up rather than wait or loop when the page is gone for good.
 import type { SiteProvider } from '../../../src/backends/site/agent'
 import type { AttachedPage } from '../../../src/platform/port'
+import type { BridgeRig } from './rig'
 
 import { afterEach, describe, expect, test, vi } from 'vite-plus/test'
 
 import { createBridge, UPLOAD_CHUNK } from '../../../src/backends/site/bridge'
 import { concat, readAll } from '../../../src/crypto/bytes'
-import { createFakeFrames } from '../../fake/frames'
 import { MEMORY_PROVIDER } from './memory-provider'
-import { createMemoryService, SERVICE_ORIGIN } from './memory-service'
-import { manualTimers, mount, settle, until } from './rig'
+import { bridgeRig, settle, until } from './rig'
 
 const MIB = 1_048_576
 const PING = 2_000
@@ -21,39 +20,21 @@ const byteAt = (offset: number) => (offset * 31 + Math.floor(offset / 65_536)) &
 const patterned = (size: number) => Uint8Array.from({ length: size }, (_, index) => byteAt(index))
 const firstDifference = (bytes: Uint8Array, start = 0) => bytes.findIndex((byte, index) => byte !== byteAt(start + index))
 
-const closers: Array<() => void> = []
-
 afterEach(() => {
   vi.restoreAllMocks()
-  for (const close of closers.splice(0)) close()
 })
 
-const setup = async (provider: SiteProvider = MEMORY_PROVIDER) => {
-  const service = createMemoryService()
-  const fake = createFakeFrames({ origin: SERVICE_ORIGIN, fetch: service.fetch })
-  const timers = manualTimers()
-  const page = await fake.frames.attach({ iframe: mount(), domains: provider.domains, jar: 'persistent' })
-  await page.goto(provider.appUrl)
-  const bridge = createBridge({ page, provider, folder: 'Drive', schedule: timers.schedule })
-  closers.push(() => {
-    bridge.close()
-    fake.closeAll()
-  })
-  await bridge.call('whoami', [])
-  return { service, fake, timers, bridge }
-}
-
-type Rig = Awaited<ReturnType<typeof setup>>
+const setup = () => bridgeRig()
 
 /** Lets each PUT of a chunk take a few turns of the event loop, so writes sent together would overlap in the service. */
-const slowWrites = (service: Rig['service'], also: (count: number) => void | 'hang' = () => {}) => {
+const slowWrites = (service: BridgeRig['service'], also: (count: number) => void | 'hang' = () => {}) => {
   service.state.onWrite = async count => {
     if (also(count) === 'hang') return 'hang'
     for (let turn = 0; turn < 5; turn++) await new Promise(resolve => setImmediate(resolve))
   }
 }
 
-const stored = (rig: Rig, path: string) => {
+const stored = (rig: BridgeRig, path: string) => {
   const bytes = rig.service.bytes(path)
   return bytes ? [bytes.byteLength, firstDifference(bytes)] : null
 }

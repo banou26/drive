@@ -1,8 +1,9 @@
-// Screenshots of the Storage screen, its menu, the Add dialog and the privacy section for a design review, in both
-// themes and at desktop and phone width. Runs only on request.
+// Screenshots of the Storage screen, its menu, the Add dialog, a storage inside another service and the privacy section
+// for a design review, in both themes and at desktop and phone width. Runs only on request.
 import type { Page } from '@playwright/test'
 
 import { expect, shell, test, within } from '../e2e/fixture'
+import { addSite, control, signIn, SITE } from '../e2e/site-helpers'
 import { createBucket, field, fillS3, go, minio, runTag, save, storageRow, uploaded } from './rig'
 
 const OUT = process.env.DRIVE_SHOTS ?? ''
@@ -67,6 +68,31 @@ for (const theme of ['light', 'dark'] as const) {
       const heading = page.getByRole('heading', { name: 'Storage you add' })
       await heading.evaluate(element => element.scrollIntoView({ block: 'start' }))
       await shoot(page, `privacy-storage-${tag}`)
+    })
+
+    test(`site storage screens in ${theme} at ${width}`, async ({ page }) => {
+      const tag = `${theme}-${width}`
+      await control(page, 'reset')
+      await page.setViewportSize({ width, height })
+      await page.emulateMedia({ colorScheme: theme })
+      await shell(page)
+      await go(page, 'Storage')
+      await page.getByRole('button', { name: 'Add storage' }).click()
+      await field(page, 'Kind').selectOption({ label: 'Memory Files' })
+      await field(page, 'Name').fill('Family files')
+      await field(page, 'Encrypt files').uncheck()
+      await expect(page.getByRole('dialog')).toContainText('will be readable on this storage.')
+      await shoot(page, `site-add-${tag}`)
+      await page.getByRole('dialog').getByRole('button', { name: 'Cancel' }).click()
+
+      await addSite(page)
+      await expect(storageRow(page, SITE)).toContainText('Not signed in on this device')
+      await shoot(page, `site-signed-out-${tag}`)
+      await signIn(page)
+      await storageRow(page, SITE).getByRole('button', { name: 'More' }).click()
+      await page.getByRole('menu').getByRole('menuitem', { name: 'Make default' }).click()
+      await expect(storageRow(page, SITE)).toContainText('Up to date')
+      await shoot(page, `site-ready-${tag}`)
     })
   }
 }

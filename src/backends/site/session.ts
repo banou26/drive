@@ -11,13 +11,26 @@ import { timer } from './schedule'
 
 export type SiteStatus = 'ready' | 'signed-out' | 'unknown'
 
+/** Whether the person signed in to this service on this device before. Nothing else about the session is kept. */
+export type Seen = { get: () => boolean, set: () => void }
+
+export const createSeen = (seen = false): Seen => ({
+  get: () => seen,
+  set: () => {
+    seen = true
+  },
+})
+
 /**
  * One service's page, attached on first use and closed after `idleMs` with nothing in flight. While the session is
- * signed out every operation rejects `denied` at once and the frame is not touched, until `signIn` or a reattach finds
- * the person signed in again.
+ * signed out every operation rejects `denied` at once and the frame is not touched, until `signIn` finds the person
+ * signed in again. A session starts signed out on a device that never signed in, so only `signIn`, which follows a
+ * click, ever attaches the page there and asks to run code on it.
  */
 export type SiteSession = Pick<Bridge, 'call' | 'read' | 'upload'> & {
   status: () => SiteStatus
+  /** Whether the person signed in there on this device before. */
+  seen: () => boolean
   subscribe: (listener: () => void) => () => void
   /** Waits for the window to show the person signed in, or to close, then asks the service again. */
   signIn: (window: SignInWindow) => Promise<boolean>
@@ -33,6 +46,8 @@ export type SiteSessionOptions = {
   mount: () => HTMLIFrameElement
   provider: SiteProvider
   config: Pick<SiteConfig, 'jar' | 'folder'>
+  /** Where "signed in on this device before" is remembered, in memory by default. */
+  seen?: Seen
   schedule?: Schedule
   idleMs?: number
   pollMs?: number
@@ -44,13 +59,15 @@ const signedOut = () => siteError('denied', 'Sign in to this storage again.')
 
 export const createSiteSession = (options: SiteSessionOptions): SiteSession => {
   const { frames, provider, config, schedule = timer, idleMs = 5 * 60_000, pollMs = 1_000 } = options
+  const seen = options.seen ?? createSeen()
   const listeners = new Set<() => void>()
-  let status: SiteStatus = 'unknown'
+  let status: SiteStatus = seen.get() ? 'unknown' : 'signed-out'
   let held: Promise<Held> | null = null
   let busy = 0
   let cancelIdle = () => {}
 
   const setStatus = (next: SiteStatus) => {
+    if (next === 'ready') seen.set()
     if (status === next) return
     status = next
     for (const listener of listeners) listener()
@@ -76,7 +93,11 @@ export const createSiteSession = (options: SiteSessionOptions): SiteSession => {
   }
 
   const attach = async (): Promise<Held> => {
-    const page = await frames.attach({ iframe: options.mount(), domains: provider.domains, jar: config.jar })
+    const iframe = options.mount()
+    const page = await frames.attach({ iframe, domains: provider.domains, jar: config.jar }).catch((error: unknown) => {
+      iframe.remove()
+      throw error
+    })
     try {
       if (!await page.allow(`Keep your Drive files in your ${provider.name} storage`)) {
         setStatus('signed-out')
@@ -169,6 +190,7 @@ export const createSiteSession = (options: SiteSessionOptions): SiteSession => {
     read,
     upload: (path, data, uploadOptions) => run(bridge => bridge.upload(path, data, uploadOptions)),
     status: () => status,
+    seen: seen.get,
     subscribe: listener => {
       listeners.add(listener)
       return () => {

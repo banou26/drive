@@ -1,5 +1,6 @@
 // A storage row says what the storage is and the one thing about it a person may need to act on, in a fixed order:
-// a folder to choose here, access to allow, a failure, copies still being made, then up to date.
+// a service this build lacks, a sign-in, a folder to choose here, access to allow, a failure, copies still being made,
+// then up to date.
 import type { StorageStatus } from '../../../src/app/storage'
 import type { BackendEntry, StorageSettings } from '../../../src/domain/types'
 import type { BackendProgress } from '../../../src/transfer/reconcile'
@@ -14,6 +15,9 @@ const s3: BackendEntry = {
 }
 const dav: BackendEntry = { id: 'dav', kind: 'webdav', name: 'Dav', url: 'https://dav.example.com/', auth: null, encrypted: false, mirror: true }
 const disk: BackendEntry = { id: 'disk', kind: 'local', name: 'Disk', encrypted: true, mirror: false }
+const files: BackendEntry = { id: 'files', kind: 'site', name: 'Files', provider: 'memory', jar: 'persistent', folder: 'Drive', encrypted: true, mirror: false }
+const plainFiles: BackendEntry = { ...files, encrypted: false, mirror: true }
+const filesFirst: StorageSettings = { primary: 'files', fknMirror: false }
 
 const fknFirst: StorageSettings = { primary: 'fkn', fknMirror: false }
 const progress = (present: number, wanted: number, change: Partial<BackendProgress> = {}): BackendProgress =>
@@ -35,6 +39,21 @@ describe('describeStorage', () => {
     ['a folder waiting for access', disk, fknFirst, undefined, 'needs-permission', 'Disk', 'Folder on this device · Encrypted', null, 'Allow access'],
   ] as const)('%s', ([, entry, settings, reconcile, status, name, details, state, action]) => {
     expect(describeStorage(entry, settings, reconcile, status as StorageStatus)).toEqual({ name, details, state, action })
+  })
+})
+
+describe('a site storage', () => {
+  test.for([
+    ['a service this build does not know, before its sign-in', files, filesFirst, progress(0, 2, { error: 'denied' }), 'no-service', undefined, 'Files', 'Another service · Default · Encrypted', 'This service is not available in this version.', null],
+    ['never signed in on this device', files, fknFirst, undefined, 'needs-sign-in', 'Memory Files', 'Files', 'Memory Files · Encrypted', 'Not signed in on this device', 'Sign in'],
+    ['never signed in, before its error', files, filesFirst, progress(0, 2, { error: 'denied' }), 'needs-sign-in', 'Memory Files', 'Files', 'Memory Files · Default · Encrypted', 'Not signed in on this device', 'Sign in'],
+    ['signed out since it was signed in', plainFiles, fknFirst, progress(1, 2, { error: 'denied' }), 'signed-out', 'Memory Files', 'Files', 'Memory Files · Keeps a copy · Not encrypted', 'Signed out', 'Sign in again'],
+    ['ready, failing', plainFiles, fknFirst, progress(1, 2, { error: 'unavailable' }), 'ready', 'Memory Files', 'Files', 'Memory Files · Keeps a copy · Not encrypted', 'Cannot be reached.', null],
+    ['ready, behind', files, filesFirst, progress(1, 2), 'ready', 'Memory Files', 'Files', 'Memory Files · Default · Encrypted', '1 of 2 files', null],
+    ['ready, complete', files, filesFirst, progress(2, 2), 'ready', 'Memory Files', 'Files', 'Memory Files · Default · Encrypted', 'Up to date', null],
+    ['ready, not a target', files, fknFirst, undefined, 'ready', 'Memory Files', 'Files', 'Memory Files · Encrypted', null, null],
+  ] as const)('%s', ([, entry, settings, reconcile, status, service, name, details, state, action]) => {
+    expect(describeStorage(entry, settings, reconcile, status as StorageStatus, false, service)).toEqual({ name, details, state, action })
   })
 })
 

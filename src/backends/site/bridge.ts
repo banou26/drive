@@ -31,7 +31,10 @@ export type Bridge = {
   close: () => void
 }
 
-/** `timeoutMs` is how long any message waits for its answer, 60 s by default; `pingMs` the same for a `ping`, 2 s. */
+/**
+ * `timeoutMs` is how long any message waits for its answer, 60 s by default, and a `write` one second more per 16 KiB it
+ * carries; `pingMs` the same for a `ping`, 2 s.
+ */
 export type BridgeOptions = {
   page: AttachedPage
   provider: SiteProvider
@@ -40,6 +43,8 @@ export type BridgeOptions = {
   timeoutMs?: number
   pingMs?: number
 }
+
+const writeDeadline = (base: number, data: Uint8Array) => base + Math.ceil(data.byteLength / 16_384) * 1_000
 
 const AGENT_SHAPE = /^(\(|async\s*\(|async\s+function\b|function\b|(async\s+)?[A-Za-z_$][\w$]*\s*=>)/
 
@@ -214,7 +219,11 @@ export const createBridge = (options: BridgeOptions): Bridge => {
   return {
     call: (op, args) => retried(target => request(target, { id: nextId++, op, args })) as never,
     read,
-    upload: createUpload({ retried, request: (target, op, args, transfer) => request(target, { id: nextId++, op, args }, transfer) }),
+    upload: createUpload({
+      retried,
+      request: (target, op, args, transfer) =>
+        request(target, { id: nextId++, op, args }, transfer, op === 'write' ? writeDeadline(timeoutMs, args[2] as Uint8Array) : timeoutMs),
+    }),
     close: () => {
       closed = true
       stopDocuments()

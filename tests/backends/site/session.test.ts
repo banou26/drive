@@ -156,7 +156,7 @@ describe('a lost attachment', () => {
 })
 
 test('an iframe element answered twice by mount is refused on the second attach', async () => {
-  const iframe = {} as HTMLIFrameElement
+  const iframe = { remove: () => {} } as HTMLIFrameElement
   const rig = siteRig({ session: { mount: () => iframe } })
   await rig.store.put('a.txt', new Blob(['a']))
   rig.timers.fire(IDLE)

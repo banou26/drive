@@ -30,9 +30,13 @@ if (fake) {
   check(text.includes('__driveApp'), 'the test hook __driveApp is missing')
   check(!html.includes(brokerFrameScript), 'the broker frame script is inlined')
   check(!headers.includes('sha256-'), 'the policy allows an inline script hash')
+  check(text.includes('Memory Files'), 'the memory provider is missing')
+  check(text.includes('/__site/'), 'the fake service path /__site/ is missing')
 } else {
   check(!text.includes('__driveFake'), 'the fake marker __driveFake is present')
   check(!text.includes('__driveApp'), 'the test hook __driveApp is present')
+  check(!text.includes('Memory Files'), 'the memory provider is present')
+  check(!text.includes('/__site/'), 'the fake service path /__site/ is present')
   check(html.includes(brokerFrameScript), 'the broker frame script is not inlined')
   check(headers.includes(hash), 'the policy does not allow the broker frame script hash')
   check(directives.includes('connect-src \'self\' https:'), 'the policy does not have connect-src \'self\' https:')

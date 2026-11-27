@@ -1,4 +1,5 @@
 import type { App } from '../../src/app/app'
+import type { SiteProvider } from '../../src/backends/site/agent'
 import type { Op } from '../../src/domain/ops'
 import type { Platform, PlatformErrorCode } from '../../src/platform/port'
 import type { FakeDeviceState, Member } from './platform'
@@ -11,6 +12,7 @@ import { kindOf, SNIFF_BYTES } from '../../src/domain/sniff'
 import { FKN_BACKEND, isFile, PACK_MIME } from '../../src/domain/types'
 import { encodeSegment } from '../../src/library/codec'
 import { openMedia } from '../../src/transfer/media'
+import { browserMemoryProvider, createBrowserFrames } from './frames-browser'
 import { createFakePlatform } from './platform'
 import { createFakeServer, sealedSize } from './server'
 
@@ -174,6 +176,9 @@ const openDb = (): Promise<IDBDatabase> => {
 
 const store = (db: IDBDatabase, mode: IDBTransactionMode) => db.transaction('state', mode).objectStore('state')
 
+/** The services the test build knows: the memory service, which `tests/e2e/server.mjs` serves under `/__site/`. */
+export const PROVIDERS: ReadonlyMap<string, SiteProvider> = new Map([['memory', browserMemoryProvider()]])
+
 export const createBrowserPlatform = async (): Promise<Platform> => {
   const db = await openDb()
   const serverState = await request<FakeServerState | undefined>(store(db, 'readonly').get('server'))
@@ -184,7 +189,9 @@ export const createBrowserPlatform = async (): Promise<Platform> => {
       await request(store(db, 'readwrite').put(state, 'server'))
     },
   })
+  const sites = createBrowserFrames()
   const device = createFakePlatform(server, {
+    frames: sites.frames,
     account: deviceState ? deviceState.account : DEFAULT_ACCOUNT,
     lastAccount: deviceState?.lastAccount,
     locked: deviceState?.locked,
@@ -200,6 +207,7 @@ export const createBrowserPlatform = async (): Promise<Platform> => {
   }
   Object.assign(globalThis, {
     __driveFake: {
+      ...sites.controls,
       signIn: device.signIn,
       signOut: device.signOut,
       switchAccount: device.switchAccount,

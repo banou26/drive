@@ -18,17 +18,23 @@ export type StorageForm = {
   username: string
   password: string
   token: string
+  provider: string
+  folder: string
+  native: boolean
   encrypted: boolean
   mirror: boolean
 }
 
-export type FormField = Exclude<keyof StorageForm, 'kind' | 'pathStyle' | 'signIn' | 'encrypted' | 'mirror'>
+export type FormField = Exclude<keyof StorageForm, 'kind' | 'pathStyle' | 'signIn' | 'provider' | 'native' | 'encrypted' | 'mirror'>
 
 export type Checked = { config: BackendConfig } | { field: FormField, message: string }
 
-export const emptyForm = (kind: StorageForm['kind']): StorageForm => ({
+export const SITE_FOLDER = 'FKN Drive'
+
+export const emptyForm = (kind: StorageForm['kind'], provider = ''): StorageForm => ({
   kind, name: '', endpoint: '', region: '', bucket: '', accessKeyId: '', secretAccessKey: '', prefix: '', pathStyle: false,
-  url: '', signIn: 'none', username: '', password: '', token: '', encrypted: true, mirror: false,
+  url: '', signIn: 'none', username: '', password: '', token: '', provider, folder: SITE_FOLDER, native: false, encrypted: true,
+  mirror: false,
 })
 
 export const formOf = (entry: BackendEntry): StorageForm => {
@@ -37,7 +43,8 @@ export const formOf = (entry: BackendEntry): StorageForm => {
     const { endpoint, region, bucket, accessKeyId, secretAccessKey, prefix, pathStyle } = entry
     return { ...form, endpoint, region, bucket, accessKeyId, secretAccessKey, prefix, pathStyle }
   }
-  if (entry.kind === 'local' || entry.kind === 'site') return form
+  if (entry.kind === 'local') return form
+  if (entry.kind === 'site') return { ...form, provider: entry.provider, folder: entry.folder, native: entry.jar === 'native' }
   const { auth } = entry
   if (auth === null) return { ...form, url: entry.url }
   if ('token' in auth) return { ...form, url: entry.url, signIn: 'token', token: auth.token }
@@ -104,11 +111,19 @@ const checkWebDav = (form: StorageForm, common: Common): Checked => {
   return { config: { kind: 'webdav', ...common, url: href.endsWith('/') ? href : `${href}/`, auth } }
 }
 
+const checkSite = (form: StorageForm, common: Common): Checked => {
+  const folder = form.folder.split('/').map(segment => segment.trim()).filter(Boolean).join('/')
+  const problem = required('folder', folder, 255, 'Enter a folder.')
+  if (problem) return problem
+  return { config: { kind: 'site', ...common, provider: form.provider, jar: form.native ? 'native' : 'persistent', folder } }
+}
+
 /** The config the form describes, or the first field that cannot be used and the line to show under it. */
 export const checkForm = (form: StorageForm): Checked => {
   const common = { name: form.name.trim(), encrypted: form.encrypted, mirror: form.mirror }
   const problem = required('name', common.name, 100, 'Enter a name.')
   if (problem) return problem
   if (form.kind === 'local') return { config: { kind: 'local', ...common } }
+  if (form.kind === 'site') return checkSite(form, common)
   return form.kind === 'webdav' ? checkWebDav(form, common) : checkS3(form, common)
 }

@@ -69,7 +69,7 @@ const listStyle = css`
   }
 `
 
-/** Whether this device can use each added storage, asked again when the storages change or `refresh` is called. */
+/** Whether this device can use each added storage, asked again when the storages or a site's session change, or on `refresh`. */
 const useStatuses = (backends: ReadonlyMap<string, BackendEntry>) => {
   const { storage } = useSession()
   const [statuses, setStatuses] = useState<ReadonlyMap<string, StorageStatus>>(new Map())
@@ -85,6 +85,13 @@ const useStatuses = (backends: ReadonlyMap<string, BackendEntry>) => {
       live = false
     }
   }, [storage, backends, turn])
+  useEffect(() => {
+    const again = () => setTurn(current => current + 1)
+    const stops = [...backends.values()].filter(entry => entry.kind === 'site').map(entry => storage.watch(entry.id, again))
+    return () => {
+      for (const stop of stops) stop()
+    }
+  }, [storage, backends])
   return { statuses, refresh: () => setTurn(current => current + 1) }
 }
 

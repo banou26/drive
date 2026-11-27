@@ -7,7 +7,7 @@ import { globalThemeCss } from './ui/theme'
 
 /** The page a share link opens. It reads one stored object and builds no account, session or library. */
 const startShare = async () => {
-  const platform = await loadPlatform()
+  const { platform } = await loadPlatform()
   const root = document.createElement('div')
   root.id = 'drive-root'
   document.body.appendChild(root)

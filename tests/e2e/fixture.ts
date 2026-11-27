@@ -16,12 +16,14 @@ type Options = {
 type Fixtures = { problems: string[] }
 
 // The browser logs every 4xx a fetch receives, and a storage server answers 404 to an existence check and 401 or 403 to
-// refused credentials, which the app reads as answers. Only those, and only from a host other than the app's own.
+// refused credentials, which the app reads as answers. Only those, and only from a host other than the app's own or from
+// the fake service the e2e server keeps under /__site/api/ on it, which answers 409 to a write at the wrong offset.
 const storageAnswer = (message: ConsoleMessage) => {
   const at = message.location().url
   const page = message.page()?.url() ?? ''
-  return /^Failed to load resource: the server responded with a status of 40[134] /.test(message.text())
-    && URL.canParse(at) && URL.canParse(page) && new URL(at).origin !== new URL(page).origin
+  return /^Failed to load resource: the server responded with a status of 40[1349] /.test(message.text())
+    && URL.canParse(at) && URL.canParse(page)
+    && (new URL(at).origin !== new URL(page).origin || new URL(at).pathname.startsWith('/__site/api/'))
 }
 
 export const test = base.extend<Options & Fixtures>({
@@ -82,6 +84,9 @@ type Fake = {
   seedSynthetic: (name: string, size: number, headHex: string, counted?: boolean) => Promise<void>
   openMedia: (name: string) => Promise<string>
   seedPhotos: (count: number, options: SeedPhotos) => Promise<void>
+  reloadSiteFrame: () => void
+  declineFrames: (on: boolean) => void
+  setExtension: (on: boolean) => void
 }
 
 /** Calls one of the fake's controls in the page. A control that answers a function answers `null` here. */

@@ -75,11 +75,13 @@ const StorageRow = ({ entry, status, onEdit, onStatus }: Props) => {
   const [anchor, setAnchor] = useState<HTMLElement | null>(null)
   const [note, setNote] = useState<string | null>(null)
   const [confirm, setConfirm] = useState<Confirm | null>(null)
+  const [signing, setSigning] = useState(false)
+  const { storage } = session
   const id = entry?.id ?? FKN_BACKEND
-  const lines = describeStorage(entry, view.storage, reconcile.backends.get(id), status, reconcile.running)
+  const service = entry?.kind === 'site' ? storage.services.find(each => each.id === entry.provider)?.name : undefined
+  const lines = describeStorage(entry, view.storage, reconcile.backends.get(id), status, reconcile.running, service)
   const primary = view.storage.primary === id
   const mirrored = entry ? entry.mirror : view.storage.fknMirror
-  const { storage } = session
 
   const run = (work: Promise<unknown>) => {
     setNote(null)
@@ -95,14 +97,27 @@ const StorageRow = ({ entry, status, onEdit, onStatus }: Props) => {
     }
   }
 
+  const signIn = () => {
+    const work = storage.signIn(id)
+    setNote(null)
+    setSigning(true)
+    void work.catch(() => false).then(done => {
+      setSigning(false)
+      if (!done) setNote('Sign-in did not finish.')
+      onStatus()
+    })
+  }
+
   const act = () => {
     if (lines.action === 'Choose folder') return void choose()
+    if (lines.action === 'Sign in' || lines.action === 'Sign in again') return signIn()
     run(storage.allow(id).then(onStatus))
   }
 
   const keep = (on: boolean) => run(entry ? storage.setMirror(id, on) : storage.setFknMirror(on))
 
   const test = (target: BackendEntry) => {
+    if (status === 'needs-sign-in' || status === 'signed-out') return setNote('Sign in first.')
     setNote(null)
     void storage.test(target).then(result => setNote(testLine(result)), (error: unknown) => setNote(messageOf(error)))
   }
@@ -123,7 +138,7 @@ const StorageRow = ({ entry, status, onEdit, onStatus }: Props) => {
         {lines.state || lines.action ? (
           <div css={lineStyle}>
             {lines.state ? <span>{lines.state}</span> : null}
-            {lines.action ? <Button onClick={act}>{lines.action}</Button> : null}
+            {lines.action ? <Button disabled={signing} onClick={act}>{signing ? 'Signing in' : lines.action}</Button> : null}
           </div>
         ) : null}
         {!entry && quota ? (

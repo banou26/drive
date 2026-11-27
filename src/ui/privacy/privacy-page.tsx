@@ -103,6 +103,22 @@ const PrivacyPage = () => {
           A folder on this device is reached through your browser's file access. The browser keeps the handle to it, and
           other devices choose a folder of their own.
         </p>
+        <h2>Storage in another service</h2>
+        <p>
+          If you add storage inside another service, Drive opens that service's own web app in a frame and stores your files
+          through it, in the session you signed in to there. Drive keeps no password or token for it. FKN asks you once per
+          service before Drive may run code on that service's pages.
+        </p>
+        <p>
+          The sign-in stays on this device. It is kept in FKN's cookie jar for sites opened inside FKN apps, which other FKN
+          apps on fkn.app use too, or in your own browser session when you choose that with the FKN extension. Each device
+          signs in for itself, and Drive remembers on a device only that you signed in there.
+        </p>
+        <p>
+          Without the extension, that service is reached through the FKN relay, so it sees a relay address and not yours, and
+          what you upload and download there counts toward your daily relay volume. Files there are encrypted in your
+          browser unless you turn encryption off for that storage.
+        </p>
         <h2>Share links</h2>
         <p>
           A share link holds the address of a file's encrypted bytes and, after the #, the key that opens them and the
