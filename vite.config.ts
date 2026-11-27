@@ -322,17 +322,20 @@ export default defineConfig(() => {
       outDir: 'build',
     },
     plugins: lazyPlugins(() => [
-      // the shim's dual exports map bundles buffer twice unless pinned to one build, and rolldown does not re-alias
-      {
-        name: 'drive-resolve-buffer-shim',
-        enforce: 'pre',
-        resolveId: id =>
-          (id === 'vite-plugin-node-polyfills/shims/buffer'
-            ? resolve(import.meta.dirname, 'node_modules/vite-plugin-node-polyfills/shims/buffer/dist/index.js')
-            : undefined),
-      },
-      // @fkn/lib imports buffer, events and stream as bare names; without these three the build stubs them out.
-      nodePolyfills({ include: ['buffer', 'events', 'stream'], protocolImports: false }),
+      // These shims are for the browser. In the test runner they would stand in for Node's own process and hide its env.
+      ...(process.env.VITEST ? [] : [
+        // the shim's dual exports map bundles buffer twice unless pinned to one build, and rolldown does not re-alias
+        {
+          name: 'drive-resolve-buffer-shim',
+          enforce: 'pre' as const,
+          resolveId: (id: string) =>
+            (id === 'vite-plugin-node-polyfills/shims/buffer'
+              ? resolve(import.meta.dirname, 'node_modules/vite-plugin-node-polyfills/shims/buffer/dist/index.js')
+              : undefined),
+        },
+        // @fkn/lib imports buffer, events and stream as bare names; without these three the build stubs them out.
+        nodePolyfills({ include: ['buffer', 'events', 'stream'], protocolImports: false }),
+      ]),
       noStubbedBuiltins(),
       brokerFrame(mock),
       serviceWorker(mock),
