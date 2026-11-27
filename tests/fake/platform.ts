@@ -15,6 +15,8 @@ export type FakeDeviceOptions = {
   lastAccount?: string | null
   locked?: boolean
   persist?: (state: FakeDeviceState) => Promise<void>
+  /** `tests/fake/frames.ts` in node; absent, every frame call rejects `unavailable`. */
+  frames?: Platform['frames']
 }
 
 const PART_BYTES = 16 * 1_048_576
@@ -51,6 +53,12 @@ const MESSAGES = {
 }
 
 const fail = (code: PlatformErrorCode, message: string) => platformError(code, message)
+
+const noFrames: Platform['frames'] = {
+  extension: () => false,
+  attach: () => Promise.reject(fail('unavailable', 'frames: not in this fake')),
+  window: () => Promise.reject(fail('unavailable', 'frames: not in this fake')),
+}
 
 const toBase64Url = (bytes: Uint8Array): string =>
   btoa(String.fromCharCode(...bytes)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '')
@@ -354,6 +362,7 @@ export const createFakePlatform = (server: FakeServer, options: FakeDeviceOption
           return globalThis.fetch(url, { headers: init.headers, signal: init.signal })
         }),
     },
+    frames: options.frames ?? noFrames,
   }
 
   return {

@@ -8,7 +8,7 @@ export type RowAction = 'Choose folder' | 'Allow access'
 
 export type RowLines = { name: string, details: string, state: string | null, action: RowAction | null }
 
-const KINDS: Record<BackendEntry['kind'], string> = { s3: 'S3', webdav: 'WebDAV', local: 'Folder on this device' }
+const KINDS: Record<BackendEntry['kind'], string> = { s3: 'S3', webdav: 'WebDAV', local: 'Folder on this device', site: 'Another service' }
 
 const ERRORS: Partial<Record<string, string>> = { denied: 'Access was refused.', unavailable: 'Cannot be reached.' }
 

@@ -166,10 +166,18 @@ export type WebDavConfig = {
 export type LocalConfig = { kind: 'local', name: string }
 
 /**
+ * Storage inside another service's own web app, reached through a page of that service attached in a frame. No
+ * credential is kept: the session lives in the frame's cookie jar on this device, so every device signs in itself.
+ * `jar` is which session the frame runs on: `persistent` is FKN's own jar, `native` the person's own browser session
+ * (it needs the FKN extension). `folder` is the folder inside the service that holds everything.
+ */
+export type SiteConfig = { kind: 'site', name: string, provider: string, jar: 'persistent' | 'native', folder: string }
+
+/**
  * Storage the person added. `encrypted: false` stores readable bytes under readable folder and file names.
  * `mirror` asks for a copy of every file here even when it is not the default storage.
  */
-export type BackendConfig = (S3Config | WebDavConfig | LocalConfig) & { encrypted: boolean, mirror: boolean }
+export type BackendConfig = (S3Config | WebDavConfig | LocalConfig | SiteConfig) & { encrypted: boolean, mirror: boolean }
 
 export type BackendEntry = BackendConfig & { id: Id }
 

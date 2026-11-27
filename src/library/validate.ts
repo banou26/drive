@@ -12,6 +12,7 @@ const STAMP = /^\d{15}[0-9a-z]{4}[A-Za-z0-9_-]{8,64}$/
 const TOKEN = /^[A-Za-z0-9_-]{8,64}$/
 const ID = /^[A-Za-z0-9_-]{1,64}$/
 const SHA256 = /^[0-9a-f]{64}$/
+const PROVIDER = /^[a-z0-9-]{1,32}$/
 const MAX_FRAMES = 500
 const MAX_SEQ = 99_999_999
 
@@ -82,6 +83,10 @@ const isCollection = (value: unknown) => isHttpUrl(value) && value.endsWith('/')
 const isPrefix = (value: unknown) =>
   typeof value === 'string' && value.length <= 1024 && !value.startsWith('/') && !value.endsWith('/')
 
+const isFolder = (value: unknown) =>
+  typeof value === 'string' && value.length >= 1 && value.length <= 255 && !value.startsWith('/') && !value.endsWith('/')
+  && !Array.from(value).some(char => char.charCodeAt(0) < 32 || char.charCodeAt(0) === 127)
+
 const isAuth = (value: unknown) =>
   value === null || (isFields(value) && (
     (hasExactly(value, ['username', 'password']) && isText(255)(value.username) && typeof value.password === 'string' && value.password.length <= 1024)
@@ -99,6 +104,10 @@ const KINDS: Record<string, { fields: string[], check: (value: Fields) => boolea
   },
   webdav: { fields: ['url', 'auth'], check: value => isCollection(value.url) && isAuth(value.auth) },
   local: { fields: [], check: () => true },
+  site: {
+    fields: ['provider', 'jar', 'folder'],
+    check: value => matches(PROVIDER)(value.provider) && (value.jar === 'persistent' || value.jar === 'native') && isFolder(value.folder),
+  },
 }
 
 const isConfig = (value: unknown) => {

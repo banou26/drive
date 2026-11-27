@@ -21,6 +21,7 @@ export const classify = (error: unknown): PlatformErrorCode => {
   if (message === 'Invalid path' || message.startsWith('storage: reserved path') || message === 'Object too large') return 'invalid'
   if (message === 'Object limit exceeded') return 'object-cap'
   if (code === 'too-many') return message.startsWith('storage: too many objects stored this hour') ? 'rate' : 'object-cap'
+  if (name === 'PermissionDeniedError' || name === 'LocatorDeniedError') return 'denied'
   if (SAME_CODES.has(code)) return code as PlatformErrorCode
   return 'unavailable'
 }

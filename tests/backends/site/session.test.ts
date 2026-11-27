@@ -1,0 +1,166 @@
+// A site session holds a page of another service on this tab. It must not keep that page while nothing needs it, must
+// never drop it under a running transfer, and once the person is signed out there it must stop touching the service at
+// all, so transfers wait for a sign-in instead of failing their way through every file.
+import { describe, expect, test } from 'vite-plus/test'
+
+import { readAll } from '../../../src/crypto/bytes'
+import { settle, siteRig, until } from './rig'
+
+const MIB = 1_048_576
+const IDLE = 5 * 60_000
+const DEADLINE = 60_000
+
+const bytes = (size: number) => Uint8Array.from({ length: size }, (_, index) => (index * 13) & 255)
+
+/** Holds every PUT of a chunk until `release` is called. */
+const holdWrites = (rig: ReturnType<typeof siteRig>) => {
+  let release = () => {}
+  const held = new Promise<void>(resolve => {
+    release = resolve
+  })
+  let reached = false
+  rig.service.state.onWrite = async () => {
+    reached = true
+    await held
+  }
+  return { release, reached: () => reached }
+}
+
+describe('attaching', () => {
+  test('nothing is attached before the first use, which attaches once and asks the service who is signed in', async () => {
+    const rig = siteRig()
+    expect(rig.fake.counts.attaches).toBe(0)
+    expect(rig.session.status()).toBe('unknown')
+    await rig.store.put('a.txt', new Blob(['a']))
+    expect(await rig.store.size('a.txt')).toBe(1)
+    expect([rig.fake.counts.attaches, rig.session.status()]).toEqual([1, 'ready'])
+  })
+
+  test('a declined permission rejects denied and attaches nothing further', async () => {
+    const rig = siteRig()
+    rig.fake.decline()
+    await expect(rig.store.size('a.txt')).rejects.toMatchObject({ code: 'denied' })
+    expect([rig.fake.open(), rig.fake.counts.evaluates, rig.session.status()]).toEqual([0, 0, 'signed-out'])
+    await expect(rig.store.size('a.txt')).rejects.toMatchObject({ code: 'denied' })
+    await expect(readAll(rig.store.read('a.txt', 0, 1))).rejects.toMatchObject({ code: 'denied' })
+    expect([rig.fake.counts.attaches, rig.fake.counts.evaluates]).toEqual([1, 0])
+  })
+})
+
+describe('the idle timer', () => {
+  test('closes the page after 5 minutes without work, and the next use attaches again', async () => {
+    const rig = siteRig()
+    await rig.store.put('a.txt', new Blob(['a']))
+    rig.timers.fire(IDLE - 1)
+    expect(rig.fake.open()).toBe(1)
+    rig.timers.fire(IDLE)
+    expect(await until(() => rig.fake.open() === 0)).toBe(true)
+    expect(await rig.store.size('a.txt')).toBe(1)
+    expect([rig.fake.counts.attaches, rig.fake.open()]).toEqual([2, 1])
+  })
+
+  test('never closes the page while an operation runs, and starts over once it ends', async () => {
+    const rig = siteRig()
+    await rig.store.put('a.txt', new Blob(['a']))
+    const hold = holdWrites(rig)
+    const writing = rig.store.put('b.bin', new Blob([bytes(MIB)]))
+    expect(await until(hold.reached)).toBe(true)
+    rig.timers.fire(IDLE)
+    await until(() => rig.fake.open() === 0, 20)
+    expect(rig.fake.open()).toBe(1)
+    hold.release()
+    await writing
+    expect(rig.timers.live().map(timer => timer.ms)).toEqual([IDLE])
+    expect(rig.service.files()).toEqual(['Drive/a.txt', 'Drive/b.bin'])
+  })
+
+  test('a read holds the page until it ends', async () => {
+    const rig = siteRig()
+    await rig.store.put('c.bin', new Blob([bytes(3 * MIB)]))
+    const reader = rig.store.read('c.bin', 0, 3 * MIB).getReader()
+    await reader.read()
+    expect(rig.timers.live().filter(timer => timer.ms === IDLE)).toEqual([])
+    await reader.cancel()
+    expect(rig.timers.live().map(timer => timer.ms)).toEqual([IDLE])
+  })
+})
+
+describe('signing out', () => {
+  test('in the middle of an upload it rejects denied, leaves no file, and later calls touch nothing until a sign-in', async () => {
+    const rig = siteRig()
+    await rig.store.put('first.txt', new Blob(['first']))
+    rig.service.state.onWrite = count => {
+      if (count === 2) rig.fake.signOut()
+    }
+    await expect(rig.store.put('big.bin', new Blob([bytes(20 * MIB)]))).rejects.toMatchObject({ code: 'denied' })
+    expect(rig.service.files()).toEqual(['Drive/first.txt'])
+    expect(rig.session.status()).toBe('signed-out')
+
+    const before = [rig.fake.counts.evaluates, rig.service.state.fetches]
+    await expect(rig.store.size('first.txt')).rejects.toMatchObject({ code: 'denied' })
+    await expect(rig.store.put('later.txt', new Blob(['later']))).rejects.toMatchObject({ code: 'denied' })
+    await expect(readAll(rig.store.read('first.txt', 0, 5))).rejects.toMatchObject({ code: 'denied' })
+    await expect(rig.store.list('')).rejects.toMatchObject({ code: 'denied' })
+    expect([rig.fake.counts.evaluates, rig.service.state.fetches]).toEqual(before)
+
+    const window = await rig.fake.frames.window({ url: 'https://files.example.test/sign-in', domains: [], jar: 'persistent' })
+    let changes = 0
+    rig.session.subscribe(() => void changes++)
+    const signing = rig.session.signIn(window)
+    expect(await until(() => rig.timers.live().some(timer => timer.ms === 1_000))).toBe(true)
+    rig.fake.signIn()
+    rig.timers.fire(1_000)
+    expect(await signing).toBe(true)
+    expect(rig.session.status()).toBe('ready')
+    expect(changes).toBe(2)
+    await rig.store.put('later.txt', new Blob(['later']))
+    expect(new TextDecoder().decode(await readAll(rig.store.read('later.txt', 0, 5)))).toBe('later')
+  })
+
+  test('a sign-in window closed while still signed out leaves the session signed out', async () => {
+    const rig = siteRig()
+    rig.fake.signOut()
+    await expect(rig.store.size('a.txt')).rejects.toMatchObject({ code: 'denied' })
+    expect(rig.session.status()).toBe('signed-out')
+    const window = await rig.fake.frames.window({ url: 'https://files.example.test/sign-in', domains: [], jar: 'persistent' })
+    const signing = rig.session.signIn(window)
+    await window.close()
+    expect(await signing).toBe(false)
+    expect(rig.session.status()).toBe('signed-out')
+  })
+})
+
+describe('a lost attachment', () => {
+  test('one that died silently rejects unavailable after the deadline, and the next use attaches a fresh page', async () => {
+    const rig = siteRig()
+    await rig.store.put('a.txt', new Blob(['a']))
+    rig.fake.die()
+    const { error } = await settle(rig.store.size('a.txt'), rig.timers, DEADLINE, 1)
+    expect(error).toMatchObject({ code: 'unavailable' })
+    expect([rig.fake.counts.attaches, rig.fake.open()]).toEqual([1, 0])
+    expect(await rig.store.size('a.txt')).toBe(1)
+    expect([rig.fake.counts.attaches, rig.fake.open()]).toEqual([2, 1])
+  })
+
+  test('a service that never answers rejects unavailable after two deadlines, and the page is attached again after', async () => {
+    const rig = siteRig()
+    await rig.store.put('a.txt', new Blob(['a']))
+    rig.service.state.stall = request => new URL(request.url).pathname === '/api/children'
+    const { error } = await settle(rig.store.size('a.txt'), rig.timers, DEADLINE)
+    expect(error).toMatchObject({ code: 'unavailable' })
+    expect([rig.service.state.stalled, rig.fake.open()]).toEqual([2, 0])
+    rig.service.state.stall = null
+    expect(await rig.store.size('a.txt')).toBe(1)
+    expect(rig.fake.counts.attaches).toBe(2)
+  })
+})
+
+test('an iframe element answered twice by mount is refused on the second attach', async () => {
+  const iframe = {} as HTMLIFrameElement
+  const rig = siteRig({ session: { mount: () => iframe } })
+  await rig.store.put('a.txt', new Blob(['a']))
+  rig.timers.fire(IDLE)
+  expect(await until(() => rig.fake.open() === 0)).toBe(true)
+  await expect(rig.store.size('a.txt')).rejects.toMatchObject({ code: 'unavailable', message: expect.stringContaining('already attached') })
+  expect(rig.fake.counts.attaches).toBe(1)
+})

@@ -69,6 +69,8 @@ const VALID: Op[] = [
   { s: S, e: 'share', id: 's2', g: 'info', v: { kind: 'album', target: 'a1', name: 'A', madeAt: 0, count: 0, manifest: { locator: LOCATOR, key: KEY }, pack: null, exposed: [] } },
   { s: S, e: 'share', id: 's1', g: 'ending', v: true },
   { s: S, e: 'share', id: 's1', g: 'dead', v: true },
+  { s: S, e: 'backend', id: 'b6', g: 'config', v: { kind: 'site', name: 'Files', provider: 'memory-2', jar: 'persistent', folder: 'Apps/Drive', encrypted: true, mirror: false } },
+  { s: S, e: 'backend', id: 'b7', g: 'config', v: { kind: 'site', name: 'Files', provider: 'm', jar: 'native', folder: 'd'.repeat(255), encrypted: false, mirror: true } },
 ]
 
 const op = (fields: Record<string, unknown>) => fields as unknown as Op
@@ -101,6 +103,7 @@ const media = VALID[23] as Record<string, unknown>
 const thumbs = VALID[25] as Record<string, unknown>
 const album = VALID[28] as Record<string, unknown>
 const share = VALID[35] as Record<string, unknown>
+const site = VALID.at(-2) as Record<string, unknown>
 const withValue = (from: Record<string, unknown>, fields: Record<string, unknown>) => op({ ...from, v: { ...(from.v as object), ...fields } })
 const grid = (fields: Record<string, unknown>) => withValue(thumbs, { grid: { pack: 'p1', offset: 0, length: 9, ...fields } })
 const withConfig = (fields: Record<string, unknown>, from = s3) => op({ ...from, v: { ...(from.v as object), ...fields } })
@@ -168,6 +171,18 @@ const badOps: [string, Op][] = [
   ['a WebDAV auth with an empty token', withConfig({ auth: { token: '' } }, dav)],
   ['a WebDAV auth that is a string', withConfig({ auth: 'Basic abc' }, dav)],
   ['an S3 field on a WebDAV config', withConfig({ bucket: 'b' }, dav)],
+  ['a site provider with upper case', withConfig({ provider: 'Memory' }, site)],
+  ['a site provider of 33 characters', withConfig({ provider: 'p'.repeat(33) }, site)],
+  ['an empty site provider', withConfig({ provider: '' }, site)],
+  ['a site jar that is not one of the two', withConfig({ jar: 'ephemeral' }, site)],
+  ['an empty site folder', withConfig({ folder: '' }, site)],
+  ['a site folder of 256 characters', withConfig({ folder: 'd'.repeat(256) }, site)],
+  ['a site folder with a leading slash', withConfig({ folder: '/Drive' }, site)],
+  ['a site folder with a trailing slash', withConfig({ folder: 'Drive/' }, site)],
+  ['a site folder with a control character', withConfig({ folder: 'Dri\nve' }, site)],
+  ['a site folder with a delete character', withConfig({ folder: 'Dri\u007fve' }, site)],
+  ['a site config with a url', withConfig({ url: 'https://x/' }, site)],
+  ['a site config without its folder', op({ ...site, v: { kind: 'site', name: 'Files', provider: 'memory', jar: 'persistent', encrypted: true, mirror: false } })],
   ['a local config with a url', op({ s: S, e: 'backend', id: 'b5', g: 'config', v: { kind: 'local', name: 'Disk', encrypted: false, mirror: false, url: 'https://x/' } })],
   ['settings under another id', op({ ...settings, id: 'other' })],
   ['settings with an unknown key', op({ ...settings, v: { primary: 'fkn', fknMirror: false, extra: 1 } })],

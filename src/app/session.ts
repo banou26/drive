@@ -82,6 +82,8 @@ export type SessionOptions = {
   media: MediaTools
   /** The local folders chosen on this device, in memory by default. */
   handles?: (libraryId: string) => LocalHandles
+  /** A NEW iframe, already in the document, on every call, for a site storage to attach its service's page to. Without it such a storage cannot be reached. */
+  mount?: () => HTMLIFrameElement
   /** Milliseconds from the first ready sync to the first collection, 60 s by default. */
   collectDelay?: number
   /** How a download reaches the disk; the service worker route by default. */
@@ -156,7 +158,8 @@ export const createSession = (options: SessionOptions): Session => {
   const { platform, now } = options
   const library = createLibrary({ files: platform.files, now, channel: options.channel, locks: options.locks })
   const handles = deferredHandles(whenKnown(library, options.handles ?? createMemoryLocalHandles))
-  const registry = createBackends({ objects: platform.objects, relay: platform.relay, handles })
+  const sites = options.mount ? { frames: platform.frames, mount: options.mount } : undefined
+  const registry = createBackends({ objects: platform.objects, relay: platform.relay, handles, sites })
   const backends = () => registry.for(library.view())
   const health = createHealth(now)
   const quota = createQuota(platform.files)
@@ -177,7 +180,7 @@ export const createSession = (options: SessionOptions): Session => {
   })
   const parts: DownloadParts = { library, backends, save: options.save, health }
   const reconciler = createReconciler({ parts, locks: options.locks, now, health })
-  const storage = createStorage(parts, { relay: platform.relay, handles, changed: reconciler.kick })
+  const storage = createStorage(parts, { relay: platform.relay, handles, sites, site: registry.site, changed: reconciler.kick })
   const actions = createActions(library, { now })
   const albums = createAlbums(library, { now })
   const thumbs = createPackReader({ parts, health })
@@ -244,6 +247,7 @@ export const createSession = (options: SessionOptions): Session => {
       packs.close()
       options.media.close()
       reconciler.close()
+      registry.close()
       library.close()
     },
   }

@@ -202,6 +202,17 @@ export default defineConfig(() => {
           },
         },
         {
+          files: ['src/backends/site/**'],
+          rules: {
+            'no-restricted-imports': restrictedImports([
+              {
+                group: ['*', '!./**', '!../*', '!../raw/*', '!../../domain/**', '!../../crypto/**', '!../../platform/port'],
+                message: 'src/backends/site imports only src/backends, src/domain, src/crypto and src/platform/port.',
+              },
+            ]),
+          },
+        },
+        {
           files: ['src/transfer/**'],
           rules: {
             'no-restricted-imports': restrictedImports([

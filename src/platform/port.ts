@@ -74,11 +74,35 @@ export type PutOptions = {
   onProgress?: (progress: { loaded: number, total: number }) => void
 }
 
+export type FrameJar = 'persistent' | 'native'
+
+/** A page of another site held in a frame, after `attachFrame`. Calls reject once the frame is gone. */
+export type AttachedPage = {
+  backend: 'cloud' | 'extension'
+  goto: (url: string, timeout?: number) => Promise<void>
+  /**
+   * Runs `run` in the page's own realm. A function is sent as its source, so it captures nothing; a string is run as an
+   * expression and is not called, and a promise it gives is awaited. `arg` and the result are cloned. It has 30 s to settle.
+   */
+  evaluate: <R, A = undefined>(run: ((arg: A) => R | Promise<R>) | string, arg?: A) => Promise<R>
+  /** Delivers a message to the page; `transfer` moves ports and buffers. */
+  post: (message: unknown, targetOrigin: string, transfer?: Transferable[]) => Promise<void>
+  onMessage: (listener: (event: { origin: string, data: unknown, ports: readonly MessagePort[] }) => void) => () => void
+  /** A new document arrived in the frame: whatever was installed in the old one is gone. */
+  onDocument: (listener: () => void) => () => void
+  /** Asks the person to let Drive run code on this site. `false` when they decline. */
+  allow: (reason: string) => Promise<boolean>
+  close: () => void
+}
+
+/** A window the person signs in to a site in. `has` reads whether an element exists, which asks nothing of them. */
+export type SignInWindow = { closed: Promise<void>, close: () => Promise<void>, has: (selector: string) => Promise<boolean> }
+
 /**
  * The whole of what Drive asks of FKN, one member per `@fkn/lib` call, with no behaviour of its own.
  * `files` is `cloud.fs`: path-addressed, sealed under the account key, last writer wins, no compare-and-set.
  * `objects` is `storage.*`: one sealed object per put, addressed by url, opened by key, readable with no account.
- * `relay` is `cloud.fetch`.
+ * `relay` is `cloud.fetch`. `frames` is `attachFrame`.
  */
 export type Platform = {
   account: {
@@ -111,5 +135,13 @@ export type Platform = {
    */
   relay: {
     fetch: (url: string, init?: { headers?: Record<string, string>, signal?: AbortSignal }) => Promise<Response>
+  }
+  /** `attachFrame`: another site's page in a frame or a window of this page, on FKN's jar or the person's own session. */
+  frames: {
+    /** Whether the FKN extension is on this page, which `native` needs. */
+    extension: () => boolean
+    attach: (options: { iframe: HTMLIFrameElement, domains: string[], jar: FrameJar }) => Promise<AttachedPage>
+    /** Opens the window. Called first thing in a click handler, or the browser refuses it. */
+    window: (options: { url: string, domains: string[], jar: FrameJar }) => Promise<SignInWindow>
   }
 }

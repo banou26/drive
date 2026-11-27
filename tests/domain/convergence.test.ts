@@ -99,7 +99,9 @@ const storageDraft = (random: Random): Draft => {
   const id = pick(random, BACKEND_IDS)
   if (random() < 0.2) return { e: 'backend', id, g: 'dead', v: true }
   const name = `b${Math.floor(random() * 4)}`
-  return { e: 'backend', id, g: 'config', v: { kind: 'local', name, encrypted: random() < 0.5, mirror: random() < 0.5 } }
+  const common = { name, encrypted: random() < 0.5, mirror: random() < 0.5 }
+  if (random() < 0.5) return { e: 'backend', id, g: 'config', v: { kind: 'local', ...common } }
+  return { e: 'backend', id, g: 'config', v: { kind: 'site', ...common, provider: pick(random, ['memory', 'files']), jar: pick(random, ['persistent', 'native'] as const), folder: 'Drive' } }
 }
 
 const randomDraft = (random: Random): Draft => {

@@ -37,6 +37,8 @@ test('the scan sees the imports it checks', () => {
   expect(show(edges)).toContain('src/backends/fkn.ts -> ../domain/types')
   expect(show(edges)).toContain('src/backends/raw/s3.ts -> ../relay-read')
   expect(show(edges)).toContain('src/backends/raw/s3.ts -> ../../platform/port')
+  expect(show(edges)).toContain('src/backends/site/store.ts -> ../raw/probe')
+  expect(show(edges)).toContain('src/backends/site/session.ts -> ../../platform/port')
   expect(show(edges)).toContain('src/transfer/journal.ts -> ../backends/device-db')
   expect(show(edges)).toContain('src/ui/files/files-page.tsx -> ../../domain/types')
   expect(show(edges)).toContain('src/ui/files/pick.ts -> @banou/ponyfill')
@@ -87,6 +89,10 @@ test('src/site.ts imports nothing', () => {
 
 test('src/backends imports only src/backends, src/domain, src/crypto and src/platform/port', () => {
   expect(leaving('src/backends', ['src/backends', 'src/domain', 'src/crypto'], ['src/platform/port'])).toEqual([])
+})
+
+test('src/backends/site imports only src/backends, src/domain, src/crypto and src/platform/port', () => {
+  expect(leaving('src/backends/site', ['src/backends', 'src/domain', 'src/crypto'], ['src/platform/port'])).toEqual([])
 })
 
 test('outside src/platform, only src/backends/relay-read.ts calls the relay, and only src/backends/raw/http.ts fetches', () => {

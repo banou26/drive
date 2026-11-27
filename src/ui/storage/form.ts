@@ -37,7 +37,7 @@ export const formOf = (entry: BackendEntry): StorageForm => {
     const { endpoint, region, bucket, accessKeyId, secretAccessKey, prefix, pathStyle } = entry
     return { ...form, endpoint, region, bucket, accessKeyId, secretAccessKey, prefix, pathStyle }
   }
-  if (entry.kind === 'local') return form
+  if (entry.kind === 'local' || entry.kind === 'site') return form
   const { auth } = entry
   if (auth === null) return { ...form, url: entry.url }
   if ('token' in auth) return { ...form, url: entry.url, signIn: 'token', token: auth.token }

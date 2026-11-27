@@ -7,6 +7,7 @@ import {
   StorageNotFoundError,
 } from '@fkn/lib/cloud/fs'
 import { STORAGE_REFUSALS } from '@fkn/lib/contract'
+import { LOCATOR_DENIED, PERMISSION_DENIED } from '@fkn/lib/extension'
 import {
   ACCOUNT_CHANGED_MESSAGE,
   ACCOUNT_PIN_INVALID_MESSAGE,
@@ -56,6 +57,8 @@ const rows: [string, unknown, PlatformErrorCode][] = [
   ['objects tooManyThisHour', refusal('tooManyThisHour'), 'rate'],
   ['objects accountChanged', refusal('accountChanged'), 'account-changed'],
   ['objects unavailable', refusal('unavailable'), 'unavailable'],
+  ['a frame call the person did not allow', Object.assign(new Error('Permission denied: evaluation'), { name: PERMISSION_DENIED }), 'denied'],
+  ['a frame call the cloud gate refused', Object.assign(new Error('frame.evaluate: no Evaluation grant'), { name: LOCATOR_DENIED }), 'denied'],
   ['pin unsupported', new StorageAccountPinUnsupportedError(), 'unavailable'],
   ['pin invalid', new Error(ACCOUNT_PIN_INVALID_MESSAGE), 'unavailable'],
   ['api unreachable', new Error('storage: api unreachable'), 'unavailable'],

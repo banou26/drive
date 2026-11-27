@@ -1,5 +1,7 @@
-import type { Platform, StoredBlob } from './port'
+import type { Frame } from '@fkn/lib'
+import type { AttachedPage, Platform, StoredBlob } from './port'
 
+import { attachFrame, isExtensionExposed } from '@fkn/lib'
 import * as account from '@fkn/lib/account'
 import { fetch as cloudFetch } from '@fkn/lib/cloud/fetch'
 import * as cloudFs from '@fkn/lib/cloud/fs'
@@ -30,6 +32,27 @@ const translateBlob = (blob: storage.StoredBlob): StoredBlob => ({
   stream: () => translateStream(blob.stream()),
   arrayBuffer: () => translate(blob.arrayBuffer()),
   slice: (start, end) => translateBlob(blob.slice(start, end)),
+})
+
+const listening = (subscribe: (signal: AbortSignal) => void) => {
+  const stop = new AbortController()
+  subscribe(stop.signal)
+  return () => stop.abort()
+}
+
+const pageOf = (frame: Frame, iframe: HTMLIFrameElement): AttachedPage => ({
+  backend: frame.backend() === 'extension' ? 'extension' : 'cloud',
+  goto: (url, timeout) => translate(frame.goto(url, timeout === undefined ? undefined : { timeout })),
+  evaluate: <R, A>(run: ((arg: A) => R | Promise<R>) | string, arg?: A) => translate(frame.evaluate(run, arg)) as Promise<R>,
+  post: (message, targetOrigin, transfer = []) => translate(frame.postMessage(message, targetOrigin, transfer)),
+  onMessage: listener =>
+    listening(signal => frame.on('message', ({ origin, data, ports }) => listener({ origin, data, ports }), { signal })),
+  onDocument: listener => listening(signal => frame.on('document', () => listener(), { signal })),
+  allow: async reason => {
+    const grants = await translate(frame.requestPermissions([{ category: 'evaluation', reason }]))
+    return grants.length > 0 && grants.every(grant => grant.allow)
+  },
+  close: () => iframe.remove(),
 })
 
 export const createFknPlatform = (): Platform => ({
@@ -63,5 +86,17 @@ export const createFknPlatform = (): Platform => ({
   },
   relay: {
     fetch: (url, init = {}) => translate(cloudFetch(url, { method: 'GET', headers: init.headers, signal: init.signal })),
+  },
+  frames: {
+    extension: () => isExtensionExposed(),
+    attach: async ({ iframe, domains, jar }) => pageOf(await translate(attachFrame({ iframe, domains, cookies: jar })), iframe),
+    window: async ({ url, domains, jar }) => {
+      const frame = await translate(attachFrame({ window: { url }, domains, cookies: jar }))
+      return {
+        closed: frame.closed,
+        close: () => frame.close(),
+        has: selector => translate(frame.locator(selector).exists()),
+      }
+    },
   },
 })

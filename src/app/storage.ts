@@ -1,5 +1,7 @@
 import type { LocalHandles } from '../backends/local-handles'
 import type { TestResult } from '../backends/raw'
+import type { SiteDeps } from '../backends/registry'
+import type { SiteSession } from '../backends/site/session'
 import type { BackendConfig, BackendEntry, Content, Id, Replica } from '../domain/types'
 import type { Platform } from '../platform/port'
 import type { Parts } from '../transfer/purge'
@@ -15,7 +17,7 @@ import { liveContents, targetsOf } from '../transfer/policy'
 
 export type { TestResult }
 
-export type StorageStatus = 'ready' | 'needs-folder' | 'needs-permission'
+export type StorageStatus = 'ready' | 'needs-folder' | 'needs-permission' | 'needs-sign-in'
 
 /** The commands over added storage. Each is one commit unless said, and resolves once it is stored. */
 export type StorageCommands = {
@@ -37,7 +39,7 @@ export type StorageCommands = {
   evacuate: (id: string) => Promise<{ removed: number, kept: number }>
   /** Tries a storage before it is saved. `folder` stands in for a local storage's folder on this device. */
   test: (entry: BackendEntry, folder?: FileSystemDirectoryHandle) => Promise<TestResult>
-  /** Whether this device can use the storage: a local folder needs a folder chosen here and access to it. */
+  /** Whether this device can use the storage: a local folder needs a folder chosen here and access to it, a site a session. */
   status: (id: Id) => Promise<StorageStatus>
   linkFolder: (id: Id, handle: FileSystemDirectoryHandle) => Promise<void>
   /** Asks the person for access to the folder. Needs a user gesture. */
@@ -52,6 +54,9 @@ const refuse = (message: string, extra: object = {}) => Promise.reject(Object.as
 export const createStorage = (parts: Parts, deps: {
   relay: Platform['relay']
   handles: LocalHandles
+  sites?: SiteDeps
+  /** The session of a site backend on this tab. */
+  site?: (id: Id) => SiteSession | null
   /** Called when a folder becomes usable, so the copies it wants can be made. */
   changed?: () => void
   newId?: () => Id
@@ -128,7 +133,9 @@ export const createStorage = (parts: Parts, deps: {
       return testBackend(entry, { ...deps, handles })
     },
     status: async id => {
-      if (entryOf(id)?.kind !== 'local') return 'ready'
+      const kind = entryOf(id)?.kind
+      if (kind === 'site') return deps.site?.(id)?.status() === 'signed-out' ? 'needs-sign-in' : 'ready'
+      if (kind !== 'local') return 'ready'
       if (!await deps.handles.get(id)) return 'needs-folder'
       return await deps.handles.permission(id) === 'granted' ? 'ready' : 'needs-permission'
     },
