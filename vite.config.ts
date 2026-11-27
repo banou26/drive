@@ -71,32 +71,35 @@ const headers = (scriptHash: string | null, mock: boolean) => `/*
   Cache-Control: no-store
 `
 
-const PLAYER_ASSETS: Record<string, string> = {
-  'libav-worker.js': 'libav-wasm/build/worker.js',
-  'libav.wasm': 'libav-wasm/build/libav.wasm',
-  'libav-jspi.wasm': 'libav-wasm/build/libav-jspi.wasm',
+// libheif-js stays a separate file loaded at run time, its licence beside it, as LGPL-3.0 asks.
+const VENDOR_ASSETS: Record<string, string> = {
+  'player/libav-worker.js': 'libav-wasm/build/worker.js',
+  'player/libav.wasm': 'libav-wasm/build/libav.wasm',
+  'player/libav-jspi.wasm': 'libav-wasm/build/libav-jspi.wasm',
+  'heif/libheif.js': 'libheif-js/libheif-wasm/libheif-bundle.mjs',
+  'licenses/libheif.txt': 'libheif-js/libheif-wasm/LICENSE',
 }
 
-const playerFile = (name: string) => readFile(resolve('node_modules', PLAYER_ASSETS[name] ?? ''))
+const TYPES: Record<string, string> = { wasm: 'application/wasm', js: 'text/javascript', txt: 'text/plain; charset=utf-8' }
 
-/** libav's worker and both wasm builds under `/player/`, which the video player is told to load them from. */
-const playerAssets = (): Plugin => ({
-  name: 'drive-player-assets',
+const vendorFile = (name: string) => readFile(resolve('node_modules', VENDOR_ASSETS[name] ?? ''))
+
+/** Files copied as they are from packages: libav's worker and wasm under `/player/`, libheif under `/heif/`, and their licences. */
+const vendorAssets = (): Plugin => ({
+  name: 'drive-vendor-assets',
   configureServer: server => {
     server.middlewares.use((req, res, next) => {
-      const name = /^\/player\/([^/]+)$/.exec((req.url ?? '').split('?')[0] ?? '')?.[1]
-      if (!name || !(name in PLAYER_ASSETS)) return next()
-      playerFile(name).then(body => {
+      const name = (req.url ?? '').split('?')[0]?.slice(1) ?? ''
+      if (!Object.hasOwn(VENDOR_ASSETS, name)) return next()
+      vendorFile(name).then(body => {
         const reply = res as unknown as Reply
-        reply.setHeader('content-type', name.endsWith('.wasm') ? 'application/wasm' : 'text/javascript')
+        reply.setHeader('content-type', TYPES[name.split('.').pop() ?? ''] ?? 'application/octet-stream')
         reply.end(body)
       }, next)
     })
   },
   generateBundle: async function () {
-    for (const name of Object.keys(PLAYER_ASSETS)) {
-      this.emitFile({ type: 'asset', fileName: `player/${name}`, source: await playerFile(name) })
-    }
+    for (const name of Object.keys(VENDOR_ASSETS)) this.emitFile({ type: 'asset', fileName: name, source: await vendorFile(name) })
   },
 })
 
@@ -304,7 +307,7 @@ export default defineConfig(() => {
     plugins: lazyPlugins(() => [
       brokerFrame(mock),
       serviceWorker(mock),
-      playerAssets(),
+      vendorAssets(),
       preact({ jsxImportSource: '@emotion/react' }),
     ]),
     test: {

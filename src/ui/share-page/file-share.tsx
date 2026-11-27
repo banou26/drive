@@ -1,3 +1,4 @@
+import type { MediaTools } from '../../app/media'
 import type { ByteSource } from '../../backends/port'
 import type { ShareLink } from '../../domain/share-codec'
 import type { Platform } from '../../platform/port'
@@ -74,7 +75,7 @@ const LINES = {
 }
 
 /** One shared file, opened from the key in the link's fragment, which never leaves this page. */
-const FileShare = ({ objects, link }: { objects: Platform['objects'], link: ShareLink | null }) => {
+const FileShare = ({ objects, link, media }: { objects: Platform['objects'], link: ShareLink | null, media: MediaTools }) => {
   const [state, setState] = useState<State>(link ? 'loading' : 'invalid')
   const name = link?.name ?? 'Shared file'
 
@@ -112,6 +113,7 @@ const FileShare = ({ objects, link }: { objects: Platform['objects'], link: Shar
                 name={name}
                 size={state.size}
                 source={state}
+                media={media}
                 onDownload={() => save(state)}
                 onError={error => {
                   const failure = failureOf(error)

@@ -1,14 +1,17 @@
 // A content is shown inline only as a type its first bytes prove, so active content is never rendered, whatever its name says.
 import { describe, expect, test } from 'vite-plus/test'
 
-import { isText, isVideoContainer, kindOf, MAX_TEXT_BYTES, sniffInline } from '../../src/domain/sniff'
+import { isHeif, isText, isVideoContainer, kindOf, MAX_TEXT_BYTES, sniffInline } from '../../src/domain/sniff'
 
 const bytes = (...parts: Array<string | number[]>) =>
   Uint8Array.from(parts.flatMap(part => (typeof part === 'string' ? Array.from(part, char => char.charCodeAt(0)) : part)))
 
 const text = (value: string) => new TextEncoder().encode(value)
 
-const box = (brand: string) => bytes([0, 0, 0, 0x1c], 'ftyp', brand, [0, 0, 0, 0], brand, 'mif1')
+const box = (major: string, ...compatible: string[]) => {
+  const brands = compatible.length > 0 ? compatible : [major]
+  return bytes([0, 0, 0, 16 + brands.length * 4], 'ftyp', major, [0, 0, 0, 0], ...brands)
+}
 
 const transportStream = () => {
   const head = new Uint8Array(189)
@@ -28,8 +31,8 @@ describe('sniffInline', () => {
     ['gif87a', bytes('GIF87a', [1, 0, 1, 0]), 'image/gif'],
     ['gif89a', bytes('GIF89a', [1, 0, 1, 0]), 'image/gif'],
     ['webp', bytes('RIFF', [0x24, 0, 0, 0], 'WEBPVP8 '), 'image/webp'],
-    ['avif', box('avif'), 'image/avif'],
-    ['avis', box('avis'), 'image/avif'],
+    ['avif', box('avif', 'avif', 'mif1', 'miaf'), 'image/avif'],
+    ['avis', box('avis', 'avis', 'msf1'), 'image/avif'],
     ['mp3 with ID3', bytes('ID3', [4, 0, 0, 0, 0, 0, 0]), 'audio/mpeg'],
     ['mp3 frame', bytes([0xff, 0xfb, 0x90, 0x64, 0, 0]), 'audio/mpeg'],
     ['flac', bytes('fLaC', [0, 0, 0, 0x22]), 'audio/flac'],
@@ -77,6 +80,26 @@ describe('isVideoContainer', () => {
   })
 })
 
+const IPHONE = box('heic', 'mif1', 'MiPr', 'miaf', 'MiHB', 'heic')
+
+describe('isHeif', () => {
+  test.for([
+    ['an iPhone HEIC', IPHONE, true],
+    ...['heic', 'heix', 'hevc', 'hevx', 'heim', 'heis', 'mif1', 'msf1'].map(brand => [`major ${brand}`, box(brand), true] as const),
+    ['mif1 with heic compatible', box('mif1', 'mif1', 'heic'), true],
+    ['a video that lists mif1 as compatible', box('isom', 'isom', 'mp42', 'mif1'), false],
+    ['an unknown major with heic compatible', box('XYZW', 'heic'), false],
+    ['an AVIF that also says mif1', box('avif', 'avif', 'mif1', 'miaf'), false],
+    ['mif1 with avif compatible', box('mif1', 'mif1', 'avif'), false],
+    ['an MP4', box('isom', 'isom', 'iso2', 'avc1', 'mp41'), false],
+    ['a brand past the ftyp box', bytes([0, 0, 0, 16], 'ftypisom', [0, 0, 0, 0], 'heic'), false],
+    ['a PNG', bytes([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), false],
+    ['empty', new Uint8Array(), false],
+  ] as const)('%s: %s', ([, head, heif]) => {
+    expect(isHeif(head)).toBe(heif)
+  })
+})
+
 describe('isText', () => {
   test.for([
     ['notes.txt', text('hello'), true],
@@ -107,6 +130,20 @@ describe('kindOf', () => {
   test('the bytes decide: a PNG named page.html is image/png', () => {
     const png = bytes([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])
     expect(kindOf('page.html', 100, png)).toEqual({ kind: 'image', mime: 'image/png' })
+  })
+
+  test.for([
+    ['an iPhone HEIC', IPHONE, { kind: 'heif' }],
+    ['a mif1 file with heic compatible', box('mif1', 'mif1', 'heic'), { kind: 'heif' }],
+    ['an AVIF', box('avif', 'avif', 'mif1', 'miaf'), { kind: 'image', mime: 'image/avif' }],
+    ['an MP4', box('isom', 'isom', 'iso2', 'avc1', 'mp41'), { kind: 'video' }],
+  ] as const)('%s is %o', ([, head, kind]) => {
+    expect(kindOf('photo.heic', head.length, head)).toEqual(kind)
+  })
+
+  test('the bytes decide: a file named .heic that is not HEIF is not heif', () => {
+    expect(kindOf('photo.heic', 5, text('hello'))).toEqual({ kind: 'none' })
+    expect(kindOf('photo.HEIC', 100, bytes([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]))).toEqual({ kind: 'image', mime: 'image/png' })
   })
 
   test('audio, video, and a text file only up to 2 MiB', () => {

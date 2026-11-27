@@ -9,11 +9,13 @@ export type MediaTools = {
   hash: (file: Blob, signal?: AbortSignal) => Promise<string>
   describe: (file: Blob, modifiedAt: number, deviceZone: number, signal?: AbortSignal) => Promise<Media | null>
   thumb: (file: Blob, signal?: AbortSignal) => Promise<Thumb | null>
+  /** A HEIF picture decoded to a JPEG, `null` when it cannot be decoded. */
+  picture: (file: Blob, signal?: AbortSignal) => Promise<Blob | null>
   close: () => void
 }
 
 export type Request =
-  | { id: number, op: 'hash' | 'thumb', file: Blob }
+  | { id: number, op: 'hash' | 'thumb' | 'picture', file: Blob }
   | { id: number, op: 'describe', file: Blob, modifiedAt: number, deviceZone: number }
   | { id: number, op: 'cancel' }
 

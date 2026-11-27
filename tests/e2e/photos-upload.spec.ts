@@ -1,5 +1,5 @@
-// Uploading from Photos files each picture under Photos and its year, and places it in the timeline on the day it
-// was taken, which for a camera JPEG is its EXIF date and not the day it was uploaded.
+// Uploading from Photos files each picture straight in Photos, and places it in the timeline on the day it was
+// taken, which for a camera JPEG is its EXIF date and not the day it was uploaded.
 import type { Page } from '@playwright/test'
 
 import { readFileSync } from 'node:fs'
@@ -13,7 +13,7 @@ const CLIP = readFileSync(new URL('./media/clip.mkv', import.meta.url))
 const rail = (page: Page, label: string) =>
   page.getByRole('navigation', { name: 'Sections' }).getByRole('link', { name: label, exact: true }).click()
 
-test('photos uploaded from Photos land on the day they were taken, get thumbnails, and sit in Photos/<year>', async ({ page }) => {
+test('photos uploaded from Photos land on the day they were taken, get thumbnails, and sit flat in Photos', async ({ page }) => {
   await shell(page, '/photos')
   await uploadColours(page, [['camera.jpg', await exifJpeg(page), new Date('2026-01-02T03:04:05Z')]])
   expect(await drawn(page)).toEqual([
@@ -28,12 +28,8 @@ test('photos uploaded from Photos land on the day they were taken, get thumbnail
 
   await rail(page, 'Files')
   await row(page, 'Photos').dblclick()
-  await expect(row(page, '2025')).toBeVisible()
-  await expect(row(page, '2024')).toBeVisible()
-  await expect(row(page, '2023')).toBeVisible()
-  await row(page, '2026').dblclick()
-  await expect(row(page, 'camera.jpg')).toBeVisible()
-  await expect(page.getByRole('row')).toHaveCount(2)
+  for (const name of [RED.name, GREEN.name, BLUE.name, 'camera.jpg']) await expect(row(page, name)).toBeVisible()
+  await expect(page.getByRole('row')).toHaveCount(5)
 })
 
 test('the same photo uploaded again is already uploaded: no new tile and no new stored object', async ({ page }) => {

@@ -16,7 +16,7 @@ export const PICTURE = Uint8Array.from([0x52, 0x49, 0x46, 0x46, 9, 8, 7, 6, 0x57
 
 /** The media tools over the pure code, with a thumb that answers a small fixed picture, counting every call. */
 export const fakeMedia = (overrides: Partial<MediaTools> = {}) => {
-  const calls = { hash: 0, describe: 0, thumb: 0, close: 0 }
+  const calls = { hash: 0, describe: 0, thumb: 0, picture: 0, close: 0 }
   const tools: MediaTools = {
     hash: (file, signal) => {
       calls.hash++
@@ -29,6 +29,10 @@ export const fakeMedia = (overrides: Partial<MediaTools> = {}) => {
     thumb: async () => {
       calls.thumb++
       return { bytes: PICTURE.slice(), width: 4, height: 3, tint: '#102030' }
+    },
+    picture: async () => {
+      calls.picture++
+      return null
     },
     close: () => {
       calls.close++

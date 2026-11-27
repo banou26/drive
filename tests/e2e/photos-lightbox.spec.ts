@@ -45,7 +45,7 @@ test('the lightbox: dark, the timeline\'s order, Info, Show in folder, zoom held
   await expect(page.getByRole('dialog')).toHaveCount(0)
   await expect(page).toHaveURL(/\/files\/[^/?]+$/)
   await expect(row(page, 'camera.jpg')).toBeVisible()
-  await expect(page.getByRole('navigation', { name: 'Folder path' })).toHaveText(/^Files\s*Photos\s*2026$/)
+  await expect(page.getByRole('navigation', { name: 'Folder path' })).toHaveText(/^Files\s*Photos$/)
 
   await page.goBack()
   await expect(page).toHaveURL(/\/photos$/)

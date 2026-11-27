@@ -1,4 +1,5 @@
 import type { KeyboardEvent } from 'react'
+import type { MediaTools } from '../../app/media'
 import type { ShareManifest } from '../../domain/types'
 import type { Objects } from './objects'
 
@@ -16,6 +17,7 @@ import { openFile } from './objects'
 
 type Props = {
   objects: Objects
+  media: MediaTools
   manifest: ShareManifest
   /** The files it steps through, by index, in the order the list or grid shows them. */
   order: readonly number[]
@@ -27,7 +29,7 @@ type Props = {
 }
 
 /** One file of a link, read only, over the list it was opened from. */
-const LinkViewer = ({ objects, manifest, order, item, album, onShow, onClose }: Props) => {
+const LinkViewer = ({ objects, media, manifest, order, item, album, onShow, onClose }: Props) => {
   const ref = useRef<HTMLDialogElement>(null)
   const [info, setInfo] = useState(false)
   const file = manifest.files[item]
@@ -92,7 +94,7 @@ const LinkViewer = ({ objects, manifest, order, item, album, onShow, onClose }: 
             onClick={() => previous !== undefined && onShow(previous)}
           />
           <div>
-            <LinkFile key={item} objects={objects} file={file} onDownload={save} />
+            <LinkFile key={item} objects={objects} media={media} file={file} onDownload={save} />
           </div>
           <IconButton css={edgeStyle} icon={ChevronRight} label="Next" disabled={next === undefined} onClick={() => next !== undefined && onShow(next)} />
         </div>

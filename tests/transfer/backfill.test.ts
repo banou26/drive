@@ -44,6 +44,25 @@ describe('the backfill', () => {
     expect(rig.contentOf(id)?.thumbs).toBeDefined()
   })
 
+  test.for([
+    ['no declared type', '', 'p1.heic'],
+    ['a generic declared type', 'application/octet-stream', 'P1.HEIF'],
+  ] as const)('a file named .heic with %s gets its media and thumbs', async ([, mime, name]) => {
+    const rig = await setup()
+    const id = await addPhoto(rig.d, 'p1', png(320, 200), { mime, name })
+    await rig.run()
+    expect(rig.contentOf(id)?.media).toMatchObject({ kind: 'image', width: 320, height: 200 })
+    expect(rig.contentOf(id)?.thumbs).toBeDefined()
+  })
+
+  test('a file of no image type and no HEIC name is left alone', async () => {
+    const rig = await setup()
+    const id = await addPhoto(rig.d, 'p1', png(320, 200), { mime: '', name: 'p1.heic.txt' })
+    await rig.run()
+    expect(rig.contentOf(id)?.media).toBeUndefined()
+    expect(rig.media.calls.describe).toBe(0)
+  })
+
   test('a non-image is left alone', async () => {
     const rig = await setup()
     const id = await addPhoto(rig.d, 't1', new TextEncoder().encode('words'), { mime: 'text/plain' })

@@ -51,5 +51,18 @@ for (const name of ['libav-worker.js', 'libav.wasm', 'libav-jspi.wasm']) check(e
 const entry = /<script type="module"[^>]*src="\/(assets\/index-[\w-]+\.js)"/.exec(html)?.[1]
 check(entry !== undefined && !read(entry).includes('makeRemuxer'), 'the entry chunk carries the video player')
 
+// A string of libheif-js's own glue, kept by any bundling of it.
+const HEIF = 'Could not create HEIF context'
+const mediaWorker = files.find(file => /^media-worker-[\w-]+\.js$/.test(file.name))
+const carriers = files
+  .filter(file => /\.(?:js|html)$/.test(file.name) && readFileSync(join(file.parentPath, file.name), 'utf8').includes(HEIF))
+  .map(file => join(file.parentPath, file.name).slice(dir.length + 1))
+check(read('heif/libheif.js').includes(HEIF), 'heif/libheif.js is missing')
+check(entry !== undefined && !read(entry).includes(HEIF), 'the entry chunk carries the HEIF decoder')
+check(mediaWorker !== undefined && !read(join('assets', mediaWorker.name)).includes(HEIF), 'the media worker chunk carries the HEIF decoder')
+check(carriers.join() === 'heif/libheif.js', `the HEIF decoder is in ${carriers.join(', ')}`)
+check(!/\bhttps?:\/\/[^\s'"`)]*heif/i.test(text), 'a built file loads the HEIF decoder from another host')
+check(read('licenses/libheif.txt').includes('GNU LESSER GENERAL PUBLIC LICENSE'), 'licenses/libheif.txt is missing')
+
 for (const failure of failures) console.error(failure)
 process.exit(failures.length > 0 ? 1 : 0)

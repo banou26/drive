@@ -50,6 +50,8 @@ export type Session = {
   quota: QuotaStore
   actions: Actions
   albums: Albums
+  /** The session's media tools, closed with it. */
+  media: MediaTools
   /** The bytes of one small picture. */
   thumb: (slice: PackSlice, signal?: AbortSignal) => Promise<Uint8Array>
   download: { file: (id: Id) => Promise<void>, selection: (ids: readonly Id[]) => Promise<void> }
@@ -229,6 +231,7 @@ export const createSession = (options: SessionOptions): Session => {
     quota,
     actions,
     albums,
+    media: options.media,
     thumb: thumbs.read,
     download: { file: id => downloadFile(parts, id), selection: ids => downloadSelection(parts, ids) },
     open: id => {

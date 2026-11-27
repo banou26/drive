@@ -1,3 +1,4 @@
+import type { MediaTools } from '../../app/media'
 import type { ShareLink } from '../../domain/share-codec'
 import type { ShareManifest } from '../../domain/types'
 import type { Sort } from '../files/listing'
@@ -81,7 +82,7 @@ const failureOf = (error: unknown): State => {
 }
 
 /** A folder or album link: the list of files it was made with, opened from the key in the fragment. */
-const LinkShare = ({ objects, link }: { objects: Objects, link: ShareLink }) => {
+const LinkShare = ({ objects, link, media }: { objects: Objects, link: ShareLink, media: MediaTools }) => {
   const [state, setState] = useState<State>('loading')
   const [saved, setSaved] = useState<unknown>(() => history.state)
   const [sort, setSort] = useState<Sort>({ key: 'name', dir: 'asc' })
@@ -176,6 +177,7 @@ const LinkShare = ({ objects, link }: { objects: Objects, link: ShareLink }) => 
       {place.item !== null ? (
         <LinkViewer
           objects={objects}
+          media={media}
           manifest={loaded}
           order={order}
           item={place.item}

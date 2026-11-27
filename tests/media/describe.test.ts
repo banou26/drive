@@ -1,4 +1,6 @@
 // What the timeline knows of a file is decided here from its bytes, with the device's zone standing in where the file has none.
+import { readFileSync } from 'node:fs'
+
 import { describe as group, expect, test } from 'vite-plus/test'
 
 import { describe } from '../../src/media/describe'
@@ -9,6 +11,7 @@ const MODIFIED = Date.UTC(2023, 0, 2, 3, 4, 5)
 const blob = (bytes: Uint8Array | number[]) => new Blob([Uint8Array.from(bytes)])
 const decodes = (width: number, height: number) => async () => ({ width, height })
 const never = async () => null
+const fixture = (name: string) => readFileSync(new URL(`../e2e/media/${name}`, import.meta.url))
 
 group('describe', () => {
   test('a JPEG with a capture time and offset', async () => {
@@ -60,6 +63,17 @@ group('describe', () => {
     ['an empty file', new Uint8Array()],
   ] as const)('%s is not media', async ([, bytes]) => {
     expect(await describe(blob(bytes), MODIFIED, 0, decodes(1, 1))).toBe(null)
+  })
+
+  test('a HEIC photo takes its date and camera from its Exif item and its size from its container, with no decoder', async () => {
+    const harbour = { kind: 'image', takenAt: Date.UTC(2022, 4, 6, 5, 8, 9), zone: 120, width: 64, height: 48, camera: 'Apple iPhone 15' }
+    expect(await describe(blob(fixture('harbour.heic')), MODIFIED, 540, never)).toEqual(harbour)
+    expect(await describe(blob(fixture('harbour-turned.heic')), MODIFIED, 540, never)).toEqual({ ...harbour, width: 48, height: 64 })
+  })
+
+  test('a HEIC photo with no date is dated by its modified time', async () => {
+    const bytes = box('ftyp', Array.from('heic', char => char.charCodeAt(0)), be32(0))
+    expect(await describe(blob(bytes), MODIFIED, 0, never)).toEqual({ kind: 'image', takenAt: MODIFIED, width: 0, height: 0 })
   })
 
   test('a capture time before 1970 is kept, as a scan of an old print carries one', async () => {

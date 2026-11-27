@@ -20,27 +20,35 @@ export type Backfill = {
 }
 
 const MAX_UNDESCRIBED = 64 * 1_048_576
+// Browsers disagree on a HEIC file's declared type, and some give none, so its name stands in.
+const HEIF_NAME = /\.hei[cf]$/i
 
-const wanted = (content: Content) =>
+type Named = { modifiedAt: number, heif: boolean }
+
+const named = new WeakMap<LibraryView, Map<Id, Named>>()
+
+const namedOf = (view: LibraryView, contentId: Id): Named | undefined => {
+  let files = named.get(view)
+  if (!files) {
+    files = new Map()
+    for (const node of view.nodes.values()) {
+      if (!isFile(node)) continue
+      const seen = files.get(node.contentId)
+      files.set(node.contentId, { modifiedAt: seen?.modifiedAt ?? node.modifiedAt, heif: !!seen?.heif || HEIF_NAME.test(node.name) })
+    }
+    named.set(view, files)
+  }
+  return files.get(contentId)
+}
+
+const wanted = (view: LibraryView, content: Content) =>
   !isPack(content) && (content.media
     ? content.media.kind === 'image' && !content.thumbs
-    : content.mime.startsWith('image/') && content.size <= MAX_UNDESCRIBED)
-
-const modified = new WeakMap<LibraryView, Map<Id, number>>()
-
-const modifiedAtOf = (view: LibraryView, contentId: Id) => {
-  let times = modified.get(view)
-  if (!times) {
-    times = new Map()
-    for (const node of view.nodes.values()) if (isFile(node) && !times.has(node.contentId)) times.set(node.contentId, node.modifiedAt)
-    modified.set(view, times)
-  }
-  return times.get(contentId) ?? 0
-}
+    : (content.mime.startsWith('image/') || !!namedOf(view, content.id)?.heif) && content.size <= MAX_UNDESCRIBED)
 
 /**
  * One content at a time, under a lock so one context of the library does it: a live photo with no pictures gets them,
- * and an image stored with no media (at most 64 MiB) gets its media first. A content that fails is not tried again in
+ * and an image stored with no media (at most 64 MiB), or a file named `.heic` or `.heif`, gets its media first. A content that fails is not tried again in
  * this session, nor one already handed to the pack writer.
  */
 export const createBackfill = (options: {
@@ -65,7 +73,7 @@ export const createBackfill = (options: {
     const file = await new Response(source.read(0, source.size, abort.signal)).blob()
     let described = content.media
     if (!described) {
-      described = await media.describe(file, modifiedAtOf(library.view(), content.id), deviceZone(), abort.signal) ?? undefined
+      described = await media.describe(file, namedOf(library.view(), content.id)?.modifiedAt ?? 0, deviceZone(), abort.signal) ?? undefined
       if (!described || closed) return
       await library.commit([{ e: 'content', id: content.id, g: 'media', v: described }])
     }
@@ -77,7 +85,8 @@ export const createBackfill = (options: {
   const work = async () => {
     for (;;) {
       if (closed || library.status() !== 'ready') return
-      const next = liveContents(library.view()).find(content => !tried.has(content.id) && wanted(content))
+      const view = library.view()
+      const next = liveContents(view).find(content => !tried.has(content.id) && wanted(view, content))
       if (!next) return
       tried.add(next.id)
       await fill(next).catch(() => {})

@@ -24,7 +24,7 @@ const FileBody = ({ id, name, size, onDownload }: Props) => {
 
   if (source === null) return <Fallback line="Loading" delayed />
   if (source === 'failed') return <Fallback line="This file cannot be opened." onDownload={onDownload} />
-  return <Preview name={name} size={size} source={source} onDownload={onDownload} />
+  return <Preview name={name} size={size} source={source} media={session.media} onDownload={onDownload} />
 }
 
 export default FileBody

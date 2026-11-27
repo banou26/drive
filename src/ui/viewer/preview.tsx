@@ -1,4 +1,5 @@
 import type { ComponentType } from 'react'
+import type { MediaTools } from '../../app/media'
 import type { ByteSource } from '../../backends/port'
 import type { Media } from '../../transfer/media'
 
@@ -6,7 +7,7 @@ import { css } from '@emotion/react'
 import { File } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 
-import { kindOf, SNIFF_BYTES } from '../../domain/sniff'
+import { kindOf, sniffInline, SNIFF_BYTES } from '../../domain/sniff'
 import { openMedia } from '../../transfer/media'
 import { formatSize } from '../shared/format'
 import Fallback from './fallback'
@@ -50,11 +51,23 @@ const nameStyle = css`
 
 type Shown = { image: string } | { audio: string } | { text: string } | 'video' | 'none' | 'failed' | null
 
-type Props = { name: string, size: number, source: ByteSource, onDownload: () => void, onError?: (error: unknown) => void }
+type Props = {
+  name: string
+  size: number
+  source: ByteSource
+  /** Decodes what the browser cannot show itself. */
+  media: MediaTools
+  onDownload: () => void
+  onError?: (error: unknown) => void
+}
 
 type VideoProps = { source: ByteSource, onFail: () => void }
 
+const MAX_PICTURE = 100 * 1_048_576
+
 const bytesOf = async (stream: ReadableStream<Uint8Array>) => new Uint8Array(await new Response(stream).arrayBuffer())
+
+const sourceOf = (blob: Blob): ByteSource => ({ size: blob.size, read: (start, end) => blob.slice(start, end).stream() })
 
 const VideoSlot = ({ source, onFail }: VideoProps) => {
   const [Player, setPlayer] = useState<ComponentType<VideoProps> | null>(null)
@@ -75,7 +88,7 @@ const VideoSlot = ({ source, onFail }: VideoProps) => {
 }
 
 /** A file's content, shown by what its first bytes are and never by its name or declared type alone. */
-const Preview = ({ name, size, source, onDownload, onError }: Props) => {
+const Preview = ({ name, size, source, media: tools, onDownload, onError }: Props) => {
   const [shown, setShown] = useState<Shown>(null)
   const reported = useRef(onError)
   useEffect(() => {
@@ -85,6 +98,7 @@ const Preview = ({ name, size, source, onDownload, onError }: Props) => {
   useEffect(() => {
     let live = true
     let media: Media | null = null
+    const abort = new AbortController()
     void (async () => {
       try {
         const kind = kindOf(name, size, await bytesOf(source.read(0, Math.min(SNIFF_BYTES, source.size))))
@@ -92,6 +106,18 @@ const Preview = ({ name, size, source, onDownload, onError }: Props) => {
           media = await openMedia(source, kind.mime)
           if (!live) return media.close()
           setShown(kind.kind === 'image' ? { image: media.url } : { audio: media.url })
+        } else if (kind.kind === 'heif' && source.size > MAX_PICTURE) {
+          if (live) setShown('none')
+        } else if (kind.kind === 'heif') {
+          const picture = await tools.picture(await new Response(source.read(0, source.size)).blob(), abort.signal)
+          const mime = picture && sniffInline(new Uint8Array(await picture.slice(0, 64).arrayBuffer()))
+          if (!picture || !mime) {
+            if (live) setShown('failed')
+            return
+          }
+          media = await openMedia(sourceOf(picture), mime)
+          if (!live) return media.close()
+          setShown({ image: media.url })
         } else if (kind.kind === 'text') {
           const text = new TextDecoder().decode(await bytesOf(source.read(0, source.size)))
           if (live) setShown({ text })
@@ -106,9 +132,10 @@ const Preview = ({ name, size, source, onDownload, onError }: Props) => {
     })()
     return () => {
       live = false
+      abort.abort()
       media?.close()
     }
-  }, [name, size, source])
+  }, [name, size, source, tools])
 
   const fail = () => setShown('failed')
 

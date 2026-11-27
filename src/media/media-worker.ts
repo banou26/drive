@@ -3,7 +3,7 @@ import type { Reply, Request } from './tools'
 
 import { describe } from './describe'
 import { hashFile } from './sha256'
-import { makeThumb } from './thumb'
+import { makePicture, makeThumb } from './thumb'
 
 const running = new Map<number, AbortController>()
 
@@ -17,6 +17,7 @@ const decode: Decode = async file => {
 const work = (request: Exclude<Request, { op: 'cancel' }>, signal: AbortSignal): Promise<unknown> => {
   if (request.op === 'hash') return hashFile(request.file, signal)
   if (request.op === 'describe') return describe(request.file, request.modifiedAt, request.deviceZone, decode)
+  if (request.op === 'picture') return makePicture(request.file)
   return makeThumb(request.file)
 }
 

@@ -1,4 +1,4 @@
-// An upload from Photos files itself by year, whatever folders it came in, so Files stays tidy.
+// An upload from Photos lands flat in Photos, whatever folders it came in, so Files stays tidy.
 import { describe, expect, test } from 'vite-plus/test'
 
 import { intoPhotos } from '../../../src/ui/photos/upload-path'
@@ -6,22 +6,17 @@ import { intoPhotos } from '../../../src/ui/photos/upload-path'
 const picked = (name: string, at: number, path: string[] = []) => ({ file: new File(['x'], name, { lastModified: at }), path })
 
 describe('intoPhotos', () => {
-  test('each file goes to Photos and the year it was last modified, its own folders dropped', () => {
+  test('each file goes straight to Photos, its own folders and its year dropped', () => {
     const files = [
       picked('a.jpg', Date.UTC(2024, 5, 15, 12)),
       picked('b.jpg', Date.UTC(2021, 6, 1, 12), ['Trip', 'Day 1']),
       picked('c.mkv', Date.UTC(2026, 2, 3, 12)),
     ]
     expect(intoPhotos(files).map(pick => [pick.file.name, pick.path])).toEqual([
-      ['a.jpg', ['Photos', '2024']],
-      ['b.jpg', ['Photos', '2021']],
-      ['c.mkv', ['Photos', '2026']],
+      ['a.jpg', ['Photos']],
+      ['b.jpg', ['Photos']],
+      ['c.mkv', ['Photos']],
     ])
-  })
-
-  test('the year is this device\'s', () => {
-    const at = Date.UTC(2024, 11, 31, 23, 30)
-    expect(intoPhotos([picked('late.jpg', at)])[0]?.path).toEqual(['Photos', String(new Date(at).getFullYear())])
   })
 
   test('the file itself is untouched', () => {

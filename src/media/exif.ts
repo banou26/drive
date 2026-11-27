@@ -122,6 +122,9 @@ const fromTiff = (tiff: Tiff): Exif => {
   }
 }
 
+/** What a TIFF block (an EXIF payload from its byte order mark) says. Never throws: answers what it could read. */
+export const readTiff = (bytes: Uint8Array): Exif => fromTiff({ bytes, start: 0, end: bytes.length, little: false })
+
 const EXIF_HEADER = [0x45, 0x78, 0x69, 0x66, 0, 0]
 
 /** What a JPEG's APP1 segment says, from its first bytes. Never throws: answers what it could read. */

@@ -20,7 +20,9 @@ const TEXT_EXTENSIONS = new Set([
   'py', 'rs', 'go', 'sh', 'log', 'ini', 'conf', 'env',
 ])
 
-const IMAGE_BRANDS = new Set(['avif', 'avis', 'heic', 'heix', 'hevc', 'hevx', 'mif1', 'msf1'])
+const HEIF_BRANDS = new Set(['heic', 'heix', 'hevc', 'hevx', 'heim', 'heis', 'mif1', 'msf1'])
+const AVIF_BRANDS = new Set(['avif', 'avis'])
+const IMAGE_BRANDS = new Set([...HEIF_BRANDS, ...AVIF_BRANDS])
 const AUDIO_BRANDS = new Set(['M4A ', 'M4B '])
 
 const has = (head: Uint8Array, text: string, offset = 0) =>
@@ -31,6 +33,15 @@ const at = (head: Uint8Array, bytes: readonly number[], offset = 0) =>
 
 const brand = (head: Uint8Array): string | null =>
   has(head, 'ftyp', 4) && head.length >= 12 ? String.fromCharCode(...head.subarray(8, 12)) : null
+
+const brands = (head: Uint8Array): string[] => {
+  const major = brand(head)
+  if (major === null) return []
+  const end = Math.min(head.length, new DataView(head.buffer, head.byteOffset).getUint32(0))
+  const found = [major]
+  for (let offset = 16; offset + 4 <= end; offset += 4) found.push(String.fromCharCode(...head.subarray(offset, offset + 4)))
+  return found
+}
 
 const riff = (head: Uint8Array, form: string) => has(head, 'RIFF') && has(head, form, 8)
 
@@ -68,6 +79,12 @@ export const isVideoContainer = (head: Uint8Array): boolean => {
     || at(head, [0x46, 0x4c, 0x56, 0x01])
 }
 
+/** A HEIF still image (HEIC and its kin) by the major brand of its `ftyp`: a video that only lists one as compatible stays a video. An AVIF is never one. */
+export const isHeif = (head: Uint8Array): boolean => {
+  const all = brands(head)
+  return HEIF_BRANDS.has(all[0] ?? '') && !all.some(each => AVIF_BRANDS.has(each))
+}
+
 const extensionOf = (name: string) => {
   const dot = name.lastIndexOf('.')
   return dot <= 0 ? '' : name.slice(dot + 1).toLowerCase()
@@ -86,16 +103,17 @@ export const isText = (name: string, head: Uint8Array): boolean => {
   }
 }
 
-export type Kind = 'image' | 'audio' | 'video' | 'text' | 'none'
+export type Kind = 'image' | 'audio' | 'heif' | 'video' | 'text' | 'none'
 
 /** How a content may be shown, from its name, size and first bytes. Its declared type is never an input. */
 export const kindOf = (
   name: string,
   size: number,
   head: Uint8Array,
-): { kind: 'image' | 'audio', mime: InlineType } | { kind: 'video' | 'text' | 'none' } => {
+): { kind: 'image' | 'audio', mime: InlineType } | { kind: 'heif' | 'video' | 'text' | 'none' } => {
   const mime = sniffInline(head)
   if (mime) return { kind: mime.startsWith('image/') ? 'image' : 'audio', mime }
+  if (isHeif(head)) return { kind: 'heif' }
   if (isVideoContainer(head)) return { kind: 'video' }
   return { kind: size <= MAX_TEXT_BYTES && isText(name, head) ? 'text' : 'none' }
 }
