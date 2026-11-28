@@ -16,7 +16,10 @@ type Pattern = { group?: string[], regex?: string, message: string }
 
 const restrictedImports = (patterns: Pattern[]): ['error', { patterns: Pattern[] }] => ['error', { patterns }]
 
-const LIB_ONLY_IN_FKN: Pattern = { regex: '^@fkn/lib(/|$)', message: 'Only src/platform/fkn.ts imports @fkn/lib.' }
+const LIB_ONLY_IN_FKN: Pattern = {
+  regex: '^(@fkn/lib|@banou/fkn-3p-auth)(/|$)',
+  message: 'Only src/platform/fkn.ts imports @fkn/lib and @banou/fkn-3p-auth.',
+}
 const NO_TESTS: Pattern = { regex: '(^|/)tests/', message: 'Shipping code does not import from tests/.' }
 
 // A Node builtin nothing supplies is replaced by an empty stub, and what imports it throws once it runs. The stub

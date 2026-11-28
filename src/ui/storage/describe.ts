@@ -1,5 +1,6 @@
 import type { StorageStatus, TestResult } from '../../app/storage'
 import type { BackendEntry, StorageSettings } from '../../domain/types'
+import type { SignInOutcome } from '../../platform/port'
 import type { BackendProgress } from '../../transfer/reconcile'
 
 import { FKN_BACKEND } from '../../domain/types'
@@ -19,6 +20,18 @@ export const TEST_LINES: Record<Exclude<TestResult, { ok: true }>['reason'] | 'o
   blocked: 'This storage does not allow requests from the browser (CORS).',
   'read-only': 'This storage refuses writes.',
 }
+
+const SIGN_IN_LINES: Record<SignInOutcome, string | null> = {
+  authed: null,
+  closed: 'Sign-in did not finish.',
+  blocked: 'The sign-in window was blocked. Allow pop-ups and try again.',
+  'not-ready': 'Still loading. Try again.',
+  unsupported: 'Sign-in is not available in this browser.',
+  failed: 'Sign-in failed. Try again.',
+}
+
+/** The line a storage row shows after a sign-in ended `outcome`, `null` when it went through. */
+export const signInLine = (outcome: SignInOutcome) => SIGN_IN_LINES[outcome]
 
 export const testLine = (result: TestResult, kind?: BackendEntry['kind']) =>
   !result.ok && kind === 'local' ? 'This folder cannot be used.' : TEST_LINES[result.ok ? 'ok' : result.reason]

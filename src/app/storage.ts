@@ -4,7 +4,7 @@ import type { SiteDeps } from '../backends/registry'
 import type { SiteProvider } from '../backends/site/agent'
 import type { SiteSession } from '../backends/site/session'
 import type { BackendConfig, BackendEntry, Content, Id, Replica } from '../domain/types'
-import type { Platform } from '../platform/port'
+import type { Platform, SignInOutcome } from '../platform/port'
 import type { Parts } from '../transfer/purge'
 
 import { SETTINGS_ID } from '../domain/ops'
@@ -60,10 +60,10 @@ export type StorageCommands = {
   /** Whether a site storage can use the person's own browser session here. */
   extension: () => boolean
   /**
-   * Opens the service's sign-in window, so it must be called first thing in a click handler, and resolves `true` once
-   * the site is signed in, `false` when the window closed or the service was not allowed.
+   * Opens the service's sign-in window, so it must be called first thing in a click handler, and resolves how it ended
+   * (see the session's `signIn`). Rejects for a storage that is gone or that this build does not serve.
    */
-  signIn: (id: Id) => Promise<boolean>
+  signIn: (id: Id) => Promise<SignInOutcome>
   linkFolder: (id: Id, handle: FileSystemDirectoryHandle) => Promise<void>
   /** Asks the person for access to the folder. Needs a user gesture. */
   allow: (id: Id) => Promise<boolean>
@@ -186,8 +186,7 @@ export const createStorage = (parts: Parts, deps: {
       const session = sessionOf(id)
       const provider = entry?.kind === 'site' ? servedProvider(providers, entry) : undefined
       if (!deps.sites || entry?.kind !== 'site' || !provider || !session) return refuse('This storage cannot be signed in to here.')
-      return deps.sites.frames.window({ url: provider.signInUrl, domains: provider.domains, jar: entry.jar })
-        .then(window => session.signIn(window), () => false)
+      return session.signIn()
     },
     linkFolder: async (id, handle) => {
       await deps.handles.set(id, handle)

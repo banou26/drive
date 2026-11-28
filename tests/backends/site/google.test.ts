@@ -56,8 +56,15 @@ describe('signing in', () => {
     expect(rig.session.status()).toBe('signed-out')
     await expect(rig.store.size('a.txt')).rejects.toMatchObject({ code: 'denied' })
     await rig.signIn()
-    const window = await rig.fake.frames.window({ url: GOOGLE_DRIVE.signInUrl, domains: GOOGLE_DRIVE.domains, jar: 'persistent' })
-    expect(await rig.session.signIn(window)).toBe(true)
+    expect(await rig.session.signIn()).toBe('authed')
+    expect(rig.fake.counts.signIns).toEqual([{
+      id: 'google-drive',
+      url: GOOGLE_DRIVE.signInUrl,
+      domains: GOOGLE_DRIVE.domains,
+      jar: 'persistent',
+      signedIn: GOOGLE_DRIVE.signedIn,
+      with: 'google',
+    }])
     expect([rig.session.status(), await rig.store.size('a.txt')]).toEqual(['ready', 3])
   })
 
@@ -473,20 +480,15 @@ describe('reads', () => {
 })
 
 describe('the browser\'s own session', () => {
-  test('a Google Drive storage set to it is not served: every operation rejects unavailable, nothing is attached, a sign-in answers false', async () => {
+  test('a Google Drive storage set to it is not served: every operation rejects unavailable, nothing is attached, a sign-in opens nothing and answers unsupported', async () => {
     const rig = await googleRig({ jar: 'native' })
     const refused = { code: 'unavailable', message: 'Google Drive does not work in the browser\'s own session.' }
     await expect(rig.store.size('a.txt')).rejects.toMatchObject(refused)
     await expect(rig.store.put('a.txt', new Blob(['a']))).rejects.toMatchObject(refused)
     await expect(readAll(rig.store.read('a.txt', 0, 1))).rejects.toMatchObject(refused)
-    let closed = false
-    const window = await rig.fake.frames.window({ url: GOOGLE_DRIVE.signInUrl, domains: GOOGLE_DRIVE.domains, jar: 'native' })
-    void window.closed.then(() => {
-      closed = true
-    })
-    expect(await rig.session.signIn(window)).toBe(false)
-    expect(await until(() => closed)).toBe(true)
-    expect([rig.fake.counts.attaches, rig.google.state.log]).toEqual([0, ['POST accounts.google.com/signin']])
+    expect(await rig.session.signIn()).toBe('unsupported')
+    expect([rig.fake.counts.signIns, rig.fake.counts.windows, rig.fake.counts.attaches]).toEqual([[], 0, 0])
+    expect(rig.google.state.log).toEqual(['POST accounts.google.com/signin'])
   })
 })
 

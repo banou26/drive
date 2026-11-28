@@ -106,8 +106,7 @@ describe('a site backend from the registry', () => {
     expect(await storage.status(id)).toBe('needs-sign-in')
     await expect(backends().get(id)!.put(new Blob(['x']))).rejects.toMatchObject({ code: 'denied' })
     expect([fake.counts.attaches, fake.counts.evaluates]).toEqual([0, 0])
-    const window = await fake.frames.window({ url: MEMORY_PROVIDER.signInUrl, domains: MEMORY_PROVIDER.domains, jar: 'persistent' })
-    expect(await registry.site(id)!.signIn(window)).toBe(true)
+    expect(await registry.site(id)!.signIn()).toBe('authed')
     expect([await storage.status(id), fake.counts.attaches]).toEqual(['ready', 1])
     fake.signOut()
     await expect(backends().get(id)!.put(new Blob(['x']))).rejects.toMatchObject({ code: 'denied' })
@@ -150,15 +149,23 @@ describe('a site backend from the registry', () => {
     expect(await storage.status(await add('plain'))).toBe('needs-sign-in')
   })
 
-  test('storage.signIn opens the service\'s sign-in window before anything else, and answers false when it cannot', async () => {
-    const { fake, sites, storage, add } = await storageOver(false)
+  test('storage.signIn opens the service\'s sign-in window in the caller\'s turn, and answers how it ended', async () => {
+    const { fake, storage, add } = await storageOver(false)
     const id = await add()
     expect(await storage.status(id)).toBe('needs-sign-in')
+    for (const outcome of ['blocked', 'unsupported', 'not-ready', 'failed'] as const) {
+      fake.nextSignIn(outcome)
+      expect(await storage.signIn(id), outcome).toBe(outcome)
+    }
+    fake.signOut()
+    fake.nextSignIn('closed')
+    expect(await storage.signIn(id)).toBe('closed')
+    expect([await storage.status(id), fake.counts.attaches]).toEqual(['needs-sign-in', 1])
+    fake.signIn()
     const signing = storage.signIn(id)
-    expect(fake.counts.windows).toBe(1)
-    expect(await signing).toBe(true)
+    expect(fake.counts.signIns).toHaveLength(6)
+    expect(await signing).toBe('authed')
     expect(await storage.status(id)).toBe('ready')
-    sites.frames = { ...fake.frames, window: () => Promise.reject(new Error('The window was blocked.')) }
-    expect(await storage.signIn(id)).toBe(false)
+    await expect(storage.signIn('gone')).rejects.toThrow('This storage cannot be signed in to here.')
   })
 })

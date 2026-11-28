@@ -16,7 +16,7 @@ import Menu from '../shared/menu'
 import MenuItem from '../shared/menu-item'
 import { messageOf } from '../shared/message'
 import Meter from '../shared/meter'
-import { describeStorage, testLine } from './describe'
+import { describeStorage, signInLine, testLine } from './describe'
 
 const rowStyle = css`
   display: flex;
@@ -101,9 +101,9 @@ const StorageRow = ({ entry, status, onEdit, onStatus }: Props) => {
     const work = storage.signIn(id)
     setNote(null)
     setSigning(true)
-    void work.catch(() => false).then(done => {
+    void work.then(signInLine, () => signInLine('failed')).then(line => {
       setSigning(false)
-      if (!done) setNote('Sign-in did not finish.')
+      setNote(line)
       onStatus()
     })
   }

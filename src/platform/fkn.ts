@@ -1,6 +1,9 @@
+import type { AuthAdapter } from '@banou/fkn-3p-auth'
 import type { Frame } from '@fkn/lib'
-import type { AttachedPage, Platform, StoredBlob } from './port'
+import type { AttachedPage, Platform, SignInOutcome, SignInRequest, StoredBlob } from './port'
 
+import { openAuthWindow } from '@banou/fkn-3p-auth'
+import { createGoogleAuthAdapter } from '@banou/fkn-3p-auth/google'
 import * as account from '@fkn/lib/account'
 import { fetch as cloudFetch } from '@fkn/lib/cloud/fetch'
 import * as cloudFs from '@fkn/lib/cloud/fs'
@@ -72,6 +75,24 @@ const pageOf = (frame: Frame, iframe: HTMLIFrameElement): AttachedPage => ({
   close: () => iframe.remove(),
 })
 
+// Google's adapter asks Interaction only and never Evaluation on its pages; with no login link to click, it only steers
+// past Google's own dead ends. The plain adapter's read is `count()`, Site data at severity 0, so it asks nothing.
+const adapterOf = (request: SignInRequest): AuthAdapter => {
+  const { id, url: entryUrl, domains, jar: cookies, signedIn } = request
+  if (request.with === 'google') return createGoogleAuthAdapter({ id, entryUrl, loginLinkSelector: '', domains, cookies, signedInSelector: signedIn })
+  return { id, entryUrl, domains, cookies, isSignedIn: async frame => await frame.locator(signedIn).count() > 0 }
+}
+
+// Nothing is awaited before `openAuthWindow`, so with the library loaded its window opens on the click itself.
+const signIn = (request: SignInRequest): Promise<SignInOutcome> => {
+  try {
+    return openAuthWindow(adapterOf(request), { client: () => loaded ?? undefined, onNotReady: () => void root().catch(() => {}) })
+      .then(outcome => outcome.status, () => 'failed' as const)
+  } catch {
+    return Promise.resolve('failed')
+  }
+}
+
 export const createFknPlatform = (): Platform => ({
   account: {
     info: () => translate(account.info()),
@@ -111,15 +132,6 @@ export const createFknPlatform = (): Platform => ({
       const { attachFrame } = await translate(root())
       return pageOf(await translate(attachFrame({ iframe, domains, cookies: jar, ...(blank ? { blank: { url: blank } } : {}) })), iframe)
     },
-    window: async ({ url, domains, jar }) => {
-      // With the library already here the window opens on the click itself: a wait first can cost the click's activation.
-      const { attachFrame } = loaded ?? await translate(root())
-      const frame = await translate(attachFrame({ window: { url }, domains, cookies: jar }))
-      return {
-        closed: frame.closed,
-        close: () => frame.close(),
-        has: selector => translate(frame.locator(selector).exists()),
-      }
-    },
+    signIn,
   },
 })

@@ -96,6 +96,7 @@ type Fake = {
   reloadSiteFrame: (origin?: string) => void
   declineFrames: (on: boolean) => void
   setExtension: (on: boolean) => void
+  nextSignIn: (outcome: 'closed' | 'blocked' | 'unsupported' | 'not-ready' | 'failed' | 'reject') => void
 }
 
 /** Calls one of the fake's controls in the page. A control that answers a function answers `null` here. */

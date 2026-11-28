@@ -44,6 +44,34 @@ test('a storage added in the dialog asks for a sign-in, and the window it opens 
   await expect(memory).toContainText('Memory Files · Encrypted')
 })
 
+test('a sign-in that does not go through says why on the row, and the next click signs in', async ({ page }) => {
+  await shell(page)
+  await addSite(page)
+  const entry = storageRow(page, SITE)
+  const lines = [
+    ['blocked', 'The sign-in window was blocked. Allow pop-ups and try again.'],
+    ['unsupported', 'Sign-in is not available in this browser.'],
+    ['failed', 'Sign-in failed. Try again.'],
+    ['reject', 'Sign-in failed. Try again.'],
+    ['closed', 'Sign-in did not finish.'],
+    ['not-ready', 'Still loading. Try again.'],
+  ] as const
+  for (const [outcome, line] of lines) {
+    await fake(page, 'nextSignIn', outcome)
+    await entry.getByRole('button', { name: 'Sign in', exact: true }).click()
+    await expect(entry.getByRole('status'), outcome).toHaveText(line)
+    await expect(entry).toContainText('Not signed in on this device')
+  }
+  const outside = await within(page.evaluate(() => {
+    type Session = { library: { view: () => { backends: Map<string, { id: string }> } }, storage: { signIn: (id: string) => Promise<string> } }
+    const session = (globalThis as unknown as { __driveApp: { state: () => { session: Session } } }).__driveApp.state().session
+    return session.storage.signIn([...session.library.view().backends.values()][0]?.id ?? '')
+  }), 'a sign-in outside a click')
+  expect(outside).toBe('blocked')
+  await signIn(page)
+  await expect(entry.getByRole('status')).toHaveCount(0)
+})
+
 test('a 20 MiB file goes to the service in three writes, as one object that does not carry its name', async ({ page }) => {
   await shell(page)
   await connected(page)

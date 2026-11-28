@@ -1,5 +1,5 @@
 import type { SiteProvider } from '../../src/backends/site/agent'
-import type { AttachedPage, Platform, SignInWindow } from '../../src/platform/port'
+import type { AttachedPage, Platform, SignInOutcome } from '../../src/platform/port'
 
 import { platformError } from '../../src/platform/port'
 import { MEMORY_PROVIDER } from '../backends/site/memory-provider'
@@ -72,6 +72,7 @@ export const createBrowserFrames = () => {
   const live = new Set<HTMLIFrameElement>()
   let declined = false
   let extension = false
+  let nextSignIn: Exclude<SignInOutcome, 'authed'> | 'reject' | null = null
 
   const pageOf = (iframe: HTMLIFrameElement): AttachedPage => {
     const documents = new Set<() => void>()
@@ -138,27 +139,34 @@ export const createBrowserFrames = () => {
       live.add(iframe)
       return pageOf(iframe)
     },
-    window: async ({ url }): Promise<SignInWindow> => {
-      if (!globalThis.event?.isTrusted) throw platformError('denied', 'frame: a window opens only in a click')
-      const opened = open(url, '_blank', 'popup')
-      if (!opened) throw platformError('denied', 'frame: the window was blocked')
-      const closed = new Promise<void>(resolve => {
-        const timer = setInterval(() => {
-          if (!opened.closed) return
-          clearInterval(timer)
-          resolve()
-        }, pollMs)
-      })
-      const has = (selector: string) => `document.querySelector(${JSON.stringify(selector)}) !== null`
-      return {
-        closed,
-        close: async () => opened.close(),
-        has: async selector => {
-          if (opened.closed) return false
-          if (sameOrigin(opened)) return opened.document.querySelector(selector) !== null
-          return remote<boolean>(opened, has(selector), 1_000).catch(() => false)
-        },
+    // Watches the window as the platform does: `authed` once the selector shows there, after closing it, `closed` if it ends first.
+    signIn: request => {
+      const forced = nextSignIn
+      nextSignIn = null
+      if (forced === 'reject') return Promise.reject(new Error('The platform broke its promise.'))
+      if (forced && forced !== 'closed') return Promise.resolve(forced)
+      if (!globalThis.event?.isTrusted) return Promise.resolve('blocked')
+      const opened = open(request.url, '_blank', 'popup')
+      if (!opened) return Promise.resolve('blocked')
+      if (forced === 'closed') {
+        opened.close()
+        return Promise.resolve('closed')
       }
+      const shows = async () => {
+        if (sameOrigin(opened)) return opened.document.querySelector(request.signedIn) !== null
+        return remote<boolean>(opened, `document.querySelector(${JSON.stringify(request.signedIn)}) !== null`, 1_000).catch(() => false)
+      }
+      return new Promise<SignInOutcome>(resolve => {
+        const look = async () => {
+          if (opened.closed) return resolve('closed')
+          if (await shows()) {
+            opened.close()
+            return resolve('authed')
+          }
+          setTimeout(look, pollMs)
+        }
+        setTimeout(look, pollMs)
+      })
     },
   }
 
@@ -172,6 +180,13 @@ export const createBrowserFrames = () => {
         if (!iframe?.contentWindow) return
         if (sameOrigin(iframe.contentWindow)) iframe.contentWindow.location.reload()
         else iframe.setAttribute('src', iframe.getAttribute('src') ?? '')
+      },
+      /**
+       * The next sign-in answers `outcome` without a window, for `closed` with a window closed before any sign-in, and
+       * for `reject` rejects, which the platform never does, to show how the app takes it.
+       */
+      nextSignIn: (outcome: Exclude<SignInOutcome, 'authed'> | 'reject') => {
+        nextSignIn = outcome
       },
       /** Every later `allow` answers `!on`. */
       declineFrames: (on: boolean) => {

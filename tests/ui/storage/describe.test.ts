@@ -7,7 +7,7 @@ import type { BackendProgress } from '../../../src/transfer/reconcile'
 
 import { describe, expect, test } from 'vite-plus/test'
 
-import { describeStorage, testLine } from '../../../src/ui/storage/describe'
+import { describeStorage, signInLine, testLine } from '../../../src/ui/storage/describe'
 
 const s3: BackendEntry = {
   id: 's3', kind: 's3', name: 'Bucket', endpoint: 'https://s3.example.com', region: 'us-east-1', bucket: 'box',
@@ -82,4 +82,15 @@ describe('testLine', () => {
   ] as const)('%o', ([result, line]) => {
     expect(testLine(result)).toBe(line)
   })
+})
+
+test('a sign-in that did not go through says why in one line, and one that did says nothing', () => {
+  expect((['authed', 'closed', 'blocked', 'not-ready', 'unsupported', 'failed'] as const).map(signInLine)).toEqual([
+    null,
+    'Sign-in did not finish.',
+    'The sign-in window was blocked. Allow pop-ups and try again.',
+    'Still loading. Try again.',
+    'Sign-in is not available in this browser.',
+    'Sign-in failed. Try again.',
+  ])
 })

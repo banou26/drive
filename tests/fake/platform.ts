@@ -58,7 +58,7 @@ const noFrames: Platform['frames'] = {
   extension: () => false,
   warm: () => {},
   attach: () => Promise.reject(fail('unavailable', 'frames: not in this fake')),
-  window: () => Promise.reject(fail('unavailable', 'frames: not in this fake')),
+  signIn: () => Promise.resolve('unsupported'),
 }
 
 const toBase64Url = (bytes: Uint8Array): string =>

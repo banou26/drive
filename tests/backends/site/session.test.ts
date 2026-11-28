@@ -1,6 +1,8 @@
 // A site session holds a page of another service on this tab. It must not keep that page while nothing needs it, must
 // never drop it under a running transfer, and once the person is signed out there it must stop touching the service at
 // all, so transfers wait for a sign-in instead of failing their way through every file.
+import type { SignInOutcome } from '../../../src/platform/port'
+
 import { describe, expect, test } from 'vite-plus/test'
 
 import { createSeen } from '../../../src/backends/site/session'
@@ -117,14 +119,12 @@ describe('signing out', () => {
     await expect(rig.store.list('')).rejects.toMatchObject({ code: 'denied' })
     expect([rig.fake.counts.evaluates, rig.service.state.fetches]).toEqual(before)
 
-    const window = await rig.fake.frames.window({ url: 'https://files.example.test/sign-in', domains: [], jar: 'persistent' })
     let changes = 0
     rig.session.subscribe(() => void changes++)
-    const signing = rig.session.signIn(window)
-    expect(await until(() => rig.timers.live().some(timer => timer.ms === 1_000))).toBe(true)
+    const signing = rig.session.signIn()
+    expect(rig.fake.counts.windows).toBe(1)
     rig.fake.signIn()
-    rig.timers.fire(1_000)
-    expect(await signing).toBe(true)
+    expect(await signing).toBe('authed')
     expect(rig.session.status()).toBe('ready')
     expect(changes).toBe(1)
     await rig.store.put('later.txt', new Blob(['later']))
@@ -136,10 +136,10 @@ describe('signing out', () => {
     rig.fake.signOut()
     await expect(rig.store.size('a.txt')).rejects.toMatchObject({ code: 'denied' })
     expect(rig.session.status()).toBe('signed-out')
-    const window = await rig.fake.frames.window({ url: 'https://files.example.test/sign-in', domains: [], jar: 'persistent' })
-    const signing = rig.session.signIn(window)
-    await window.close()
-    expect(await signing).toBe(false)
+    const signing = rig.session.signIn()
+    expect(rig.fake.counts.windows).toBe(1)
+    rig.fake.closeWindows()
+    expect(await signing).toBe('closed')
     expect(rig.session.status()).toBe('signed-out')
   })
 })
@@ -149,13 +149,12 @@ test('a sign-in whose check fails for another reason than being signed out stays
     extension: () => false,
     warm: () => {},
     attach: () => Promise.reject(new Error('The network is down.')),
-    window: () => Promise.reject(new Error('Not used here.')),
+    signIn: () => Promise.resolve<SignInOutcome>('authed'),
   }
   const rig = siteRig({ session: { seen: createSeen(false), frames } })
   const states: string[] = []
   rig.session.subscribe(() => states.push(rig.session.status()))
-  const window = { closed: Promise.resolve(), close: async () => {}, has: async () => true }
-  expect(await rig.session.signIn(window)).toBe(false)
+  expect(await rig.session.signIn()).toBe('failed')
   expect([rig.session.status(), states]).toEqual(['signed-out', []])
   await expect(rig.store.size('a.txt')).rejects.toMatchObject({ code: 'denied' })
 })
@@ -193,4 +192,58 @@ test('an iframe element answered twice by mount is refused on the second attach'
   expect(await until(() => rig.fake.open() === 0)).toBe(true)
   await expect(rig.store.size('a.txt')).rejects.toMatchObject({ code: 'unavailable', message: expect.stringContaining('already attached') })
   expect(rig.fake.counts.attaches).toBe(1)
+})
+
+describe('signing in', () => {
+  test('the platform is asked in the caller\'s turn, before anything is awaited, with the provider\'s sign-in', () => {
+    const rig = siteRig()
+    void rig.session.signIn()
+    expect(rig.fake.counts.signIns).toEqual([{ id: 'memory', url: 'https://files.example.test/sign-in', domains: ['files.example.test'], jar: 'persistent', signedIn: '#account' }])
+    rig.fake.closeWindows()
+  })
+
+  test.for(['blocked', 'unsupported', 'not-ready', 'failed'] as const)('%s is answered as it is: nothing attached or dropped, nothing asked, the status unmoved', async outcome => {
+    const rig = siteRig()
+    await rig.store.put('a.txt', new Blob(['a']))
+    const before = [rig.fake.counts.attaches, rig.fake.counts.allows, rig.fake.counts.evaluates, rig.fake.open()]
+    rig.fake.nextSignIn(outcome)
+    expect(await rig.session.signIn()).toBe(outcome)
+    expect([rig.fake.counts.attaches, rig.fake.counts.allows, rig.fake.counts.evaluates, rig.fake.open()]).toEqual(before)
+    expect([rig.fake.counts.windows, rig.session.status()]).toEqual([0, 'ready'])
+
+    const fresh = siteRig({ session: { seen: createSeen(false) } })
+    fresh.fake.nextSignIn(outcome)
+    expect(await fresh.session.signIn()).toBe(outcome)
+    expect([fresh.fake.counts.attaches, fresh.fake.counts.allows, fresh.session.status()]).toEqual([0, 0, 'signed-out'])
+  })
+
+  test('a window closed after the person signed in there ends authed, through the probe', async () => {
+    const rig = siteRig({ session: { seen: createSeen(false) } })
+    rig.fake.nextSignIn('closed')
+    expect(await rig.session.signIn()).toBe('authed')
+    expect([rig.session.status(), rig.fake.counts.attaches, rig.fake.counts.allows]).toEqual(['ready', 1, 1])
+  })
+
+  test('a window closed while still signed out ends closed, and the status stays signed out', async () => {
+    const rig = siteRig({ session: { seen: createSeen(false) } })
+    rig.fake.signOut()
+    rig.fake.nextSignIn('closed')
+    expect(await rig.session.signIn()).toBe('closed')
+    expect(rig.session.status()).toBe('signed-out')
+  })
+
+  test('authed with a probe that fails ends failed, and the status stays as it was', async () => {
+    const rig = siteRig({ session: { seen: createSeen(false) } })
+    rig.fake.decline()
+    expect(await rig.session.signIn()).toBe('failed')
+    expect(rig.session.status()).toBe('signed-out')
+  })
+
+  test('authed drops the page it held and attaches a fresh one for the probe', async () => {
+    const rig = siteRig()
+    await rig.store.put('a.txt', new Blob(['a']))
+    expect(await rig.session.signIn()).toBe('authed')
+    expect(await until(() => rig.fake.open() === 1)).toBe(true)
+    expect(rig.fake.counts.attaches).toBe(2)
+  })
 })

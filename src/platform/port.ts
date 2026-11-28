@@ -95,8 +95,22 @@ export type AttachedPage = {
   close: () => void
 }
 
-/** A window the person signs in to a site in. `has` reads whether an element exists, which asks nothing of them. */
-export type SignInWindow = { closed: Promise<void>, close: () => Promise<void>, has: (selector: string) => Promise<boolean> }
+/**
+ * How a sign-in window ended. `authed` is the window showing the person signed in, after which it closed itself;
+ * `closed` is the window ending before that, which the person may still have signed in through. Nothing opened for the
+ * rest: `blocked` is the browser refusing the window, `unsupported` this browser or session not able to open one,
+ * `not-ready` a click that came before the frame code had loaded (it is loading now, and the next click opens the
+ * window), and `failed` anything else, including a consent the person refused.
+ */
+export type SignInOutcome = 'authed' | 'closed' | 'blocked' | 'unsupported' | 'not-ready' | 'failed'
+
+/**
+ * A sign-in to a service in a window. `id` names the service, `url` is its sign-in page, `domains` every host the
+ * sign-in passes through, and `signedIn` a selector that matches only while the person is signed in. `with` names an
+ * account system whose pages the platform knows its way around (dead ends it steers past for the person); without it
+ * the window is only watched.
+ */
+export type SignInRequest = { id: string, url: string, domains: string[], jar: FrameJar, signedIn: string, with?: 'google' }
 
 /**
  * The whole of what Drive asks of FKN, one member per `@fkn/lib` call, with no behaviour of its own.
@@ -140,14 +154,18 @@ export type Platform = {
   frames: {
     /** Whether the FKN extension is on this page, which `native` needs. */
     extension: () => boolean
-    /** Loads what `attach` and `window` need ahead of a click, so `window` can open on the click itself. */
+    /** Loads what `attach` and `signIn` need ahead of a click, so `signIn` can open its window on the click itself. */
     warm: () => void
     /**
      * `blank` starts the frame on an empty page presented at that url, with nothing loaded from the site: the page's
      * origin and cookies are the site's, at a fraction of the cost. The cloud only: `native` rejects it.
      */
     attach: (options: { iframe: HTMLIFrameElement, domains: string[], jar: FrameJar, blank?: string }) => Promise<AttachedPage>
-    /** Opens the window. Called first thing in a click handler, or the browser refuses it. */
-    window: (options: { url: string, domains: string[], jar: FrameJar }) => Promise<SignInWindow>
+    /**
+     * Opens a window on the service's sign-in page, watches it until the person is signed in there or it ends, and
+     * closes it. Called first thing in a click handler, with nothing awaited before it, or the browser refuses the
+     * window. It never rejects, and it asks to run no code on the sign-in pages.
+     */
+    signIn: (request: SignInRequest) => Promise<SignInOutcome>
   }
 }

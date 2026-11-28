@@ -433,6 +433,7 @@ export const GOOGLE_DRIVE: SiteProvider = {
   appUrl: 'https://drive.google.com/drive/my-drive',
   blank: true,
   signInUrl: 'https://accounts.google.com/ServiceLogin?continue=https://drive.google.com/drive/my-drive',
+  signInWith: 'google',
   domains: [
     'drive.google.com',
     'clients6.google.com',

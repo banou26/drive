@@ -1,6 +1,6 @@
 import type { Context } from 'node:vm'
 
-import type { AttachedPage, Platform, SignInWindow } from '../../src/platform/port'
+import type { AttachedPage, Platform, SignInOutcome, SignInRequest } from '../../src/platform/port'
 import type { MockRequest, MockResponse } from './google-service'
 
 import { createContext, runInContext } from 'node:vm'
@@ -73,9 +73,11 @@ export const createFakeFrames = (options: {
 }) => {
   const jar = { signedIn: true }
   const cookies: Cookie[] = []
-  const counts = { attaches: 0, evaluates: 0, windows: 0, allows: 0, blanks: [] as string[] }
+  const counts = { attaches: 0, evaluates: 0, windows: 0, allows: 0, blanks: [] as string[], signIns: [] as SignInRequest[] }
   let declined = false
   let sandboxed = false
+  let nextSignIn: Exclude<SignInOutcome, 'authed'> | null = null
+  const windows = new Set<(outcome: SignInOutcome) => void>()
   const pages: Page[] = []
   const iframes = new Set<HTMLIFrameElement>()
 
@@ -312,13 +314,28 @@ export const createFakeFrames = (options: {
     extension: () => options.extension ?? false,
     warm: () => {},
     attach: async ({ iframe, jar: kind, blank }) => attach(iframe, kind === 'native', blank).page,
-    window: async (): Promise<SignInWindow> => {
+    // The window is watched every few milliseconds until the jar is signed in (`authed`) or a test closes it (`closed`).
+    signIn: request => {
+      counts.signIns.push(request)
+      const forced = nextSignIn
+      nextSignIn = null
+      if (forced && forced !== 'closed') return Promise.resolve(forced)
       counts.windows++
-      let close = () => {}
-      const closed = new Promise<void>(resolve => {
-        close = resolve
+      if (forced === 'closed') return Promise.resolve('closed')
+      return new Promise<SignInOutcome>(resolve => {
+        let timer: ReturnType<typeof setTimeout> | undefined
+        const end = (outcome: SignInOutcome) => {
+          clearTimeout(timer)
+          windows.delete(end)
+          resolve(outcome)
+        }
+        const watch = () => {
+          if (options.signedIn?.() ?? jar.signedIn) return end('authed')
+          timer = setTimeout(watch, 5)
+        }
+        windows.add(end)
+        watch()
       })
-      return { closed, close: async () => close(), has: async () => options.signedIn?.() ?? jar.signedIn }
     },
   }
 
@@ -342,6 +359,14 @@ export const createFakeFrames = (options: {
     },
     signIn: () => {
       jar.signedIn = true
+    },
+    /** The next sign-in answers `outcome` without a window, or for `closed` with a window closed before any sign-in. */
+    nextSignIn: (outcome: Exclude<SignInOutcome, 'authed'>) => {
+      nextSignIn = outcome
+    },
+    /** Closes every open sign-in window, as the person would. */
+    closeWindows: () => {
+      for (const end of [...windows]) end('closed')
     },
     /** Every later `allow` answers `false`. */
     /** Every later document is sandboxed: its `self.origin` is opaque, while its `location` still names its url. */
@@ -375,6 +400,7 @@ export const createFakeFrames = (options: {
     },
     closeAll: () => {
       for (const each of pages) each.page.close()
+      for (const end of [...windows]) end('closed')
     },
   }
 }

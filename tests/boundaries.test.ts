@@ -50,6 +50,12 @@ test('@fkn/lib is imported only by src/platform/fkn.ts', () => {
   expect(show(edges.filter(edge => /^@fkn\/lib(\/|$)/.test(edge.specifier) && edge.file !== 'src/platform/fkn.ts'))).toEqual([])
 })
 
+test('@banou/fkn-3p-auth is imported only by src/platform/fkn.ts, both its entries', () => {
+  const auth = edges.filter(edge => /^@banou\/fkn-3p-auth(\/|$)/.test(edge.specifier))
+  expect(show(auth.filter(edge => edge.file !== 'src/platform/fkn.ts'))).toEqual([])
+  expect(auth.map(edge => edge.specifier).sort()).toEqual(['@banou/fkn-3p-auth', '@banou/fkn-3p-auth', '@banou/fkn-3p-auth/google'])
+})
+
 test('src/domain imports only src/domain, src/crypto only src/crypto', () => {
   const closed = (dir: string) => edges.filter(edge => within(edge.file, dir) && !within(edge.target, dir))
   expect(show([...closed('src/domain'), ...closed('src/crypto')])).toEqual([])

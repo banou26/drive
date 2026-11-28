@@ -71,13 +71,11 @@ step('extension', '0 extension on this page', async () => String(frames.extensio
 
 document.getElementById('window')?.addEventListener('click', () => {
   const at = performance.now()
-  frames.window({ url: field('signin').value, domains: domains(), jar: jar() }).then(
-    opened => {
-      log(`1 sign-in window: opened on jar ${jar()} (${Math.round(performance.now() - at)} ms). Sign in there, then close it.`)
-      void opened.closed.then(() => log('1 sign-in window: closed'))
-    },
-    (error: unknown) => log(`1 sign-in window: FAILED ${told(error)}`),
-  )
+  const url = field('signin').value
+  const google = URL.canParse(url) && new URL(url).host === 'accounts.google.com'
+  log(`1 sign-in window: opening on jar ${jar()}${google ? ' through the Google adapter' : ''}. Sign in there.`)
+  void frames.signIn({ id: 'spike', url, domains: domains(), jar: jar(), signedIn: field('signedin').value, ...(google ? { with: 'google' as const } : {}) })
+    .then(outcome => log(`1 sign-in window: ${outcome} (${Math.round(performance.now() - at)} ms)`))
 })
 
 step('attach', '2 attach', async () => {

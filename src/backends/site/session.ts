@@ -1,5 +1,5 @@
 import type { SiteConfig } from '../../domain/types'
-import type { AttachedPage, Platform, SignInWindow } from '../../platform/port'
+import type { AttachedPage, Platform, SignInOutcome } from '../../platform/port'
 import type { SiteProvider } from './agent'
 import type { Bridge } from './bridge'
 import type { Source } from './located'
@@ -38,14 +38,20 @@ export type SiteSession = Pick<Bridge, 'call' | 'read' | 'upload'> & {
   /** Whether the person signed in there on this device before. */
   seen: () => boolean
   subscribe: (listener: () => void) => () => void
-  /** Waits for the window to show the person signed in, or to close, then asks the service again. */
-  signIn: (window: SignInWindow) => Promise<boolean>
+  /**
+   * Opens the service's sign-in window through the platform, so it must be called first thing in a click handler.
+   * When the window showed the person signed in, or closed (they may have signed in before closing it), the page is
+   * attached again and the service asked who is signed in: `authed` once it answers, otherwise `failed` after `authed`
+   * and `closed` after `closed`. Any other outcome is answered as it is, with nothing attached and the status unmoved.
+   * A storage on the browser's own session in a service that does not work there answers `unsupported` and opens nothing.
+   */
+  signIn: () => Promise<SignInOutcome>
   close: () => void
 }
 
 /**
  * `mount` answers a NEW iframe element, already in the document, on every call: an attachment cannot be made twice on
- * one iframe. `pollMs` is how often `signIn` looks at the window.
+ * one iframe.
  */
 export type SiteSessionOptions = {
   frames: Platform['frames']
@@ -56,7 +62,6 @@ export type SiteSessionOptions = {
   seen?: Seen
   schedule?: Schedule
   idleMs?: number
-  pollMs?: number
 }
 
 type Linked = { page: AttachedPage, bridge: Bridge }
@@ -66,7 +71,7 @@ type Held = Linked & { reader: Promise<Linked> | null, dropped: boolean }
 const signedOut = () => siteError('denied', 'Sign in to this storage again.')
 
 export const createSiteSession = (options: SiteSessionOptions): SiteSession => {
-  const { frames, provider, config, schedule = timer, idleMs = 5 * 60_000, pollMs = 1_000 } = options
+  const { frames, provider, config, schedule = timer, idleMs = 5 * 60_000 } = options
   const seen = options.seen ?? createSeen()
   const listeners = new Set<() => void>()
   let status: SiteStatus = seen.get() ? 'unknown' : 'signed-out'
@@ -249,10 +254,6 @@ export const createSiteSession = (options: SiteSessionOptions): SiteSession => {
     })
   }
 
-  const wait = (ms: number) => new Promise<void>(resolve => {
-    schedule(resolve, ms)
-  })
-
   return {
     call: (op, args) => run(bridge => bridge.call(op, args)),
     read,
@@ -265,21 +266,15 @@ export const createSiteSession = (options: SiteSessionOptions): SiteSession => {
         listeners.delete(listener)
       }
     },
-    signIn: async window => {
-      if (unserved) {
-        await window.close()
-        return false
-      }
-      let closed = false
-      void window.closed.then(() => {
-        closed = true
+    signIn: () => {
+      if (unserved) return Promise.resolve('unsupported')
+      const { id, signInUrl: url, domains, signedIn, signInWith } = provider
+      const opening = frames.signIn({ id, url, domains, jar: config.jar, signedIn, ...(signInWith ? { with: signInWith } : {}) })
+      return opening.then(outcome => {
+        if (outcome !== 'authed' && outcome !== 'closed') return outcome
+        drop()
+        return run(async () => {}, true).then((): SignInOutcome => 'authed', (): SignInOutcome => (outcome === 'authed' ? 'failed' : 'closed'))
       })
-      while (!closed && !await window.has(provider.signedIn).catch(() => false)) {
-        await Promise.race([wait(pollMs), window.closed])
-      }
-      await window.close()
-      drop()
-      return run(async () => {}, true).then(() => true, () => false)
     },
     close: () => {
       cancelIdle()
