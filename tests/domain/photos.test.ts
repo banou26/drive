@@ -39,17 +39,18 @@ describe('isPack', () => {
 describe('timeline', () => {
   const library = viewOf(
     [
-      file('new', 'new.jpg'),
-      file('old', 'old.jpg'),
-      file('tie-b', 'b.jpg', null, { contentId: 'c-tie' }),
-      file('tie-a', 'a.jpg', null, { contentId: 'c-tie' }),
-      file('same-b', 'same-b.jpg'),
-      file('same-a', 'same-a.jpg'),
-      file('text', 'notes.txt'),
-      file('binned', 'binned.jpg', null, { trashedAt: 5 }),
-      folder('box', 'Box', null, { trashedAt: 5 }),
+      folder('photos', 'Photos'),
+      file('new', 'new.jpg', 'photos'),
+      file('old', 'old.jpg', 'photos'),
+      file('tie-b', 'b.jpg', 'photos', { contentId: 'c-tie' }),
+      file('tie-a', 'a.jpg', 'photos', { contentId: 'c-tie' }),
+      file('same-b', 'same-b.jpg', 'photos'),
+      file('same-a', 'same-a.jpg', 'photos'),
+      file('text', 'notes.txt', 'photos'),
+      file('binned', 'binned.jpg', 'photos', { trashedAt: 5 }),
+      folder('box', 'Box', 'photos', { trashedAt: 5 }),
       file('inside', 'inside.jpg', 'box'),
-      file('orphan', 'orphan.jpg'),
+      file('orphan', 'orphan.jpg', 'photos'),
     ],
     [
       content('c-new', { media: media(AT + DAY) }),
@@ -76,6 +77,48 @@ describe('timeline', () => {
   test('the same view answers the same list', () => {
     expect(timeline(library)).toBe(timeline(library))
   })
+
+  test('only untrashed files inside a root Photos folder (any case) enter the timeline', () => {
+    const scoped = viewOf(
+      [
+        folder('root-photos', 'Photos'),
+        folder('sub-photos', '2025', 'root-photos'),
+        folder('lower-photos', 'photos'),
+        folder('upper-photos', 'PHOTOS'),
+        folder('docs', 'Docs'),
+        folder('nested-work', 'Work'),
+        folder('nested-photos', 'Photos', 'nested-work'),
+        folder('orphaned-photos', 'Photos', 'missing-parent'),
+        folder('trashed-photos', 'Photos', null, { trashedAt: 5 }),
+        file('root-pic', 'root-pic.jpg'),
+        file('photos-file', 'photos'),
+        file('docs-pic', 'docs-pic.jpg', 'docs'),
+        file('nested-work-pic', 'nested.jpg', 'nested-photos'),
+        file('orphaned-pic', 'orphaned.jpg', 'orphaned-photos'),
+        file('trashed-folder-pic', 'trashed-folder.jpg', 'trashed-photos'),
+        file('in-photos', 'in-photos.jpg', 'root-photos'),
+        file('in-sub', 'in-sub.jpg', 'sub-photos'),
+        file('in-lower', 'in-lower.jpg', 'lower-photos'),
+        file('in-upper', 'in-upper.jpg', 'upper-photos'),
+        file('dup-a-outside', 'dup.jpg', 'docs', { contentId: 'c-dup' }),
+        file('dup-b-inside', 'dup.jpg', 'root-photos', { contentId: 'c-dup' }),
+      ],
+      [
+        content('c-root-pic', { media: media(AT + 10) }),
+        content('c-photos-file', { media: media(AT + 9) }),
+        content('c-docs-pic', { media: media(AT + 8) }),
+        content('c-nested-work-pic', { media: media(AT + 7) }),
+        content('c-orphaned-pic', { media: media(AT + 6.5) }),
+        content('c-trashed-folder-pic', { media: media(AT + 6) }),
+        content('c-in-photos', { media: media(AT + 5) }),
+        content('c-in-sub', { media: media(AT + 4) }),
+        content('c-in-lower', { media: media(AT + 3) }),
+        content('c-in-upper', { media: media(AT + 2) }),
+        content('c-dup', { media: media(AT + 1) }),
+      ],
+    )
+    expect(ids(timeline(scoped))).toEqual(['in-photos', 'in-sub', 'in-lower', 'in-upper', 'dup-b-inside'])
+  })
 })
 
 describe('dayKey', () => {
@@ -96,7 +139,7 @@ describe('dayKey', () => {
 describe('groupByDay', () => {
   test('across zones each falls on the day where it was taken, and a day keeps its first place', () => {
     const library = viewOf(
-      [file('honolulu', 'honolulu.jpg'), file('tokyo', 'tokyo.jpg'), file('london', 'london.jpg')],
+      [folder('photos', 'Photos'), file('honolulu', 'honolulu.jpg', 'photos'), file('tokyo', 'tokyo.jpg', 'photos'), file('london', 'london.jpg', 'photos')],
       [
         content('c-honolulu', { media: media(Date.UTC(2024, 4, 6, 16, 30), { zone: -600 }) }),
         content('c-tokyo', { media: media(Date.UTC(2024, 4, 6, 16), { zone: 540 }) }),
@@ -110,7 +153,7 @@ describe('groupByDay', () => {
   })
 
   test('a photo with no zone follows the device zone', () => {
-    const library = viewOf([file('a', 'a.jpg')], [content('c-a', { media: media(Date.UTC(2024, 4, 6, 23)) })])
+    const library = viewOf([folder('photos', 'Photos'), file('a', 'a.jpg', 'photos')], [content('c-a', { media: media(Date.UTC(2024, 4, 6, 23)) })])
     expect(groupByDay(timeline(library), 0).map(day => day.day)).toEqual(['2024-05-06'])
     expect(groupByDay(timeline(library), 60).map(day => day.day)).toEqual(['2024-05-07'])
   })
@@ -164,7 +207,7 @@ describe('albums', () => {
 
 describe('searchPhotos', () => {
   const library = viewOf(
-    [file('beach', 'Beach Day.JPG'), file('city', 'city.jpg'), file('night', 'night.png')],
+    [folder('photos', 'Photos'), file('beach', 'Beach Day.JPG', 'photos'), file('city', 'city.jpg', 'photos'), file('night', 'night.png', 'photos')],
     [
       content('c-beach', { media: media(Date.UTC(2023, 7, 14, 10), { zone: 0, camera: 'FUJIFILM X100V' }) }),
       content('c-city', { media: media(Date.UTC(2024, 4, 6, 10), { zone: 0, camera: 'Apple iPhone 15' }) }),

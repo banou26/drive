@@ -35,7 +35,7 @@ const FILTERS: FilterLink[] = [
   ['favorites', 'Favorites', '/photos?filter=favorites'],
 ]
 
-/** Every photo and video in the library, newest first, by the day it was taken. */
+/** Every photo and video under root `Photos`, newest first, by the day it was taken. */
 const PhotosPage = () => {
   const session = useSession()
   const { view } = useLibrary()

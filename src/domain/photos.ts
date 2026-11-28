@@ -1,6 +1,6 @@
 import type { Album, Content, FileNode, Id, LibraryView, Media } from './types'
 
-import { isTrashed } from './tree'
+import { isTrashed, pathOf } from './tree'
 import { isFile, PACK_MIME } from './types'
 
 export type TimelineItem = { node: FileNode, content: Content, media: Media }
@@ -32,13 +32,21 @@ export const packsOf = (content: Content): Id[] =>
 const liveFiles = memo(view =>
   [...view.nodes.values()].filter((node): node is FileNode => isFile(node) && !isTrashed(view, node.id)))
 
+/** Whether `id` sits inside a root folder named `Photos` (case-insensitive). */
+export const inPhotosFolder = (view: LibraryView, id: Id): boolean => {
+  const chain = pathOf(view, id)
+  const top = chain[0]
+  return chain.length >= 2 && top !== undefined && top.parentId === null && !isFile(top) && top.name.toLowerCase() === 'photos'
+}
+
 /**
- * Every untrashed file whose content has media, newest first, ties by node id. The same bytes kept as two files are
- * one photo: only the file with the smallest id stands for them.
+ * Every untrashed file inside a root `Photos` folder whose content has media, newest first, ties by node id.
+ * The same bytes kept as two files inside `Photos` are one photo: only the file with the smallest id stands for them.
  */
 export const timeline = memo((view): TimelineItem[] => {
   const seen = new Set<Id>()
   return liveFiles(view)
+    .filter(node => inPhotosFolder(view, node.id))
     .flatMap(node => {
       const content = view.contents.get(node.contentId)
       return content?.media ? [{ node, content, media: content.media }] : []

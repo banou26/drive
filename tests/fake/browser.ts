@@ -112,15 +112,20 @@ const draw = async (width: number, height: number, index: number, type: string) 
 }
 
 /**
- * `count` photos at the root, `photo-00001.png` and up, newest first, as one log segment: each with media, and thumbs
- * in one real pack of drawn pictures. Every photo opens as one of the few real originals.
+ * `count` photos under a root `Photos` folder, `photo-00001.png` and up, newest first, as one log segment: each with
+ * media, and thumbs in one real pack of drawn pictures. Every photo opens as one of the few real originals.
  */
+const PHOTOS_FOLDER = 'seed-photos-folder'
+
 const photoOps = (count: number, options: SeedPhotos, pack: Stored & { slices: Array<{ offset: number, length: number, tint: string }> }, originals: Array<Stored & { width: number, height: number }>, now: number) => {
   const writer = newWriterId()
   const clock = createClock(writer)
   const s = () => clock.next(now)
   const packId = `seed-pack-${crypto.randomUUID()}`
   const ops: Op[] = [
+    { s: s(), e: 'folder', id: PHOTOS_FOLDER, g: 'born', v: now },
+    { s: s(), e: 'folder', id: PHOTOS_FOLDER, g: 'name', v: 'Photos' },
+    { s: s(), e: 'folder', id: PHOTOS_FOLDER, g: 'parent', v: null },
     { s: s(), e: 'content', id: packId, g: 'blob', v: { size: pack.size, mime: PACK_MIME, key: pack.key } },
     { s: s(), e: 'content', id: packId, g: 'replica', k: FKN_BACKEND, v: { locator: pack.url, encrypted: true, storedSize: sealedSize(pack.size) } },
   ]
@@ -140,7 +145,7 @@ const photoOps = (count: number, options: SeedPhotos, pack: Stored & { slices: A
       { s: s(), e: 'content', id: contentId, g: 'thumbs', v: { grid: { pack: packId, offset: slice.offset, length: slice.length }, tint: slice.tint } },
       { s: s(), e: 'file', id, g: 'born', v: now },
       { s: s(), e: 'file', id, g: 'name', v: `photo-${String(index + 1).padStart(5, '0')}.png` },
-      { s: s(), e: 'file', id, g: 'parent', v: null },
+      { s: s(), e: 'file', id, g: 'parent', v: PHOTOS_FOLDER },
       { s: s(), e: 'file', id, g: 'body', v: { contentId, modifiedAt: takenAt } },
     )
   }
