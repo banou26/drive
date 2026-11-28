@@ -7,6 +7,7 @@ import type { FakeServerState } from './server'
 
 import { openContent } from '../../src/backends/open'
 import { GOOGLE_DRIVE } from '../../src/backends/site/google'
+import { ONEDRIVE } from '../../src/backends/site/onedrive'
 import { createClock, newWriterId } from '../../src/domain/clock'
 import { FORMAT_VERSION, segmentPath } from '../../src/domain/ops'
 import { kindOf, SNIFF_BYTES } from '../../src/domain/sniff'
@@ -179,9 +180,13 @@ const store = (db: IDBDatabase, mode: IDBTransactionMode) => db.transaction('sta
 
 /**
  * The services the test build knows: the memory service, which `tests/e2e/server.mjs` serves under `/__site/`, and
- * Google Drive as it ships, whose hosts the e2e routes answer with the Google mock.
+ * Google Drive and OneDrive as they ship, whose hosts the e2e routes answer with their mocks.
  */
-export const PROVIDERS: ReadonlyMap<string, SiteProvider> = new Map([['memory', browserMemoryProvider()], [GOOGLE_DRIVE.id, GOOGLE_DRIVE]])
+export const PROVIDERS: ReadonlyMap<string, SiteProvider> = new Map([
+  ['memory', browserMemoryProvider()],
+  [GOOGLE_DRIVE.id, GOOGLE_DRIVE],
+  [ONEDRIVE.id, ONEDRIVE],
+])
 
 export const createBrowserPlatform = async (): Promise<Platform> => {
   const db = await openDb()

@@ -11,6 +11,7 @@ import { afterEach, expect, test } from 'vite-plus/test'
 
 import { createBridge } from '../../../src/backends/site/bridge'
 import { GOOGLE_DRIVE } from '../../../src/backends/site/google'
+import { ONEDRIVE } from '../../../src/backends/site/onedrive'
 import { PROVIDERS } from '../../../src/backends/site/providers'
 import { readerAgent } from '../../../src/backends/site/reader'
 import { readAll } from '../../../src/crypto/bytes'
@@ -19,6 +20,7 @@ import { mount } from './rig'
 import { createFakeFrames } from '../../fake/frames'
 import { ACCOUNTS, createGoogleService, USERCONTENT } from '../../fake/google-service'
 import { createMemoryService, SERVICE_ORIGIN } from '../../fake/memory-service'
+import { createOnedriveService, LOGIN_LIVE, ONEDRIVE_ORIGIN } from '../../fake/onedrive-service'
 
 const API = 'https://files.example.test/api'
 
@@ -115,7 +117,7 @@ const AGENTS: Array<[string, SiteAgent, string]> = [
 ]
 
 test('every production provider\'s agent and the reader agent is one function that names nothing of its module', () => {
-  expect(AGENTS.map(([name]) => name)).toEqual(['google-drive', 'the reader'])
+  expect(AGENTS.map(([name]) => name)).toEqual(['google-drive', 'onedrive', 'the reader'])
   for (const [name, agent, file] of AGENTS) {
     const source = agent.toString().trim()
     expect(AGENT_SHAPE.test(source), name).toBe(true)
@@ -189,4 +191,62 @@ test('the reader agent takes a DOMException, whose code is a number, for an erro
   const reading = talk(channel.port1).open([`${USERCONTENT}/download?id=x`, 0, 4])
   expect(new DOMException('x', 'AbortError').code).toBe(20)
   expect(await reading.pull()).toEqual({ id: expect.any(Number), ok: false, code: 'unavailable', message: 'The file could not be read.' })
+})
+
+test('the OneDrive agent, rebuilt in a page holding only a page\'s globals, stores, lists and reads back a file', async () => {
+  const onedrive = createOnedriveService()
+  const fake = createFakeFrames({ network: onedrive.handle })
+  await fake.visit(`${LOGIN_LIVE}/signin`, { method: 'POST' })
+  await fake.visit(`${ONEDRIVE_ORIGIN}/`)
+  const page = await fake.frames.attach({ iframe: mount(), domains: ONEDRIVE.domains, jar: 'persistent', blank: `${ONEDRIVE.origin}/` })
+  const bridge = createBridge({ page, provider: ONEDRIVE, folder: 'Apps/Drive' })
+  const call = bridge.call as unknown as (op: string, args: unknown[]) => Promise<unknown>
+  try {
+    expect(await call('whoami', [])).toBe('od-drive-0123')
+    const upload = await call('begin', ['notes/a.txt', 5]) as string
+    await call('write', [upload, 0, new TextEncoder().encode('hello')])
+    await call('commit', [upload])
+    expect(onedrive.files()).toEqual(['Apps/Drive/notes/a.txt'])
+    expect(await call('list', ['notes'])).toMatchObject([{ path: 'notes/a.txt', size: 5 }])
+    expect(new TextDecoder().decode(await readAll(bridge.read('notes/a.txt', 1, 4)))).toBe('ell')
+  } finally {
+    bridge.close()
+    fake.closeAll()
+  }
+})
+
+test('the OneDrive agent takes a DOMException on localStorage for an error that is not its own', async () => {
+  const localStorage = {
+    get length(): number {
+      throw new DOMException('secret storage text', 'SecurityError')
+    },
+  }
+  const context = createContext({
+    fetch: async (url: string) => {
+      if (url.endsWith('/_api/v2.0/drive')) {
+        return new Response(JSON.stringify({ id: 'od-drive-0123', webUrl: `${ONEDRIVE_ORIGIN}/personal/0123456789abcdef/Documents` }), {
+          status: 200,
+          headers: { 'content-type': 'application/json' },
+        })
+      }
+      throw new Error('unused')
+    },
+    MessageChannel,
+    URL,
+    URLSearchParams,
+    localStorage,
+  })
+  const agent = runInContext(`(${ONEDRIVE.agent.toString()})`, context) as SiteAgent
+  const channel = new MessageChannel()
+  ports.push(channel.port1, channel.port2)
+  agent(channel.port2, { folder: 'Drive' })
+  expect(new DOMException('x', 'SecurityError').code).toBe(18)
+  const answer = await talk(channel.port1).op('size', ['a.txt'])
+  expect(answer).toEqual({
+    id: expect.any(Number),
+    ok: false,
+    code: 'unavailable',
+    message: 'OneDrive storage is blocked in this frame.',
+  })
+  expect(JSON.stringify(answer)).not.toContain('secret')
 })

@@ -16,12 +16,12 @@ test('the privacy page says what is kept of storage a person adds', async ({ pag
   await expect(page.getByRole('heading', { name: 'Storage in another service', level: 2 })).toBeVisible()
   for (const sentence of [
     'If you add storage inside another service, Drive opens pages of that service in a frame and stores your files through them, in the session you signed in to there.',
-    'Google Drive is the service Drive can use this way today.',
-    'For Google Drive the frame holds empty pages at drive.google.com and drive.usercontent.google.com.',
-    'It is not your browser\'s own Google session: signing in to Google in a browser tab does not sign Drive in.',
+    'Google Drive and OneDrive are the services Drive can use this way today.',
+    'For Google Drive the frame holds empty pages at drive.google.com and drive.usercontent.google.com. Nothing of Google\'s web app is loaded in them. For OneDrive the frame holds an empty page at onedrive.live.com and briefly loads OneDrive there when its short-lived token needs refreshing.',
+    'It is not your browser\'s own session: signing in to that service in a browser tab does not sign Drive in.',
     'That service is reached through FKN\'s servers, so it sees an FKN address and not yours. What you upload and download there counts toward a daily volume: a free FKN account moves 5 GB a day at full speed and is slowed after that until the next day (UTC).',
     'With encryption off, they pass through FKN\'s servers readable.',
-    'A file that Drive deletes from Google Drive is deleted there for good at once. It does not go to Google Drive\'s trash. This also happens to the older copy when a file is stored again.',
+    'A file that Drive deletes from Google Drive or OneDrive is deleted there for good at once. It does not go to that service\'s trash or recycle bin. On Google Drive this also happens to the older copy when a file is stored again; on OneDrive an overwritten copy can stay in its recycle bin or version history.',
   ]) await expect(page.getByText(sentence), sentence).toBeVisible()
   await expect(page.getByText('Without the extension')).toHaveCount(0)
   await expect(page.getByText('daily relay volume')).toHaveCount(0)
@@ -40,7 +40,7 @@ test('the Add dialog refuses an http endpoint, hides its secret, and offers no f
   await page.getByRole('button', { name: 'Add storage' }).click()
   const dialog = page.getByRole('dialog', { name: 'Add storage' })
   const field = (label: string) => dialog.getByLabel(label, { exact: true })
-  await expect(field('Kind').locator('option')).toHaveText(['S3', 'WebDAV', 'Memory Files', 'Google Drive'])
+  await expect(field('Kind').locator('option')).toHaveText(['S3', 'WebDAV', 'Memory Files', 'Google Drive', 'OneDrive'])
   await field('Name').fill('Example')
   await field('Endpoint').fill('http://example.com')
   for (const label of ['Endpoint', 'Region', 'Bucket', 'Access key ID', 'Secret access key', 'Folder (optional)']) {

@@ -107,14 +107,17 @@ const PrivacyPage = () => {
         <p>
           If you add storage inside another service, Drive opens pages of that service in a frame and stores your files
           through them, in the session you signed in to there. Drive keeps no password or token for it. FKN asks you before
-          Drive may run code on that service's pages. Google Drive is the service Drive can use this way today.
+          Drive may run code on that service's pages. Google Drive and OneDrive are the services Drive can use this way
+          today.
         </p>
         <p>
           For Google Drive the frame holds empty pages at drive.google.com and drive.usercontent.google.com. Nothing of
-          Google's web app is loaded in them, and Drive talks to Google from them as you. The sign-in is kept on this device
-          in FKN's cookie jar for sites opened inside FKN apps, which other FKN apps on fkn.app use too. It is not your
-          browser's own Google session: signing in to Google in a browser tab does not sign Drive in. Each device signs in
-          for itself, and Drive remembers on a device only that you signed in there.
+          Google's web app is loaded in them. For OneDrive the frame holds an empty page at onedrive.live.com and briefly
+          loads OneDrive there when its short-lived token needs refreshing. Drive talks to the service from those pages as
+          you. The sign-in is kept on this device in FKN's
+          cookie jar for sites opened inside FKN apps, which other FKN apps on fkn.app use too. It is not your browser's
+          own session: signing in to that service in a browser tab does not sign Drive in. Each device signs in for itself,
+          and Drive remembers on a device only that you signed in there.
         </p>
         <p>
           That service is reached through FKN's servers, so it sees an FKN address and not yours. What you upload and
@@ -123,8 +126,9 @@ const PrivacyPage = () => {
           storage. With encryption off, they pass through FKN's servers readable.
         </p>
         <p>
-          A file that Drive deletes from Google Drive is deleted there for good at once. It does not go to Google Drive's
-          trash. This also happens to the older copy when a file is stored again.
+          A file that Drive deletes from Google Drive or OneDrive is deleted there for good at once. It does not go to that
+          service's trash or recycle bin. On Google Drive this also happens to the older copy when a file is stored again;
+          on OneDrive an overwritten copy can stay in its recycle bin or version history.
         </p>
         <h2>Share links</h2>
         <p>

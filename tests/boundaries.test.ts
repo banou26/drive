@@ -110,6 +110,7 @@ test('outside src/platform, only src/backends/relay-read.ts calls the relay, onl
     'src/backends/raw/http.ts: globalThis.fetch(',
     'src/backends/relay-read.ts: allowed.fetch(',
     ...Array(3).fill('src/backends/site/google.ts: fetch('),
+    'src/backends/site/onedrive.ts: fetch(',
     'src/backends/site/reader.ts: fetch(',
   ])
 })

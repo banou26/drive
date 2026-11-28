@@ -61,8 +61,8 @@ const buildWorker = async (outDir: string, write: boolean): Promise<string> => {
 
 // The video player compiles libav and jassub wasm (`wasm-unsafe-eval`) and plays through a MediaSource url (`blob:`).
 // Storage the person adds is reached from the browser at any https host; the test build also reaches servers on this machine.
-// A site storage's frames are FKN's own pages; only the test build frames Google's origins itself, through the e2e
-// routes that stand in for them.
+// A site storage's frames are FKN's own pages; only the test build frames Google's and Microsoft's origins itself,
+// through the e2e routes that stand in for them.
 const csp = (scriptHash: string | null, mock: boolean) =>
   [
     'default-src \'self\'',
@@ -71,7 +71,7 @@ const csp = (scriptHash: string | null, mock: boolean) =>
     'img-src \'self\' data:',
     'media-src \'self\' blob:',
     `connect-src 'self' https:${mock ? ' http://127.0.0.1:* http://localhost:*' : ''}`,
-    `frame-src 'self' https://fkn.app${mock ? ' https://drive.google.com https://accounts.google.com https://drive.usercontent.google.com' : ''}`,
+    `frame-src 'self' https://fkn.app${mock ? ' https://drive.google.com https://accounts.google.com https://drive.usercontent.google.com https://onedrive.live.com https://login.live.com' : ''}`,
     'worker-src \'self\'',
     'manifest-src \'self\'',
     'object-src \'none\'',

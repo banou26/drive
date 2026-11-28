@@ -37,7 +37,7 @@ export type Bridge = {
  */
 export type BridgeOptions = {
   page: AttachedPage
-  provider: Pick<SiteProvider, 'origin' | 'agent'>
+  provider: Pick<SiteProvider, 'origin' | 'agent' | 'uploadChunk'>
   folder: string
   schedule?: Schedule
   timeoutMs?: number
@@ -220,6 +220,7 @@ export const createBridge = (options: BridgeOptions): Bridge => {
     call: (op, args) => retried(target => request(target, { id: nextId++, op, args })) as never,
     read,
     upload: createUpload({
+      chunkSize: provider.uploadChunk,
       retried,
       request: (target, op, args, transfer) =>
         request(target, { id: nextId++, op, args }, transfer, op === 'write' ? writeDeadline(timeoutMs, args[2] as Uint8Array) : timeoutMs),

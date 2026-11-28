@@ -25,9 +25,10 @@ const directives = policy.split(';').map(directive => directive.trim())
 const hash = `'sha256-${createHash('sha256').update(brokerFrameScript).digest('base64')}'`
 
 check(html !== '', 'index.html is missing')
-// Strings only the Google mock and the e2e routes' eval channel carry; neither belongs in a build.
-for (const marker of ['rootFolder0', 'perm-0123', 'can\'t scan this file']) check(!text.includes(marker), `the Google mock (${marker}) is in the build`)
+// Strings only the site mocks and the e2e routes' eval channel carry; neither belongs in a build.
+for (const marker of ['rootFolder0', 'perm-0123', 'can\'t scan this file', 'od-drive-0123', 'odtok-']) check(!text.includes(marker), `the site mock (${marker}) is in the build`)
 check(text.includes('drive.usercontent.google.com'), 'the Google Drive provider is missing')
+check(text.includes('onedrive.live.com'), 'the OneDrive provider is missing')
 if (fake) {
   check(text.includes('__driveFake'), 'the fake marker __driveFake is missing')
   check(text.includes('__driveApp'), 'the test hook __driveApp is missing')
@@ -49,7 +50,7 @@ if (fake) {
 }
 check(headers.includes('Content-Security-Policy: default-src \'self\''), '_headers has no policy')
 const FRAMES = fake
-  ? 'frame-src \'self\' https://fkn.app https://drive.google.com https://accounts.google.com https://drive.usercontent.google.com'
+  ? 'frame-src \'self\' https://fkn.app https://drive.google.com https://accounts.google.com https://drive.usercontent.google.com https://onedrive.live.com https://login.live.com'
   : 'frame-src \'self\' https://fkn.app'
 check(directives.filter(directive => directive.startsWith('frame-src ')).join() === FRAMES, `the policy does not have exactly ${FRAMES}`)
 check(worker.includes('/__dl/') && worker.includes('/__media/'), 'sw.js does not carry the worker protocol')

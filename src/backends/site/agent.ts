@@ -27,6 +27,7 @@ export type SiteReader = { origin: string, url: (reference: unknown) => string }
  * FKN's jar is offered and a storage set to the browser's session is not served: some services refuse to run in a
  * frame on the browser's own cookies.
  * Without `reader` the agent reads bytes itself, through `open`.
+ * `uploadChunk` overrides the default upload chunk size when a service requires a specific fragment alignment.
  */
 export type SiteProvider = {
   id: string
@@ -39,6 +40,7 @@ export type SiteProvider = {
   signInWith?: 'google'
   domains: string[]
   signedIn: string
+  uploadChunk?: number
   agent: SiteAgent
   reader?: SiteReader
 }

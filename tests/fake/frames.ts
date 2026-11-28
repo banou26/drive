@@ -73,7 +73,16 @@ export const createFakeFrames = (options: {
 }) => {
   const jar = { signedIn: true }
   const cookies: Cookie[] = []
-  const counts = { attaches: 0, evaluates: 0, windows: 0, allows: 0, blanks: [] as string[], signIns: [] as SignInRequest[] }
+  const storages = new Map<string, Map<string, string>>()
+  const counts = {
+    attaches: 0,
+    evaluates: 0,
+    windows: 0,
+    allows: 0,
+    blanks: [] as string[],
+    signIns: [] as SignInRequest[],
+    childIframes: [] as Array<{ src: string, removed: boolean }>,
+  }
   let declined = false
   let sandboxed = false
   let nextSignIn: Exclude<SignInOutcome, 'authed'> | null = null
@@ -103,6 +112,46 @@ export const createFakeFrames = (options: {
   }
 
   const sent = (url: URL) => Object.fromEntries(matching(url.hostname).map(cookie => [cookie.name, cookie.value]))
+
+  const storageFor = (origin: string, kind: 'persistent' | 'native' = 'persistent') => {
+    const key = `${kind}\0${origin}`
+    let map = storages.get(key)
+    if (!map) {
+      map = new Map()
+      storages.set(key, map)
+    }
+    return map
+  }
+
+  const storageView = (origin: string, kind: 'persistent' | 'native') => {
+    const map = storageFor(origin, kind)
+    return {
+      get length() {
+        return map.size
+      },
+      key: (index: number) => [...map.keys()][index] ?? null,
+      getItem: (key: string) => map.get(String(key)) ?? null,
+      setItem: (key: string, value: string) => {
+        map.set(String(key), String(value))
+      },
+      removeItem: (key: string) => {
+        map.delete(String(key))
+      },
+      clear: () => {
+        map.clear()
+      },
+    }
+  }
+
+  const applyMockStorage = (origin: string, headers: Record<string, string>, kind: 'persistent' | 'native') => {
+    const raw = headers['x-mock-localstorage']
+    if (!raw) return
+    try {
+      const entries = JSON.parse(raw) as Array<[string, string]>
+      const map = storageFor(origin, kind)
+      for (const [key, value] of entries) map.set(key, value)
+    } catch {}
+  }
 
   const respond = (answer: MockResponse, url: URL, cross: boolean, redirected: boolean) => {
     const exposed = [...SAFE_RESPONSE, ...listed(answer.headers['access-control-expose-headers'])]
@@ -175,7 +224,7 @@ export const createFakeFrames = (options: {
     throw failed()
   }
 
-  const document = (app: { listeners: Set<(event: PageEvent) => void> }, url: URL): Doc => {
+  const document = (app: { listeners: Set<(event: PageEvent) => void> }, url: URL, kind: 'persistent' | 'native'): Doc => {
     const listeners = new Set<(event: PageEvent) => void>()
     const { network } = options
     const fetch = network
@@ -199,6 +248,47 @@ export const createFakeFrames = (options: {
         get cookie() {
           return matching(url.hostname).filter(cookie => !cookie.httpOnly).map(cookie => `${cookie.name}=${cookie.value}`).join('; ')
         },
+        createElement: (tag: string) => {
+          if (tag.toLowerCase() !== 'iframe') throw new Error(`fake document creates no <${tag}>`)
+          const record = { src: '', removed: false }
+          let currentHref = 'about:blank'
+          return {
+            src: '',
+            setAttribute: () => {},
+            contentWindow: {
+              location: {
+                get href() {
+                  if (!currentHref || currentHref === 'about:blank') return 'about:blank'
+                  if (new URL(currentHref).origin !== url.origin) {
+                    throw new DOMException(`Blocked a frame with origin "${url.origin}" from accessing a cross-origin frame.`, 'SecurityError')
+                  }
+                  return currentHref
+                },
+              },
+            },
+            remove: () => {
+              record.removed = true
+            },
+            _record: record,
+            _setHref: (next: string) => {
+              currentHref = next
+            },
+          }
+        },
+        body: {
+          appendChild: (element: { src?: string, _record?: { src: string, removed: boolean }, _setHref?: (href: string) => void }) => {
+            const src = String(element.src ?? '')
+            const record = element._record ?? { src, removed: false }
+            record.src = src
+            counts.childIframes.push(record)
+            if (network && src) {
+              void load(new URL(src, url), kind).then(final => {
+                element._setHref?.(final.href)
+              }, () => {})
+            }
+            return element
+          },
+        },
       },
       addEventListener: (type: string, listener: (event: PageEvent) => void) => {
         if (type === 'message') listeners.add(listener)
@@ -213,19 +303,26 @@ export const createFakeFrames = (options: {
       },
       origin: sandboxed ? 'null' : url.origin,
     }
+    Object.defineProperty(globals, 'localStorage', {
+      get: () => {
+        if (sandboxed) throw new DOMException('localStorage is not available.', 'SecurityError')
+        return storageView(url.origin, kind)
+      },
+    })
     globals.self = globals
     const context = createContext(globals)
     return { context, listeners, ports: [], url }
   }
 
   /** Where a top-level load of `target` ends, following its redirects, with the cookies it sets kept. */
-  const load = async (target: URL) => {
+  const load = async (target: URL, kind: 'persistent' | 'native') => {
     const { network } = options
     if (!network) return target
     let url = target
     for (let hops = 0; hops < 20; hops++) {
       const answer = await network({ method: 'GET', url: url.href, headers: {}, body: null, origin: null, cookies: sent(url) })
       store(url, answer.cookies)
+      if (answer.status >= 200 && answer.status < 300) applyMockStorage(url.origin, answer.headers, kind)
       const location = answer.headers.location
       if (!(answer.status >= 300 && answer.status < 400 && location)) return url
       url = new URL(location, url)
@@ -239,9 +336,10 @@ export const createFakeFrames = (options: {
     iframes.add(iframe)
     counts.attaches++
     if (blank !== undefined) counts.blanks.push(blank)
+    const kind: 'persistent' | 'native' = native ? 'native' : 'persistent'
     const messages = new Set<(event: PageEvent) => void>()
     const documents = new Set<() => void>()
-    let doc = document({ listeners: messages }, new URL(blank ?? (options.origin ? `${options.origin}/` : 'about:blank')))
+    let doc = document({ listeners: messages }, new URL(blank ?? (options.origin ? `${options.origin}/` : 'about:blank')), kind)
     let closed = false
     let dead = false
     const live = () => {
@@ -249,14 +347,14 @@ export const createFakeFrames = (options: {
     }
     const navigate = (to = doc.url) => {
       for (const port of doc.ports) port.close()
-      doc = document({ listeners: messages }, to)
+      doc = document({ listeners: messages }, to, kind)
       for (const listener of [...documents]) listener()
     }
     const page: AttachedPage = {
       backend: native ? 'extension' : 'cloud',
       goto: async url => {
         live()
-        navigate(await load(new URL(url)))
+        navigate(await load(new URL(url), kind))
       },
       evaluate: async <R, A>(run: ((arg: A) => R | Promise<R>) | string, arg?: A): Promise<R> => {
         live()
@@ -391,10 +489,12 @@ export const createFakeFrames = (options: {
         cookies: sent(target),
       })
       store(target, answer.cookies)
+      applyMockStorage(target.origin, answer.headers, 'persistent')
       return answer
     },
     /** Every cookie the jar holds, by name, for `host`. */
     cookies: (host: string) => Object.fromEntries(matching(host).map(cookie => [cookie.name, cookie.value])),
+    storage: (origin: string, kind: 'persistent' | 'native' = 'persistent') => storageFor(origin, kind),
     clearCookies: () => {
       cookies.length = 0
     },
