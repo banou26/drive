@@ -30,7 +30,7 @@ export const rekey = async ({ library, backends }: Parts, contentId: Id, also: r
   const backend = backends().get(FKN_BACKEND)
   const old = content?.replicas.find(replica => replica.backendId === FKN_BACKEND)
   if (!content || !backend || !old) throw platformError('not-found', 'This file has no shared copy.')
-  if (!targetsOf(view).includes(FKN_BACKEND) && content.replicas.some(replica => replica.backendId !== FKN_BACKEND)) {
+  if ((!targetsOf(view).includes(FKN_BACKEND) || content.omitted?.includes(FKN_BACKEND)) && content.replicas.some(replica => replica.backendId !== FKN_BACKEND)) {
     await library.commit([{ e: 'content', id: content.id, g: 'replica', k: FKN_BACKEND, v: null }, ...also])
     await backend.remove(old).catch(() => {})
     return

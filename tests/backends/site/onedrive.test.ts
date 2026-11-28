@@ -7,6 +7,7 @@ import type { OnedriveRig } from './onedrive-rig'
 
 import { describe, expect, test } from 'vite-plus/test'
 
+import { createExternalBackend } from '../../../src/backends/external'
 import { createBridge } from '../../../src/backends/site/bridge'
 import { ONEDRIVE } from '../../../src/backends/site/onedrive'
 import { readAll } from '../../../src/crypto/bytes'
@@ -556,5 +557,32 @@ describe('answers OneDrive does not read', () => {
     const error = await rig.store.list('').catch((caught: unknown) => caught)
     expect(error).toMatchObject(FIXED)
     expect((error as Error).message).not.toContain('secret')
+  })
+})
+
+describe('root-anchored crawl', () => {
+  test('lists, reads, and removes third-party files outside the Drive folder while keeping Backend.list scoped to objects/', async () => {
+    const rig = await onedriveRig()
+    await rig.store.put('objects/managed', new Blob(['managed']))
+    rig.onedrive.seed('Taxes/2025.txt', new TextEncoder().encode('onedrive-notes'))
+    rig.onedrive.seed('external.txt', new TextEncoder().encode('ext'))
+
+    const backend = createExternalBackend(
+      { id: 'od1', kind: 'site', name: 'OneDrive', provider: 'onedrive', jar: 'persistent', folder: FOLDER, encrypted: true, mirror: false },
+      rig.store,
+    )
+    expect((await backend.list()).map(item => item.locator)).toEqual(['objects/managed'])
+
+    const crawl = backend.crawl
+    expect(crawl).toBeDefined()
+    if (!crawl) return
+    const crawled = (await crawl.list()).map(item => item.path).sort()
+    expect(crawled).toEqual([`${FOLDER}/objects/managed`, 'Taxes/2025.txt', 'external.txt'])
+
+    const source = await crawl.open('Taxes/2025.txt', 14)
+    expect(await text(source.read(0, 14))).toBe('onedrive-notes')
+
+    await crawl.remove('Taxes/2025.txt')
+    expect(rig.onedrive.files()).toEqual([`${FOLDER}/objects/managed`, 'external.txt'])
   })
 })

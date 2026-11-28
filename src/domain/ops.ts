@@ -20,6 +20,7 @@ export type Op =
   | { s: Stamp, e: 'file', id: Id, g: 'share', v: number | null }
   | { s: Stamp, e: 'content', id: Id, g: 'blob', v: { size: number, mime: string, key: string, sha256?: string } }
   | { s: Stamp, e: 'content', id: Id, g: 'replica', k: string, v: Omit<Replica, 'backendId'> | null }
+  | { s: Stamp, e: 'content', id: Id, g: 'omit', k: string, v: boolean }
   | { s: Stamp, e: 'content', id: Id, g: 'media', v: Media }
   | { s: Stamp, e: 'content', id: Id, g: 'thumbs', v: Thumbs | null }
   | { s: Stamp, e: 'album', id: Id, g: 'info', v: { name: string, createdAt: number } }

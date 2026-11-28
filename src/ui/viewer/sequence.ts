@@ -1,6 +1,8 @@
+import type { CrawlState } from '../../domain/crawl'
 import type { Id, LibraryView } from '../../domain/types'
 import type { Row } from '../files/listing'
 
+import { parseCrawledFileId } from '../../domain/crawl'
 import { parentOf } from '../../domain/tree'
 import { isFile } from '../../domain/types'
 import { folderRows, liveIds } from '../files/listing'
@@ -10,6 +12,12 @@ const isLiveFile = (view: LibraryView, id: Id) => {
   return node !== undefined && isFile(node) && liveIds(view).has(id)
 }
 
+const isLiveCrawled = (view: LibraryView, crawl: CrawlState | undefined, id: Id) => {
+  const parsed = parseCrawledFileId(id)
+  if (!parsed || !view.backends.has(parsed.backendId)) return false
+  return crawl?.byBackend.get(parsed.backendId)?.entries.some(entry => entry.path === parsed.path) ?? false
+}
+
 export const filesOf = (rows: readonly Row[]): Id[] => rows.flatMap(row => (isFile(row.node) ? [row.node.id] : []))
 
 /** The files of the file's own folder, in the list's default order: what a direct link steps through. */
@@ -17,9 +25,9 @@ export const folderSequence = (view: LibraryView, id: Id): Id[] =>
   filesOf(folderRows(view, parentOf(view, id), { key: 'name', dir: 'asc' }))
 
 /** The live files the viewer steps through: the opener's, when it holds `id`, else the file's own folder. */
-export const sequenceOf = (view: LibraryView, id: Id, opened: readonly Id[] | null): Id[] => {
-  const live = (opened ?? []).filter(each => isLiveFile(view, each))
-  return live.includes(id) ? live : folderSequence(view, id)
+export const sequenceOf = (view: LibraryView, id: Id, opened: readonly Id[] | null, crawl?: CrawlState): Id[] => {
+  const live = (opened ?? []).filter(each => isLiveFile(view, each) || isLiveCrawled(view, crawl, each))
+  return live.includes(id) ? live : parseCrawledFileId(id) ? [id] : folderSequence(view, id)
 }
 
 /** The file `by` steps away from `id`, or `null` past either end. */

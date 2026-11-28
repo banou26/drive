@@ -1,8 +1,19 @@
+import type { ProviderInfo } from '../../domain/providers'
+import type { Id } from '../../domain/types'
 import type { Anchor } from '../shared/menu'
 import type { Row } from './listing'
 
+import { css } from '@emotion/react'
+import { Check, ChevronRight } from 'lucide-react'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+
+import { allProviders, contentProviders } from '../../domain/providers'
+import { exposure } from '../../domain/share-manifest'
+import { FKN_BACKEND, isFile } from '../../domain/types'
+import { useLibrary, useSession } from '../context'
 import Menu from '../shared/menu'
 import MenuItem from '../shared/menu-item'
+import { messageOf } from '../shared/message'
 
 export type RowCommands = {
   open: (row: Row) => void
@@ -14,18 +25,346 @@ export type RowCommands = {
   trash: (rows: readonly Row[]) => void
 }
 
+const subTriggerStyle = css`
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  width: 100%;
+  height: 32px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  font-size: 14px;
+  text-align: left;
+  white-space: nowrap;
+  cursor: pointer;
+
+  &:hover, &:focus, &[aria-expanded='true'] {
+    background: var(--hover-wash);
+    outline: none;
+  }
+
+  &:focus-visible {
+    outline: 2px solid var(--focus);
+    outline-offset: -2px;
+  }
+`
+
+const submenuStyle = css`
+  position: fixed;
+  z-index: 21;
+  min-width: 220px;
+  max-width: 300px;
+  padding: 4px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--elevated);
+  box-shadow: var(--shadow);
+`
+
+const checkRowStyle = css`
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  height: 32px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  font-size: 14px;
+  text-align: left;
+  white-space: nowrap;
+  cursor: pointer;
+
+  &:hover:not(:disabled):not([aria-disabled='true']), &:focus:not(:disabled):not([aria-disabled='true']) {
+    background: var(--hover-wash);
+    outline: none;
+  }
+
+  &:focus-visible {
+    outline: 2px solid var(--focus);
+    outline-offset: -2px;
+  }
+
+  &:disabled, &[aria-disabled='true'] {
+    opacity: 0.55;
+    cursor: default;
+  }
+`
+
+const boxStyle = css`
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+  border: 1px solid var(--border-ctrl);
+  border-radius: 4px;
+  color: var(--accent-ink);
+
+  [aria-checked='true'] & {
+    border-color: var(--accent);
+    background: var(--accent);
+  }
+`
+
+const labelTextStyle = css`
+  overflow: hidden;
+  text-overflow: ellipsis;
+`
+
+const tagStyle = css`
+  margin-left: auto;
+  padding: 1px 6px;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  background: var(--sunken);
+  color: var(--muted);
+  font-size: 11px;
+`
+
+const noteStyle = css`
+  margin: 2px 6px 4px;
+  color: var(--muted);
+  font-size: 12px;
+`
+
+const errorStyle = css`
+  margin: 2px 6px 4px;
+  color: var(--danger);
+  font-size: 12px;
+`
+
+const placeSubmenu = (trigger: HTMLElement, width: number, height: number) => {
+  const box = trigger.getBoundingClientRect()
+  const rightSpace = innerWidth - 8 - (box.right + 4)
+  const left = rightSpace >= width || box.left - 4 < width
+    ? Math.min(innerWidth - width - 8, box.right + 4)
+    : Math.max(8, box.left - width - 4)
+  const top = Math.max(8, Math.min(box.top - 4, innerHeight - height - 8))
+  return { left, top }
+}
+
+const ProviderChecklist = ({
+  anchor,
+  focusFirst,
+  providers,
+  hostedIds,
+  exposedOnFkn,
+  busy,
+  error,
+  onToggle,
+  onClose,
+}: {
+  anchor: HTMLElement
+  focusFirst: boolean
+  providers: readonly ProviderInfo[]
+  hostedIds: ReadonlySet<string>
+  exposedOnFkn: boolean
+  busy: string | null
+  error: string | null
+  onToggle: (id: string, checked: boolean) => void
+  onClose: () => void
+}) => {
+  const ref = useRef<HTMLDivElement>(null)
+  const focusedRef = useRef(false)
+  const closingRef = useRef(false)
+  const latestClose = useRef(onClose)
+  const [pos, setPos] = useState<{ left: number, top: number } | null>(null)
+
+  useEffect(() => {
+    latestClose.current = onClose
+  })
+
+  useEffect(() => {
+    const onDocKey = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape' || closingRef.current) return
+      closingRef.current = true
+      event.preventDefault()
+      event.stopPropagation()
+      event.stopImmediatePropagation()
+      latestClose.current()
+    }
+    document.addEventListener('keydown', onDocKey, true)
+    return () => document.removeEventListener('keydown', onDocKey, true)
+  }, [])
+
+  useLayoutEffect(() => {
+    const el = ref.current
+    if (!el) return
+    setPos(placeSubmenu(anchor, el.offsetWidth, el.offsetHeight))
+  }, [anchor, providers.length, error, busy])
+
+  useEffect(() => {
+    if (!focusFirst || !pos || focusedRef.current) return
+    focusedRef.current = true
+    const items = [...(ref.current?.querySelectorAll<HTMLButtonElement>('[role="menuitemcheckbox"]:not(:disabled)') ?? [])]
+    items[0]?.focus()
+  }, [focusFirst, pos])
+
+  const onKeyDown = (event: React.KeyboardEvent<HTMLDivElement>) => {
+    const items = [...(ref.current?.querySelectorAll<HTMLButtonElement>('[role="menuitemcheckbox"]:not(:disabled)') ?? [])]
+    const at = items.indexOf(document.activeElement as HTMLButtonElement)
+    const go = (index: number) => items[(index + items.length) % Math.max(1, items.length)]?.focus()
+    if (event.key === 'ArrowDown' && items.length > 0) go(at + 1)
+    else if (event.key === 'ArrowUp' && items.length > 0) go(at < 0 ? -1 : at - 1)
+    else if (event.key === 'Home' && items.length > 0) go(0)
+    else if (event.key === 'End' && items.length > 0) go(-1)
+    else if ((event.key === 'ArrowLeft' || event.key === 'Escape') && !closingRef.current) {
+      closingRef.current = true
+      onClose()
+    } else return
+    event.preventDefault()
+    event.stopPropagation()
+  }
+
+  return (
+    <div
+      ref={ref}
+      role="menu"
+      aria-label="Providers"
+      css={submenuStyle}
+      style={pos ?? { visibility: 'hidden', left: 0, top: 0 }}
+      onKeyDown={onKeyDown}
+    >
+      {providers.map(provider => {
+        const checked = hostedIds.has(provider.id)
+        const onlyHost = checked && hostedIds.size <= 1
+        const linkLocked = checked && provider.id === FKN_BACKEND && exposedOnFkn
+        const locked = onlyHost || linkLocked
+        const title = onlyHost
+          ? 'A file must be kept on at least one storage.'
+          : linkLocked ? 'Stop sharing this file before removing it from FKN Storage.' : undefined
+        return (
+          <button
+            key={provider.id}
+            type="button"
+            role="menuitemcheckbox"
+            aria-checked={checked}
+            aria-disabled={busy !== null && !locked ? true : undefined}
+            disabled={locked}
+            title={title}
+            tabIndex={-1}
+            css={checkRowStyle}
+            onClick={() => {
+              if (busy === null) onToggle(provider.id, checked)
+            }}
+          >
+            <span css={boxStyle} aria-hidden>{checked ? <Check size={12} strokeWidth={3} /> : null}</span>
+            <span css={labelTextStyle}>{provider.name}</span>
+            <span css={tagStyle}>{provider.tag}</span>
+          </button>
+        )
+      })}
+      {busy ? <p css={noteStyle} role="status">Updating replicas...</p> : null}
+      {error ? <p css={errorStyle} role="alert">{error}</p> : null}
+      {hostedIds.size <= 1 && !busy && !error ? <p css={noteStyle}>Keep at least one provider</p> : null}
+    </div>
+  )
+}
+
 type Props = { row: Row, anchor: Anchor, commands: RowCommands, onClose: () => void }
 
-const RowMenu = ({ row, anchor, commands, onClose }: Props) => (
-  <Menu anchor={anchor} label={row.node.name} onClose={onClose}>
-    <MenuItem onSelect={() => commands.open(row)}>Open</MenuItem>
-    <MenuItem onSelect={() => commands.download([row])}>Download</MenuItem>
-    <MenuItem onSelect={() => commands.share(row)}>Share</MenuItem>
-    <MenuItem onSelect={() => commands.rename(row)}>Rename</MenuItem>
-    <MenuItem onSelect={() => commands.move([row])}>Move</MenuItem>
-    <MenuItem onSelect={() => commands.star([row], !row.node.starred)}>{row.node.starred ? 'Unstar' : 'Star'}</MenuItem>
-    <MenuItem onSelect={() => commands.trash([row])}>Move to trash</MenuItem>
-  </Menu>
-)
+const RowMenu = ({ row, anchor, commands, onClose }: Props) => {
+  const session = useSession()
+  const { view } = useLibrary()
+  const [providersMenu, setProvidersMenu] = useState<{ anchor: HTMLElement, focusFirst: boolean } | null>(null)
+  const [adoptedFileId, setAdoptedFileId] = useState<Id | null>(null)
+  const [busy, setBusy] = useState<string | null>(null)
+  const [error, setError] = useState<string | null>(null)
+  const triggerRef = useRef<HTMLButtonElement>(null)
+
+  const crawled = row.crawled
+  const showProviders = crawled ? !crawled.folder : isFile(row.node)
+  const activeFileId = adoptedFileId ?? (!crawled && isFile(row.node) ? row.node.id : null)
+  const activeNode = activeFileId ? view.nodes.get(activeFileId) : undefined
+  const activeContent = activeNode && isFile(activeNode) ? view.contents.get(activeNode.contentId) : undefined
+
+  const hostedIds = new Set<string>(
+    activeContent
+      ? contentProviders(view, activeContent).map(provider => provider.id)
+      : crawled && !crawled.folder ? [crawled.backendId] : [],
+  )
+  const exposedOnFkn = activeContent ? exposure(view).has(activeContent.id) : false
+  const providers = allProviders(view)
+
+  const toggleProvider = async (targetId: string, currentlyChecked: boolean) => {
+    setError(null)
+    setBusy(targetId)
+    try {
+      if (activeFileId) {
+        await session.providers.set(activeFileId, targetId, !currentlyChecked)
+      } else if (crawled && !crawled.folder && !currentlyChecked) {
+        const createdId = await session.crawl.adopt(crawled.backendId, crawled.path, row.size ?? 0, row.date, targetId)
+        setAdoptedFileId(createdId)
+      }
+    } catch (failure) {
+      setError(messageOf(failure))
+    } finally {
+      setBusy(null)
+    }
+  }
+
+  const closeSubmenu = () => {
+    setProvidersMenu(null)
+    triggerRef.current?.focus()
+  }
+
+  return (
+    <Menu anchor={anchor} label={row.node.name} onClose={onClose}>
+      <MenuItem onSelect={() => commands.open(row)}>Open</MenuItem>
+      {!crawled?.folder ? <MenuItem onSelect={() => commands.download([row])}>Download</MenuItem> : null}
+      {showProviders ? (
+        <button
+          ref={triggerRef}
+          type="button"
+          role="menuitem"
+          aria-haspopup="menu"
+          aria-expanded={providersMenu !== null}
+          tabIndex={-1}
+          css={subTriggerStyle}
+          onMouseEnter={event => setProvidersMenu(current => current ?? { anchor: event.currentTarget, focusFirst: false })}
+          onClick={event => setProvidersMenu({ anchor: event.currentTarget, focusFirst: true })}
+          onKeyDown={event => {
+            if (event.key === 'ArrowRight') {
+              event.preventDefault()
+              event.stopPropagation()
+              setProvidersMenu({ anchor: event.currentTarget, focusFirst: true })
+            }
+          }}
+        >
+          <span>Providers</span>
+          <ChevronRight size={14} aria-hidden />
+        </button>
+      ) : null}
+      {!crawled ? (
+        <>
+          <MenuItem onSelect={() => commands.share(row)}>Share</MenuItem>
+          <MenuItem onSelect={() => commands.rename(row)}>Rename</MenuItem>
+          <MenuItem onSelect={() => commands.move([row])}>Move</MenuItem>
+          <MenuItem onSelect={() => commands.star([row], !row.node.starred)}>{row.node.starred ? 'Unstar' : 'Star'}</MenuItem>
+          <MenuItem onSelect={() => commands.trash([row])}>Move to trash</MenuItem>
+        </>
+      ) : null}
+      {showProviders && providersMenu ? (
+        <ProviderChecklist
+          anchor={providersMenu.anchor}
+          focusFirst={providersMenu.focusFirst}
+          providers={providers}
+          hostedIds={hostedIds}
+          exposedOnFkn={exposedOnFkn}
+          busy={busy}
+          error={error}
+          onToggle={(id, checked) => void toggleProvider(id, checked)}
+          onClose={closeSubmenu}
+        />
+      ) : null}
+    </Menu>
+  )
+}
 
 export default RowMenu

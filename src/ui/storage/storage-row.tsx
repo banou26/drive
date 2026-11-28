@@ -116,6 +116,17 @@ const StorageRow = ({ entry, status, onEdit, onStatus }: Props) => {
 
   const keep = (on: boolean) => run(entry ? storage.setMirror(id, on) : storage.setFknMirror(on))
 
+  const scan = () => {
+    if (status === 'needs-sign-in' || status === 'signed-out') return setNote('Sign in first.')
+    if (status === 'needs-folder' || status === 'needs-permission') return setNote('Allow folder access first.')
+    if (status === 'no-service') return setNote('This service is not available here.')
+    setNote(null)
+    void session.crawl.refresh(id).then(() => {
+      const count = session.crawl.view().byBackend.get(id)?.entries.length ?? 0
+      setNote(`${count} ${count === 1 ? 'file' : 'files'} indexed.`)
+    }, (error: unknown) => setNote(messageOf(error)))
+  }
+
   const test = (target: BackendEntry) => {
     if (status === 'needs-sign-in' || status === 'signed-out') return setNote('Sign in first.')
     setNote(null)
@@ -158,6 +169,7 @@ const StorageRow = ({ entry, status, onEdit, onStatus }: Props) => {
           )}
           {entry ? <MenuItem onSelect={() => onEdit(entry)}>Edit</MenuItem> : null}
           {entry ? <MenuItem onSelect={() => test(entry)}>Test</MenuItem> : null}
+          {entry ? <MenuItem onSelect={scan}>Scan files</MenuItem> : null}
           {reconcile.backends.has(id) ? null : <MenuItem onSelect={() => setConfirm('evacuate')}>Remove copies</MenuItem>}
           {entry ? <MenuItem onSelect={() => setConfirm('remove')}>Remove</MenuItem> : null}
         </Menu>

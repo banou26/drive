@@ -17,7 +17,7 @@ export type DownloadParts = Parts & { save?: Save, health?: Health }
 
 export type ZipPlan = { name: string, entries: Array<{ path: string, modifiedAt: number, content: Content }> }
 
-const lazy = (open: () => Promise<ReadableStream<Uint8Array>>): ReadableStream<Uint8Array> => {
+export const lazy = (open: () => Promise<ReadableStream<Uint8Array>>): ReadableStream<Uint8Array> => {
   let reader: ReadableStreamDefaultReader<Uint8Array> | null = null
   return new ReadableStream<Uint8Array>({
     pull: async controller => {

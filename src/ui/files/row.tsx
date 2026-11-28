@@ -11,6 +11,7 @@ import IconButton from '../shared/icon-button'
 import { linkRow } from '../sharing/links'
 import { useRunning } from '../sharing/stopping'
 import { columnsStyle, dropStyle, ROW_HEIGHT, secondaryStyle } from './list-style'
+import ProviderBadges from './provider-badges'
 
 const style = css`
   position: absolute;
@@ -97,7 +98,7 @@ const Row = ({ row, index, now, location, selected, active, dropping, onPick, on
       aria-rowindex={index + 2}
       aria-selected={selected}
       data-active={active || undefined}
-      data-folder={folder && !link ? node.id : undefined}
+      data-folder={folder && !link && !row.crawled ? node.id : undefined}
       css={[columnsStyle(location !== undefined), style, dropping && dropStyle]}
       style={{ top: index * ROW_HEIGHT }}
       onClick={event => onPick(row, event.shiftKey ? 'range' : event.ctrlKey || event.metaKey ? 'toggle' : 'one')}
@@ -112,6 +113,7 @@ const Row = ({ row, index, now, location, selected, active, dropping, onPick, on
       <div role="gridcell" css={nameStyle}>
         <Icon size={16} aria-hidden />
         <span>{node.name}</span>
+        <ProviderBadges badges={row.providers} variant="inline" />
         {shown?.action === 'retry' && onRetry ? (
           <Button
             kind="quiet"
@@ -124,7 +126,7 @@ const Row = ({ row, index, now, location, selected, active, dropping, onPick, on
             Try again
           </Button>
         ) : null}
-        {onStar ? (
+        {onStar && !row.crawled ? (
           <span className="reveal" data-on={node.starred || undefined} css={node.starred && starredStyle}>
             <IconButton
               icon={Star}

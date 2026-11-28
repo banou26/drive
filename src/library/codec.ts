@@ -38,6 +38,11 @@ const gunzip = async <T>(bytes: Uint8Array, fields: string[], check: (value: Fie
 }
 
 
+export const gzipValue = (value: unknown) => gzip(value)
+
+export const gunzipValue = <T>(bytes: Uint8Array, fields: string[], check: (value: Fields) => boolean): Promise<T | DecodeError> =>
+  gunzip<T>(bytes, fields, check)
+
 export const encodeRoot = (root: Root): Uint8Array => json(root)
 export const encodeSegment = (segment: Segment): Promise<Uint8Array> => gzip(segment)
 export const encodeSnapshot = (snapshot: Snapshot): Promise<Uint8Array> => gzip(snapshot)

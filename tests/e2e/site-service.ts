@@ -47,7 +47,7 @@ export const createSiteService = () => {
     release()
   }
 
-  const controls: Record<string, () => unknown> = {
+  const controls: Record<string, (req: IncomingMessage) => unknown> = {
     'GET /state': () => ({
       files: service.files(),
       writes: service.state.writes,
@@ -55,6 +55,13 @@ export const createSiteService = () => {
       uploads: service.uploads(),
       reads: service.state.reads,
     }),
+    'POST /seed': async req => {
+      const chunks: Buffer[] = []
+      for await (const chunk of req) chunks.push(chunk as Buffer)
+      const { path, body } = JSON.parse(Buffer.concat(chunks).toString('utf8')) as { path: string, body: string }
+      service.seedFile(path, new TextEncoder().encode(body))
+      return { ok: true }
+    },
     'POST /sign-out': () => sessions.clear(),
     'POST /forget': () => service.forget(),
     'POST /hold': hold,
@@ -90,7 +97,7 @@ export const createSiteService = () => {
     } else if (path.startsWith('/control/')) {
       const control = controls[`${req.method} ${path.slice('/control'.length)}`]
       if (!control) reply(res, 404, '')
-      else reply(res, 200, JSON.stringify(control() ?? null), 'application/json')
+      else reply(res, 200, JSON.stringify((await control(req)) ?? null), 'application/json')
     } else if (path.startsWith('/api/')) {
       await api(req, res, `${path}${url.search}`).catch(() => res.destroy())
     } else reply(res, 404, '')

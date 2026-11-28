@@ -1,0 +1,320 @@
+import type { DragEvent, KeyboardEvent, ReactNode } from 'react'
+import type { Id } from '../../domain/types'
+import type { Anchor } from '../shared/menu'
+import type { Row as RowData } from './listing'
+import type { PickMode } from './row'
+import type { Selection, SelectionAction } from './selection'
+
+import { css } from '@emotion/react'
+import { Ellipsis, File, FileImage, FileText, FileVideo, Folder, Images, Star } from 'lucide-react'
+import { useEffect, useRef, useState } from 'react'
+
+import { kindOf } from '../../domain/sniff'
+import { isFile } from '../../domain/types'
+import { formatDate, formatSize } from '../shared/format'
+import IconButton from '../shared/icon-button'
+import { dropStyle } from './list-style'
+import { carriesFiles } from './pick'
+import ProviderBadges from './provider-badges'
+
+const wrapStyle = css`
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  outline: none;
+`
+
+const gridStyle = css`
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(156px, 1fr));
+  align-content: start;
+  gap: 12px;
+  padding: 16px;
+`
+
+const cardStyle = css`
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 8px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface);
+  cursor: default;
+  user-select: none;
+  transition: background 120ms, border-color 120ms;
+
+  &:hover {
+    border-color: var(--border-strong);
+    background: var(--hover-wash);
+  }
+
+  &[aria-selected='true'] {
+    border-color: var(--accent);
+    background: var(--accent-wash);
+  }
+
+  &[data-active] {
+    box-shadow: 0 0 0 2px var(--focus);
+  }
+
+  .reveal {
+    opacity: 0;
+  }
+
+  &:hover .reveal, &[data-active] .reveal, .reveal:focus-visible, .reveal[data-on] {
+    opacity: 1;
+  }
+`
+
+const iconBoxStyle = css`
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: 84px;
+  border-radius: 6px;
+  background: var(--sunken);
+  color: var(--muted);
+`
+
+const topLeftStyle = css`
+  position: absolute;
+  top: 4px;
+  left: 4px;
+`
+
+const topRightStyle = css`
+  position: absolute;
+  top: 4px;
+  right: 4px;
+`
+
+const starredStyle = css`
+  color: var(--accent);
+`
+
+const nameStyle = css`
+  overflow: hidden;
+  color: var(--text);
+  font-size: 13px;
+  font-weight: 500;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+`
+
+const metaStyle = css`
+  overflow: hidden;
+  color: var(--muted);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+`
+
+const emptyStyle = css`
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 12px;
+  padding: 64px 16px;
+  color: var(--muted);
+  font-size: 14px;
+`
+
+const iconFor = (row: RowData) => {
+  if (row.link?.kind === 'album') return Images
+  if (!isFile(row.node)) return Folder
+  const kind = kindOf(row.node.name, row.size ?? 0, new Uint8Array())
+  if (kind.kind === 'image' || kind.kind === 'heif') return FileImage
+  if (kind.kind === 'video') return FileVideo
+  if (kind.kind === 'text') return FileText
+  return File
+}
+
+type Target = Id | null | undefined
+
+type Props = {
+  label: string
+  rows: readonly RowData[]
+  location?: (row: RowData) => string
+  selection: Selection
+  dispatch: (action: SelectionAction) => void
+  onOpen?: (row: RowData) => void
+  onMenu?: (row: RowData, anchor: Anchor) => void
+  onStar?: (row: RowData) => void
+  onDelete?: () => void
+  onRename?: (row: RowData) => void
+  onDrop?: (target: Id | null, transfer: DataTransfer) => void
+  empty: ReactNode
+}
+
+/** Responsive grid layout for unified Files view, showing provider tags over each item icon. */
+const FileGrid = (props: Props) => {
+  const { label, rows, location, selection, dispatch, onOpen, onMenu, onStar, onDrop, empty } = props
+  const ref = useRef<HTMLDivElement>(null)
+  const gridRef = useRef<HTMLDivElement>(null)
+  const [target, setTarget] = useState<Target>(undefined)
+  const [now] = useState(Date.now)
+  const ids = rows.map(row => row.node.id)
+  const activeIndex = selection.active === null ? -1 : ids.indexOf(selection.active)
+  const activeRow = rows[activeIndex]
+
+  useEffect(() => {
+    if (!activeRow) return
+    document.getElementById(`card-${activeRow.node.id}`)?.scrollIntoView({ block: 'nearest' })
+  }, [activeRow])
+
+  const columnsCount = () => {
+    const first = gridRef.current?.firstElementChild as HTMLElement | null
+    if (!gridRef.current || !first || first.offsetWidth === 0) return 1
+    return Math.max(1, Math.floor((gridRef.current.clientWidth - 32 + 12) / (first.offsetWidth + 12)))
+  }
+
+  const pick = (row: RowData, how: PickMode) => {
+    ref.current?.focus({ preventScroll: true })
+    const id = row.node.id
+    dispatch(how === 'range' ? { type: 'range', id, ids } : how === 'toggle' ? { type: 'toggle', id } : { type: 'click', id })
+  }
+
+  const move = (by: number, extend: boolean) => dispatch({ type: 'move', by, extend, ids })
+
+  const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
+    const command = event.ctrlKey || event.metaKey
+    const key = event.key
+    if (key === 'ArrowRight') move(1, event.shiftKey)
+    else if (key === 'ArrowLeft') move(-1, event.shiftKey)
+    else if (key === 'ArrowDown') move(columnsCount(), event.shiftKey)
+    else if (key === 'ArrowUp') move(-columnsCount(), event.shiftKey)
+    else if (key === 'Home' || key === 'End') move(key === 'End' ? Infinity : -Infinity, event.shiftKey)
+    else if (command && key.toLowerCase() === 'a') dispatch({ type: 'all', ids })
+    else if (key === 'Enter' && activeRow && onOpen) onOpen(activeRow)
+    else if (key === 'Delete' && props.onDelete && selection.selected.size > 0) props.onDelete()
+    else if (key === 'F2' && activeRow && props.onRename) props.onRename(activeRow)
+    else if (key === 'Escape' && selection.selected.size > 0) dispatch({ type: 'clear' })
+    else if ((key === 'ContextMenu' || (key === 'F10' && event.shiftKey)) && activeRow && onMenu) {
+      const element = document.getElementById(`card-${activeRow.node.id}`)
+      if (element) onMenu(activeRow, element)
+    } else return
+    event.preventDefault()
+  }
+
+  const over = (event: DragEvent<HTMLDivElement>) => {
+    if (!onDrop || !carriesFiles(event.dataTransfer)) return
+    event.preventDefault()
+    const folder = (event.target as HTMLElement).closest<HTMLElement>('[data-folder]')?.dataset.folder
+    setTarget(folder ?? null)
+  }
+
+  const drop = (event: DragEvent<HTMLDivElement>) => {
+    if (!onDrop || !carriesFiles(event.dataTransfer)) return
+    event.preventDefault()
+    const folder = (event.target as HTMLElement).closest<HTMLElement>('[data-folder]')?.dataset.folder
+    setTarget(undefined)
+    onDrop(folder ?? null, event.dataTransfer)
+  }
+
+  return (
+    <div
+      ref={ref}
+      role="grid"
+      aria-label={label}
+      aria-multiselectable
+      aria-activedescendant={activeRow ? `card-${activeRow.node.id}` : undefined}
+      tabIndex={0}
+      css={[wrapStyle, target === null && dropStyle]}
+      onKeyDown={onKeyDown}
+      onDragOver={over}
+      onDragLeave={event => {
+        if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setTarget(undefined)
+      }}
+      onDrop={drop}
+      onClick={event => {
+        if (event.target === event.currentTarget || event.target === gridRef.current) dispatch({ type: 'clear' })
+      }}
+    >
+      {rows.length === 0 ? (
+        <div css={emptyStyle}>{empty}</div>
+      ) : (
+        <div ref={gridRef} role="row" css={gridStyle}>
+          {rows.map(row => {
+            const { node, size, date, link } = row
+            const folder = !isFile(node)
+            const Icon = iconFor(row)
+            const selected = selection.selected.has(node.id)
+            const active = node.id === selection.active
+            const loc = location?.(row)
+            const detail = [
+              size === null ? 'Folder' : formatSize(size),
+              loc || formatDate(date, now),
+            ].filter(Boolean).join(' · ')
+            return (
+              <div
+                key={node.id}
+                role="gridcell"
+                id={`card-${node.id}`}
+                aria-label={node.name}
+                aria-selected={selected}
+                data-active={active || undefined}
+                data-folder={folder && !link && !row.crawled ? node.id : undefined}
+                css={[cardStyle, target === node.id && dropStyle]}
+                onClick={event => pick(row, event.shiftKey ? 'range' : event.ctrlKey || event.metaKey ? 'toggle' : 'one')}
+                onDoubleClick={() => onOpen?.(row)}
+                onContextMenu={event => {
+                  if (!onMenu) return
+                  event.preventDefault()
+                  if (!selected) pick(row, 'one')
+                  onMenu(row, { x: event.clientX, y: event.clientY })
+                }}
+              >
+                <div css={iconBoxStyle}>
+                  <Icon size={34} aria-hidden />
+                  {onStar && !row.crawled ? (
+                    <span
+                      className="reveal"
+                      data-on={node.starred || undefined}
+                      css={[topLeftStyle, node.starred && starredStyle]}
+                    >
+                      <IconButton
+                        icon={Star}
+                        fill={node.starred}
+                        label={node.starred ? 'Unstar' : 'Star'}
+                        aria-pressed={node.starred}
+                        tabIndex={-1}
+                        onClick={event => {
+                          event.stopPropagation()
+                          onStar(row)
+                        }}
+                      />
+                    </span>
+                  ) : null}
+                  {onMenu ? (
+                    <span className="reveal" css={topRightStyle}>
+                      <IconButton
+                        icon={Ellipsis}
+                        label="More"
+                        aria-haspopup="menu"
+                        tabIndex={-1}
+                        onClick={event => {
+                          event.stopPropagation()
+                          onMenu(row, event.currentTarget)
+                        }}
+                      />
+                    </span>
+                  ) : null}
+                  <ProviderBadges badges={row.providers} variant="overlay" />
+                </div>
+                <span css={nameStyle} title={node.name}>{node.name}</span>
+                <span css={metaStyle} title={detail}>{detail}</span>
+              </div>
+            )
+          })}
+        </div>
+      )}
+    </div>
+  )
+}
+
+export default FileGrid

@@ -25,8 +25,9 @@ export const memoryAgent: SiteAgent = (port, options) => {
   }
   const send = async (path: string, method: string, body: unknown) =>
     (await request(path, { method, body: JSON.stringify(body) })).json()
-  const split = (path: string) => (path === '' ? [] : path.split('/'))
+  const split = (path: string) => (path === '' ? [] : path.split('/').filter(Boolean))
   const base = split(options.folder)
+  const segmentsOf = (path: string) => (path.startsWith('/') ? split(path.slice(1)) : [...base, ...split(path)])
 
   const children = async (parent: string): Promise<Listed[]> =>
     (await (await request(`/children?parent=${encodeURIComponent(parent)}`)).json()).items
@@ -58,9 +59,10 @@ export const memoryAgent: SiteAgent = (port, options) => {
   }
 
   const fileAt = async (path: string) => {
-    const segments = split(path)
-    const parent = await folderAt([...base, ...segments.slice(0, -1)], false)
-    const found = parent ? await child(parent, segments.at(-1) ?? '') : null
+    const segments = segmentsOf(path)
+    const name = segments.pop() ?? ''
+    const parent = await folderAt(segments, false)
+    const found = parent ? await child(parent, name) : null
     return found && !found.folder ? found : null
   }
 
@@ -92,8 +94,9 @@ export const memoryAgent: SiteAgent = (port, options) => {
       return null
     },
     list: async (prefix: string) => {
-      const folder = await folderAt([...base, ...split(prefix)], false)
-      return folder ? walk(folder, prefix) : []
+      const folder = await folderAt(segmentsOf(prefix), false)
+      const normalized = split(prefix.startsWith('/') ? prefix.slice(1) : prefix).join('/')
+      return folder ? walk(folder, normalized) : []
     },
     begin: async (path: string, size: number) =>
       (await send('/uploads', 'POST', { parent: await parentFor(path), name: split(path).at(-1), size })).upload,

@@ -14,6 +14,8 @@ import type { Presence, Uploads } from '../transfer/uploads'
 import type { VideoFrames } from '../transfer/video-thumbs'
 import type { Actions } from './actions'
 import type { Albums } from './albums'
+import type { CrawlStore } from './crawl'
+import type { ProviderCommands } from './providers'
 import type { StorageCommands } from './storage'
 
 import { createMemoryLocalHandles } from '../backends/local-handles'
@@ -36,6 +38,8 @@ import { createUploads } from '../transfer/uploads'
 import { createVideoThumbs } from '../transfer/video-thumbs'
 import { createActions } from './actions'
 import { createAlbums } from './albums'
+import { createCrawl } from './crawl'
+import { createProviders } from './providers'
 import { createStorage } from './storage'
 
 export type QuotaStore = { subscribe: (listener: () => void) => () => void, get: () => Quota | null, refresh: () => Promise<void> }
@@ -49,6 +53,8 @@ export type Session = {
   uploads: Uploads
   reconciler: Reconciler
   storage: StorageCommands
+  providers: ProviderCommands
+  crawl: CrawlStore
   quota: QuotaStore
   actions: Actions
   albums: Albums
@@ -196,7 +202,16 @@ export const createSession = (options: SessionOptions): Session => {
   })
   const parts: DownloadParts = { library, backends, save: options.save, health }
   const reconciler = createReconciler({ parts, locks: options.locks, now, health })
-  const storage = createStorage(parts, { relay: platform.relay, handles, sites, site: registry.site, changed: reconciler.kick })
+  const storage = createStorage(parts, {
+    relay: platform.relay,
+    handles,
+    sites,
+    site: registry.site,
+    changed: reconciler.kick,
+    onRemoved: id => crawl.forgetBackend(id),
+  })
+  const crawl = createCrawl({ ...parts, files: platform.files, status: storage.status, now, refreshQuota: refresh })
+  const providers = createProviders({ ...parts, refreshQuota: refresh, onRemoved: crawl.dropPath })
   const actions = createActions(library, { now })
   const albums = createAlbums(library, { now })
   const thumbs = createPackReader({ parts, health })
@@ -220,6 +235,7 @@ export const createSession = (options: SessionOptions): Session => {
     started = true
     reconciler.kick()
     backfill.kick()
+    void crawl.load().catch(() => {})
     void uploads.recover()
     void sweepTrash(parts, now()).catch(() => {})
     void resumeEnding(parts, options.locks).catch(() => {})
@@ -234,6 +250,8 @@ export const createSession = (options: SessionOptions): Session => {
     uploads,
     reconciler,
     storage,
+    providers,
+    crawl,
     quota,
     actions,
     albums,
@@ -264,6 +282,7 @@ export const createSession = (options: SessionOptions): Session => {
       videos?.close()
       packs.close()
       options.media.close()
+      crawl.close()
       reconciler.close()
       registry.close()
       library.close()

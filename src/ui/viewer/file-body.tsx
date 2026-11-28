@@ -1,23 +1,35 @@
 import type { ByteSource } from '../../backends/port'
 import type { Id, Thumbs } from '../../domain/types'
 
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 
 import { useSession } from '../context'
 import Fallback from './fallback'
 import Preview from './preview'
 
-type Props = { id: Id, name: string, size: number, seek?: Thumbs['seek'], onDownload: () => void }
+type Props = {
+  id: Id
+  name: string
+  size: number
+  seek?: Thumbs['seek']
+  load?: () => Promise<ByteSource>
+  onDownload: () => void
+}
 
-/** The preview of one file of the library, once its content opens. */
-const FileBody = ({ id, name, size, seek, onDownload }: Props) => {
+/** The preview of one file, once its content opens. */
+const FileBody = ({ id, name, size, seek, load, onDownload }: Props) => {
   const session = useSession()
   const [source, setSource] = useState<ByteSource | 'failed' | null>(null)
   const frames = useMemo(() => seek && { ...seek, read: session.thumb }, [seek, session])
+  const customLoad = useRef(load)
+  useEffect(() => {
+    customLoad.current = load
+  })
 
   useEffect(() => {
     let live = true
-    session.open(id).then(opened => live && setSource(opened), () => live && setSource('failed'))
+    const open = customLoad.current ? customLoad.current() : session.open(id)
+    open.then(opened => live && setSource(opened), () => live && setSource('failed'))
     return () => {
       live = false
     }

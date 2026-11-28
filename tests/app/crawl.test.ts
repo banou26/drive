@@ -1,0 +1,194 @@
+import { describe, expect, test } from 'vite-plus/test'
+
+import { createCrawl } from '../../src/app/crawl'
+import { createProviders } from '../../src/app/providers'
+import { createStorage } from '../../src/app/storage'
+import { createMemoryLocalHandles } from '../../src/backends/local-handles'
+import { crawlPath } from '../../src/domain/crawl'
+import { pathOf } from '../../src/domain/tree'
+import { FKN_BACKEND } from '../../src/domain/types'
+import { collect } from '../../src/transfer/collect'
+import { createMemoryJobStore } from '../../src/transfer/journal'
+import { missingCopies } from '../../src/transfer/policy'
+import { dav, pathsOf, replicaOn, storageWorld } from '../transfer/storage-rig'
+
+const encodeText = (text: string) => new TextEncoder().encode(text)
+
+describe('crawl', () => {
+  test('persists v2/crawl/ separately from v2/log/ and keeps external files out of collect()', async () => {
+    const w = storageWorld()
+    const d = await w.device()
+    const box = await d.storage.add(dav('Box', true))
+    w.storeOf(box).objects.set('Taxes/2025.txt', { bytes: encodeText('tax return'), modified: 1_700_000_001_000 })
+
+    const crawl = createCrawl({
+      ...d.parts,
+      files: d.platform.files,
+      status: d.storage.status,
+      now: w.server.time,
+    })
+    await crawl.refresh(box)
+
+    const listed = await d.platform.files.list()
+    expect(listed.some(item => item.path === crawlPath(box))).toBe(true)
+    expect(listed.filter(item => item.path.startsWith('v2/log/')).length).toBeGreaterThan(0)
+
+    expect(crawl.view().byBackend.get(box)?.entries).toEqual([
+      { path: 'Taxes/2025.txt', size: 10, modified: 1_700_000_001_000 },
+    ])
+
+    const reloaded = createCrawl({
+      ...d.parts,
+      files: d.platform.files,
+      status: async () => 'signed-out',
+      now: w.server.time,
+    })
+    await reloaded.load()
+    expect(reloaded.view().byBackend.get(box)?.entries.map(entry => entry.path)).toEqual(['Taxes/2025.txt'])
+
+    expect(await collect({ ...d.parts, journal: createMemoryJobStore() }, Date.now() + 14 * 24 * 60 * 60 * 1000)).toBe(0)
+    expect(w.storeOf(box).objects.has('Taxes/2025.txt')).toBe(true)
+
+    crawl.close()
+    reloaded.close()
+  })
+
+  test('ensure skips backends whose status is not ready', async () => {
+    const w = storageWorld()
+    const d = await w.device()
+    const box = await d.storage.add(dav('Box', true))
+    const pending = await d.storage.add({ kind: 'site', name: 'GDrive', provider: 'google-drive', jar: 'persistent', folder: 'FKN Drive', encrypted: true, mirror: false })
+    w.storeOf(box).objects.set('note.txt', { bytes: encodeText('hi'), modified: 1_700_000_000_000 })
+
+    let listedPending = 0
+    d.wraps.set(pending, backend => {
+      const inner = backend.crawl
+      return {
+        ...backend,
+        crawl: inner
+          ? {
+              ...inner,
+              list: () => {
+                listedPending++
+                return inner.list()
+              },
+            }
+          : undefined,
+      }
+    })
+
+    const crawl = createCrawl({
+      ...d.parts,
+      files: d.platform.files,
+      status: id => Promise.resolve(id === pending ? 'needs-sign-in' : 'ready'),
+      now: w.server.time,
+    })
+    await crawl.ensure()
+
+    expect(listedPending).toBe(0)
+    expect(crawl.view().byBackend.has(pending)).toBe(false)
+    expect(crawl.view().byBackend.get(box)?.entries.map(entry => entry.path)).toEqual(['note.txt'])
+    crawl.close()
+  })
+
+  test('adopt creates folder chain, preserves source copy, skips unrelated global mirrors, and allows deleting source replica later', async () => {
+    const w = storageWorld()
+    const d = await w.device()
+    const source = await d.storage.add(dav('Source', false))
+    const mirror = await d.storage.add(dav('Mirror', true, true))
+    w.storeOf(source).objects.set('Docs/Taxes/2025.txt', { bytes: encodeText('tax 2025'), modified: 1_700_000_002_000 })
+
+    const crawl = createCrawl({
+      ...d.parts,
+      files: d.platform.files,
+      status: d.storage.status,
+      now: w.server.time,
+    })
+    const providers = createProviders({
+      ...d.parts,
+      health: d.health,
+      onRemoved: crawl.dropPath,
+    })
+
+    await crawl.refresh(source)
+    const fileId = await crawl.adopt(source, 'Docs/Taxes/2025.txt', 8, 1_700_000_002_000, FKN_BACKEND)
+
+    const view = d.library.view()
+    const node = view.nodes.get(fileId)
+    expect(node).toBeDefined()
+    expect(pathOf(view, fileId).map(each => each.name)).toEqual(['Docs', 'Taxes', '2025.txt'])
+
+    const content = node && 'contentId' in node ? view.contents.get(node.contentId) : undefined
+    expect(content).toBeDefined()
+    if (content) {
+      expect(replicaOn(d.library, content.id, source)?.locator).toBe('Docs/Taxes/2025.txt')
+      expect(replicaOn(d.library, content.id, FKN_BACKEND)).toBeDefined()
+      expect(content.omitted).toEqual([mirror])
+    }
+    expect(missingCopies(view)).toEqual([])
+    expect(w.storeOf(source).objects.has('Docs/Taxes/2025.txt')).toBe(true)
+    expect(crawl.view().byBackend.get(source)?.entries).toEqual([])
+
+    await providers.set(fileId, source, false)
+    expect(pathsOf(w.storeOf(source))).toEqual([])
+    if (content) expect(replicaOn(d.library, content.id, source)).toBeUndefined()
+    expect(await d.read('2025.txt')).toBe('tax 2025')
+    crawl.close()
+  })
+
+  test('storage.remove drops persisted v2/crawl/ via onRemoved', async () => {
+    const w = storageWorld()
+    const d = await w.device()
+    const box = await d.storage.add(dav('Box', true))
+    w.storeOf(box).objects.set('legacy.txt', { bytes: encodeText('old'), modified: 1_700_000_000_000 })
+
+    const ref: { crawl: ReturnType<typeof createCrawl> | null } = { crawl: null }
+    const storage = createStorage(d.parts, {
+      relay: d.platform.relay,
+      handles: createMemoryLocalHandles(),
+      onRemoved: id => ref.crawl?.forgetBackend(id),
+    })
+    const crawl = createCrawl({
+      ...d.parts,
+      files: d.platform.files,
+      status: storage.status,
+      now: w.server.time,
+    })
+    ref.crawl = crawl
+
+    await crawl.refresh(box)
+    expect((await d.platform.files.list()).some(item => item.path === crawlPath(box))).toBe(true)
+    await storage.remove(box)
+    await expect.poll(async () => (await d.platform.files.list()).some(item => item.path === crawlPath(box))).toBe(false)
+    expect(crawl.view().byBackend.has(box)).toBe(false)
+    crawl.close()
+  })
+
+  test('deletes stale v2/crawl/ files when a backend was removed on another device', async () => {
+    const w = storageWorld()
+    const d1 = await w.device()
+    const d2 = await w.device()
+    const box = await d1.storage.add(dav('Box', true))
+    w.storeOf(box).objects.set('old.txt', { bytes: encodeText('old'), modified: 1_700_000_000_000 })
+
+    const crawl1 = createCrawl({
+      ...d1.parts,
+      files: d1.platform.files,
+      status: d1.storage.status,
+      now: w.server.time,
+    })
+    await crawl1.refresh(box)
+    expect((await d1.platform.files.list()).some(item => item.path === crawlPath(box))).toBe(true)
+
+    await d2.library.sync()
+    await d2.storage.remove(box)
+    await d1.library.sync()
+    await expect.poll(async () => (await d1.platform.files.list()).some(item => item.path === crawlPath(box))).toBe(false)
+    expect(crawl1.view().byBackend.has(box)).toBe(false)
+
+    await d1.platform.files.write(crawlPath('deleted-id'), await d1.platform.files.read(crawlPath(box)).catch(() => new Uint8Array([1, 2])))
+    await crawl1.load()
+    await expect.poll(async () => (await d1.platform.files.list()).some(item => item.path === crawlPath('deleted-id'))).toBe(false)
+    crawl1.close()
+  })
+})

@@ -45,7 +45,13 @@ const timeout: Schedule = (run, ms) => {
  * Copies a content to `target` from its other copies. The replica is stored only when, once the copy is made, the
  * content is still live and still has none there; otherwise the copy is removed. Answers whether it was stored.
  */
-export const replicate = async (parts: Parts, content: Content, target: string, health?: Health): Promise<boolean> => {
+export const replicate = async (
+  parts: Parts,
+  content: Content,
+  target: string,
+  health?: Health,
+  options?: { clearOmit?: boolean },
+): Promise<boolean> => {
   const backends = parts.backends()
   const backend = backends.get(target)
   if (!backend) throw platformError('not-found', 'This storage is not available here.')
@@ -60,13 +66,17 @@ export const replicate = async (parts: Parts, content: Content, target: string, 
   const view = parts.library.view()
   const latest = view.contents.get(content.id)
   const gone = target !== FKN_BACKEND && !view.backends.has(target)
-  if (gone || !latest || !placeOf(view, content.id) || latest.replicas.some(replica => replica.backendId === target)) {
+  const excluded = !options?.clearOmit && (latest?.omitted?.includes(target) ?? false)
+  if (gone || excluded || !latest || !placeOf(view, content.id) || latest.replicas.some(replica => replica.backendId === target)) {
     await backend.remove(stored.replica).catch(() => {})
     return false
   }
   const { backendId, ...replica } = stored.replica
   const v = stored.key === latest.key ? replica : { ...replica, key: stored.key }
-  await parts.library.commit([{ e: 'content', id: content.id, g: 'replica', k: backendId, v }])
+  const clear = options?.clearOmit && latest.omitted?.includes(backendId)
+    ? [{ e: 'content', id: content.id, g: 'omit', k: backendId, v: false } as const]
+    : []
+  await parts.library.commit([{ e: 'content', id: content.id, g: 'replica', k: backendId, v }, ...clear])
   return true
 }
 
@@ -207,12 +217,15 @@ export const createReconciler = (options: {
       const misplaced = misplacedCopies(view, parts.backends())
       const result: ReconcileView = {
         running: current !== null,
-        backends: new Map(targetsOf(view).map(target => [target, {
-          wanted: live.length,
-          present: live.filter(content => content.replicas.some(replica => replica.backendId === target)).length,
-          misplaced: misplaced.filter(copy => copy.replica.backendId === target).length,
-          error: failing.get(target)?.error ?? null,
-        }])),
+        backends: new Map(targetsOf(view).map(target => {
+          const wanted = live.filter(content => !content.omitted?.includes(target))
+          return [target, {
+            wanted: wanted.length,
+            present: wanted.filter(content => content.replicas.some(replica => replica.backendId === target)).length,
+            misplaced: misplaced.filter(copy => copy.replica.backendId === target).length,
+            error: failing.get(target)?.error ?? null,
+          }]
+        })),
       }
       cached = { view, version, result }
       return result

@@ -43,3 +43,8 @@ export const useQuota = () => {
   const { quota } = useSession()
   return useSyncExternalStore(quota.subscribe, quota.get)
 }
+
+export const useCrawl = () => {
+  const { crawl } = useSession()
+  return useSyncExternalStore(crawl.subscribe, crawl.view)
+}

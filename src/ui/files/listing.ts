@@ -1,3 +1,4 @@
+import type { ProviderInfo } from '../../domain/providers'
 import type { Id, LibraryView, Node, Share } from '../../domain/types'
 
 import { childrenOf, pathOf, trashRoots } from '../../domain/tree'
@@ -7,11 +8,20 @@ export type SortKey = 'name' | 'date' | 'size'
 
 export type Sort = { key: SortKey, dir: 'asc' | 'desc' }
 
+export type CrawledRow = { backendId: Id, path: string, folder: boolean, location?: string }
+
 /**
  * One listed node. `date` is a file's modification, a folder's creation, or for the trash when it was deleted.
  * A folder or album link is listed as a folder named after it, with `link` set.
  */
-export type Row = { node: Node, date: number, size: number | null, link?: Share }
+export type Row = {
+  node: Node
+  date: number
+  size: number | null
+  link?: Share
+  providers?: readonly ProviderInfo[]
+  crawled?: CrawledRow
+}
 
 export const RECENT_LIMIT = 100
 

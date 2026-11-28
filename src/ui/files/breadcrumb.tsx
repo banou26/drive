@@ -57,15 +57,57 @@ export const crumbStyle = css`
   }
 `
 
-type Props = { folderId: Id | null, onDrop: (target: Id | null, transfer: DataTransfer) => void }
+type Props = {
+  folderId: Id | null
+  crawledPath?: string | null
+  providerFilter?: string | null
+  onDrop: (target: Id | null, transfer: DataTransfer) => void
+}
 
-/** "Files" and each folder down to the open one. Every crumb is a link, and a drop target for files. */
-const Breadcrumb = ({ folderId, onDrop }: Props) => {
+type Crumb = {
+  key: string
+  name: string
+  href: string
+  dropTarget?: Id | null
+  current: boolean
+}
+
+const withProvider = (href: string, providerFilter?: string | null) => {
+  if (!providerFilter) return href
+  const sep = href.includes('?') ? '&' : '?'
+  return `${href}${sep}provider=${encodeURIComponent(providerFilter)}`
+}
+
+/** "Files" and each folder down to the open one. Every crumb is a link, and Drive folders accept dropped files. */
+const Breadcrumb = ({ folderId, crawledPath = null, providerFilter, onDrop }: Props) => {
   const { view } = useLibrary()
   const [target, setTarget] = useState<Id | null | undefined>(undefined)
-  const crumbs = [{ id: null, name: 'Files' }, ...(folderId === null ? [] : pathOf(view, folderId))]
 
-  const handlers = (id: Id | null) => ({
+  const crumbs: Crumb[] = crawledPath !== null
+    ? [
+        { key: 'root', name: 'Files', href: withProvider('/files', providerFilter), dropTarget: null, current: false },
+        ...crawledPath.split('/').filter(Boolean).map((segment, index, all) => {
+          const subpath = all.slice(0, index + 1).join('/')
+          return {
+            key: `crawl:${subpath}`,
+            name: segment,
+            href: withProvider(`/files?path=${encodeURIComponent(subpath)}`, providerFilter),
+            current: index === all.length - 1,
+          }
+        }),
+      ]
+    : [
+        { key: 'root', name: 'Files', href: withProvider('/files', providerFilter), dropTarget: null, current: folderId === null },
+        ...(folderId === null ? [] : pathOf(view, folderId)).map(node => ({
+          key: node.id,
+          name: node.name,
+          href: withProvider(`/files/${node.id}`, providerFilter),
+          dropTarget: node.id,
+          current: node.id === folderId,
+        })),
+      ]
+
+  const handlers = (id: Id | null | undefined) => (id === undefined ? {} : {
     onDragOver: (event: DragEvent) => {
       if (!carriesFiles(event.dataTransfer)) return
       event.preventDefault()
@@ -84,13 +126,13 @@ const Breadcrumb = ({ folderId, onDrop }: Props) => {
     <nav aria-label="Folder path" css={{ minWidth: 0 }}>
       <ol css={crumbsStyle}>
         {crumbs.map((crumb, index) => (
-          <li key={crumb.id ?? ''}>
+          <li key={crumb.key}>
             {index > 0 ? <ChevronRight size={16} aria-hidden /> : null}
             <Link
-              href={crumb.id === null ? '/files' : `/files/${crumb.id}`}
-              css={[crumbStyle, target === crumb.id && dropStyle]}
-              aria-current={crumb.id === folderId ? 'page' : undefined}
-              {...handlers(crumb.id)}
+              href={crumb.href}
+              css={[crumbStyle, crumb.dropTarget !== undefined && target === crumb.dropTarget && dropStyle]}
+              aria-current={crumb.current ? 'page' : undefined}
+              {...handlers(crumb.dropTarget)}
             >
               {crumb.name}
             </Link>

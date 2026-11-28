@@ -130,6 +130,7 @@ const RULES: Record<Op['g'], { entities: Entity[], value: (value: unknown, e: En
   share: { entities: ['file'], value: orNull(isCount) },
   blob: { entities: ['content'], value: isBlob },
   replica: { entities: ['content'], value: orNull(isReplica) },
+  omit: { entities: ['content'], value: isBoolean },
   config: { entities: ['backend'], value: isConfig },
   storage: { entities: ['settings'], value: isStorage },
   media: { entities: ['content'], value: isMedia },
@@ -144,7 +145,7 @@ const RULES: Record<Op['g'], { entities: Entity[], value: (value: unknown, e: En
 export const isOp = (value: unknown): value is Op => {
   if (!isFields(value) || typeof value.g !== 'string' || !Object.hasOwn(RULES, value.g)) return false
   const rule = RULES[value.g as Op['g']]
-  const keyed = value.g === 'replica' || value.g === 'item'
+  const keyed = value.g === 'replica' || value.g === 'omit' || value.g === 'item'
   return hasExactly(value, keyed ? ['s', 'e', 'id', 'g', 'k', 'v'] : ['s', 'e', 'id', 'g', 'v'])
     && matches(STAMP)(value.s)
     && rule.entities.includes(value.e as Entity)

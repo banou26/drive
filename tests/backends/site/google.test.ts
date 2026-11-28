@@ -8,6 +8,7 @@ import type { GoogleRig } from './google-rig'
 
 import { describe, expect, test } from 'vite-plus/test'
 
+import { createExternalBackend } from '../../../src/backends/external'
 import { createBridge } from '../../../src/backends/site/bridge'
 import { GOOGLE_DRIVE } from '../../../src/backends/site/google'
 import { readAll } from '../../../src/crypto/bytes'
@@ -527,5 +528,32 @@ describe('answers Drive does not read', () => {
     const error = await readAll(rig.store.read('gated.bin', 0, 4)).catch((caught: unknown) => caught)
     expect(error).toMatchObject(FIXED)
     expect((error as Error).message).not.toContain('secret')
+  })
+})
+
+describe('root-anchored crawl', () => {
+  test('lists, reads, and removes third-party files outside the Drive folder while keeping Backend.list scoped to objects/', async () => {
+    const rig = await googleRig()
+    await rig.store.put('objects/managed', new Blob(['managed']))
+    rig.google.seed('Taxes/2025.txt', { bytes: new TextEncoder().encode('tax-notes') })
+    rig.google.seed('root-note.txt', { bytes: new TextEncoder().encode('hello') })
+
+    const backend = createExternalBackend(
+      { id: 'gd1', kind: 'site', name: 'Google', provider: 'google-drive', jar: 'persistent', folder: FOLDER, encrypted: true, mirror: false },
+      rig.store,
+    )
+    expect((await backend.list()).map(item => item.locator)).toEqual(['objects/managed'])
+
+    const crawl = backend.crawl
+    expect(crawl).toBeDefined()
+    if (!crawl) return
+    const crawled = (await crawl.list()).map(item => item.path).sort()
+    expect(crawled).toEqual([`${FOLDER}/objects/managed`, 'Taxes/2025.txt', 'root-note.txt'])
+
+    const source = await crawl.open('Taxes/2025.txt', 9)
+    expect(await text(source.read(0, 9))).toBe('tax-notes')
+
+    await crawl.remove('Taxes/2025.txt')
+    expect(rig.google.files()).toEqual([`${FOLDER}/objects/managed`, 'root-note.txt'])
   })
 })

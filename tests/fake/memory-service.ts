@@ -164,12 +164,27 @@ export const createMemoryService = () => {
     return parent && parent.id !== 'root' ? `${pathOf(parent)}/${item.name}` : item.name
   }
 
+  const ensureDirs = (segments: string[]) => {
+    let parent = 'root'
+    for (const name of segments) {
+      const found = childrenOf(parent).find(item => item.name === name && item.folder)
+      parent = (found ?? make(parent, name, true)).id
+    }
+    return parent
+  }
+
   return {
     fetch,
     state,
     /** Every file's path from the service's root, sorted. */
     files: () => [...items.values()].filter(item => !item.folder).map(pathOf).sort(),
     bytes: (path: string) => [...items.values()].find(item => !item.folder && pathOf(item) === path)?.bytes,
+    seedFile: (path: string, bytes: Uint8Array) => {
+      const segments = path.split('/').filter(Boolean)
+      const name = segments.pop()
+      if (!name) throw new Error('A seeded file needs a path.')
+      return make(ensureDirs(segments), name, false, new Uint8Array(bytes)).id
+    },
     uploads: () => uploads.size,
     /** Loses every unfinished upload, as a service that expired them. */
     forget: () => uploads.clear(),

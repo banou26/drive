@@ -168,8 +168,10 @@ export const googleAgent: SiteAgent = (port, options) => {
     return asking
   }
 
-  const split = (path: string) => (path === '' ? [] : path.split('/'))
+  const split = (path: string) => (path === '' ? [] : path.split('/').filter(Boolean))
   const base = split(options.folder)
+  const WALK_CONCURRENCY = 4
+  const WALK_MAX_FILES = 5_000
 
   const foldersIn = async (parents: string[], title: string) =>
     (await query(`mimeType = ${quote(FOLDER)} and title = ${quote(title)} and ${within(parents)}`)).sort(oldest).map(item => item.id)
@@ -215,9 +217,10 @@ export const googleAgent: SiteAgent = (port, options) => {
   }
 
   const where = (path: string) => {
-    const segments = split(path)
+    const rooted = path.startsWith('/')
+    const segments = split(rooted ? path.slice(1) : path)
     const title = segments.pop() ?? ''
-    return { title, dirs: [...base, ...segments] }
+    return { title, dirs: rooted ? segments : [...base, ...segments] }
   }
 
   // Newest first; an item without a size, such as a Google document, is not a file here.
@@ -242,17 +245,35 @@ export const googleAgent: SiteAgent = (port, options) => {
     if (kept) await removeAll(found.filter(item => oldest(item, kept) < 0).map(item => item.id))
   }
 
-  const walk = async (parents: string[], prefix: string): Promise<{ path: string, size: number, modified: number }[]> => {
-    const children = await query(within(parents))
-    const subfolders = new Map<string, Item[]>()
-    const files = new Map<string, Item>()
-    for (const item of children) {
-      if (item.mimeType === FOLDER) subfolders.set(item.title, [...subfolders.get(item.title) ?? [], item])
-      else if (item.fileSize !== undefined && (!files.has(item.title) || oldest(files.get(item.title) as Item, item) < 0)) files.set(item.title, item)
+  const walk = async (rootParents: string[], rootPrefix: string): Promise<{ path: string, size: number, modified: number }[]> => {
+    const out: { path: string, size: number, modified: number }[] = []
+    const queue: Array<{ parents: string[], prefix: string }> = [{ parents: rootParents, prefix: rootPrefix }]
+    let at = 0
+    const worker = async () => {
+      while (at < queue.length && out.length < WALK_MAX_FILES) {
+        const next = queue[at++]
+        if (!next) break
+        const children = await query(within(next.parents))
+        const subfolders = new Map<string, Item[]>()
+        const files = new Map<string, Item>()
+        for (const item of children) {
+          if (item.mimeType === FOLDER) subfolders.set(item.title, [...subfolders.get(item.title) ?? [], item])
+          else if (item.fileSize !== undefined && (!files.has(item.title) || oldest(files.get(item.title) as Item, item) < 0)) files.set(item.title, item)
+        }
+        const join = (title: string) => (next.prefix ? `${next.prefix}/${title}` : title)
+        for (const item of files.values()) {
+          if (out.length >= WALK_MAX_FILES) break
+          out.push({ path: join(item.title), size: Number(item.fileSize), modified: Date.parse(item.createdDate) })
+        }
+        for (const [title, items] of subfolders) {
+          queue.push({ parents: items.sort(oldest).map(item => item.id), prefix: join(title) })
+        }
+      }
     }
-    const at = (title: string) => (prefix ? `${prefix}/${title}` : title)
-    const nested = await Promise.all([...subfolders].map(([title, items]) => walk(items.sort(oldest).map(item => item.id), at(title))))
-    return [...[...files.values()].map(item => ({ path: at(item.title), size: Number(item.fileSize), modified: Date.parse(item.createdDate) })), ...nested.flat()]
+    while (at < queue.length && out.length < WALK_MAX_FILES) {
+      await Promise.all(Array.from({ length: Math.min(WALK_CONCURRENCY, queue.length - at) }, worker))
+    }
+    return out
   }
 
   const handleOf = (upload: string) => JSON.parse(upload) as Handle
@@ -309,8 +330,10 @@ export const googleAgent: SiteAgent = (port, options) => {
       return null
     },
     list: async (prefix: string) => {
-      const parents = await folderSet([...base, ...split(prefix)])
-      return parents.length === 0 ? [] : walk(parents, prefix)
+      const rooted = prefix.startsWith('/')
+      const sub = split(rooted ? prefix.slice(1) : prefix)
+      const parents = await folderSet(rooted ? sub : [...base, ...sub])
+      return parents.length === 0 ? [] : walk(parents, sub.join('/'))
     },
     begin: async (path: string, total: number) => {
       const { title, dirs } = where(path)

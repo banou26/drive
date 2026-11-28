@@ -262,7 +262,9 @@ export const onedriveAgent: SiteAgent = (port, options) => {
 
   const split = (path: string) => (path === '' ? [] : path.split('/').filter(Boolean))
   const base = split(options.folder)
-  const segmentsOf = (path: string) => [...base, ...split(path)]
+  const segmentsOf = (path: string) => (path.startsWith('/') ? split(path.slice(1)) : [...base, ...split(path)])
+  const WALK_CONCURRENCY = 4
+  const WALK_MAX_FILES = 5_000
 
   const itemUrl = (api: string, segments: string[], suffix = '') =>
     (segments.length === 0 ? `${api}/drive/root${suffix}` : `${api}/drive/root:/${segments.map(encodeURIComponent).join('/')}:${suffix}`)
@@ -293,35 +295,54 @@ export const onedriveAgent: SiteAgent = (port, options) => {
     return ((await accepted(created, 'a new folder')).json() as Promise<Item>).then(item => item.id)
   }
 
-  const walk = async (api: string, startUrl: string, prefix: string): Promise<{ path: string, size: number, modified: number }[]> => {
-    const items: Item[] = []
-    let next: string | null = startUrl
-    while (next) {
-      const response = await send(next)
-      if (response.status === 404) return []
-      const page = await (await accepted(response, 'a listing')).json() as { value?: Item[], '@odata.nextLink'?: unknown }
-      items.push(...(page.value ?? []))
-      const link = page['@odata.nextLink']
-      if (link === undefined || link === null) {
-        next = null
-      } else {
-        if (!isApiUrl(link)) throw unavailable('OneDrive gave an address it does not list files from.')
-        next = link
-      }
-    }
-    const folders: Array<{ id: string, path: string }> = []
+  const walk = async (api: string, startUrl: string, startPrefix: string): Promise<{ path: string, size: number, modified: number }[]> => {
     const files: Array<{ path: string, size: number, modified: number }> = []
-    for (const item of items) {
-      if (!item.name) continue
-      const at = prefix ? `${prefix}/${item.name}` : item.name
-      if (item.folder) folders.push({ id: item.id, path: at })
-      else if (item.file && typeof item.size === 'number') {
-        files.push({ path: at, size: item.size, modified: Date.parse(item.lastModifiedDateTime ?? '') || 0 })
+    const queue: Array<{ url: string, prefix: string }> = [{ url: startUrl, prefix: startPrefix }]
+    let at = 0
+    const worker = async () => {
+      while (at < queue.length && files.length < WALK_MAX_FILES) {
+        const task = queue[at++]
+        if (!task) break
+        const items: Item[] = []
+        let next: string | null = task.url
+        let missing = false
+        while (next) {
+          const response = await send(next)
+          if (response.status === 404) {
+            missing = true
+            break
+          }
+          const page = await (await accepted(response, 'a listing')).json() as { value?: Item[], '@odata.nextLink'?: unknown }
+          items.push(...(page.value ?? []))
+          const link = page['@odata.nextLink']
+          if (link === undefined || link === null) {
+            next = null
+          } else {
+            if (!isApiUrl(link)) throw unavailable('OneDrive gave an address it does not list files from.')
+            next = link
+          }
+        }
+        if (missing) continue
+        for (const item of items) {
+          if (!item.name) continue
+          const path = task.prefix ? `${task.prefix}/${item.name}` : item.name
+          if (item.folder) {
+            queue.push({
+              url: `${api}/drive/items/${encodeURIComponent(item.id)}/children?$top=1000&$select=id,name,size,folder,file,lastModifiedDateTime`,
+              prefix: path,
+            })
+          } else if (item.file && typeof item.size === 'number') {
+            if (files.length < WALK_MAX_FILES) {
+              files.push({ path, size: item.size, modified: Date.parse(item.lastModifiedDateTime ?? '') || 0 })
+            }
+          }
+        }
       }
     }
-    const nested = await Promise.all(folders.map(folder =>
-      walk(api, `${api}/drive/items/${encodeURIComponent(folder.id)}/children?$top=1000&$select=id,name,size,folder,file,lastModifiedDateTime`, folder.path)))
-    return [...files, ...nested.flat()]
+    while (at < queue.length && files.length < WALK_MAX_FILES) {
+      await Promise.all(Array.from({ length: Math.min(WALK_CONCURRENCY, queue.length - at) }, worker))
+    }
+    return files
   }
 
   const handleOf = (upload: string) => JSON.parse(upload) as Handle
@@ -456,7 +477,7 @@ export const onedriveAgent: SiteAgent = (port, options) => {
     },
     list: async (prefix: string) => {
       const api = await baseOf()
-      const normalized = split(prefix).join('/')
+      const normalized = split(prefix.startsWith('/') ? prefix.slice(1) : prefix).join('/')
       return walk(api, itemUrl(api, segmentsOf(prefix), '/children?$top=1000&$select=id,name,size,folder,file,lastModifiedDateTime'), normalized)
     },
     begin: async (path: string, total: number) => {

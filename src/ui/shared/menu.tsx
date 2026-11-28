@@ -32,7 +32,7 @@ const place = (anchor: Anchor, width: number, height: number) => {
   return { left: Math.max(EDGE, Math.min(left, innerWidth - width - EDGE)), top: Math.max(EDGE, top) }
 }
 
-const itemsOf = (menu: HTMLElement | null) => [...(menu?.querySelectorAll<HTMLElement>('[role^="menuitem"]') ?? [])]
+const itemsOf = (menu: HTMLElement | null) => [...(menu?.querySelectorAll<HTMLElement>(':scope > [role^="menuitem"]') ?? [])]
 
 type Props = { anchor: Anchor, label: string, onClose: () => void, children: ReactNode }
 
@@ -68,11 +68,19 @@ const Menu = ({ anchor, label, onClose, children }: Props) => {
     const outside = (event: PointerEvent) => {
       if (!ref.current?.contains(event.target as Node)) latest.current()
     }
+    const escape = (event: globalThis.KeyboardEvent) => {
+      if (event.key !== 'Escape') return
+      event.preventDefault()
+      event.stopPropagation()
+      latest.current()
+    }
     const away = () => latest.current()
     document.addEventListener('pointerdown', outside, true)
+    document.addEventListener('keydown', escape)
     window.addEventListener('resize', away)
     return () => {
       document.removeEventListener('pointerdown', outside, true)
+      document.removeEventListener('keydown', escape)
       window.removeEventListener('resize', away)
     }
   }, [])

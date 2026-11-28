@@ -108,6 +108,22 @@ const contentRows: { rule: string, drafts: Draft[], content: unknown }[] = [
     content: CONTENT,
   },
   { rule: 'media without blob is no content', drafts: [{ e: 'content', id: 'c1', g: 'media', v: MEDIA }], content: undefined },
+  {
+    rule: 'omitted is absent when every omit register is unset or false',
+    drafts: [blob, { e: 'content', id: 'c1', g: 'omit', k: 'fkn', v: true }, { e: 'content', id: 'c1', g: 'omit', k: 'fkn', v: false }],
+    content: CONTENT,
+  },
+  {
+    rule: 'omitted lists true keys with fkn first then lexicographically',
+    drafts: [
+      blob,
+      { e: 'content', id: 'c1', g: 'omit', k: 'zeta', v: true },
+      { e: 'content', id: 'c1', g: 'omit', k: 'alpha', v: true },
+      { e: 'content', id: 'c1', g: 'omit', k: 'fkn', v: true },
+      { e: 'content', id: 'c1', g: 'omit', k: 'beta', v: false },
+    ],
+    content: { ...CONTENT, omitted: ['fkn', 'alpha', 'zeta'] },
+  },
 ]
 
 const info = (name: string, createdAt = 5): Draft => ({ e: 'album', id: 'a1', g: 'info', v: { name, createdAt } })

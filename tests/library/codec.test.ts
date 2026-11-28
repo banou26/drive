@@ -69,6 +69,8 @@ const VALID: Op[] = [
   { s: S, e: 'share', id: 's2', g: 'info', v: { kind: 'album', target: 'a1', name: 'A', madeAt: 0, count: 0, manifest: { locator: LOCATOR, key: KEY }, pack: null, exposed: [] } },
   { s: S, e: 'share', id: 's1', g: 'ending', v: true },
   { s: S, e: 'share', id: 's1', g: 'dead', v: true },
+  { s: S, e: 'content', id: 'c1', g: 'omit', k: 'fkn', v: true },
+  { s: S, e: 'content', id: 'c1', g: 'omit', k: 'b1', v: false },
   { s: S, e: 'backend', id: 'b6', g: 'config', v: { kind: 'site', name: 'Files', provider: 'memory-2', jar: 'persistent', folder: 'Apps/Drive', encrypted: true, mirror: false } },
   { s: S, e: 'backend', id: 'b7', g: 'config', v: { kind: 'site', name: 'Files', provider: 'm', jar: 'native', folder: 'd'.repeat(255), encrypted: false, mirror: true } },
 ]
@@ -247,6 +249,10 @@ const badOps: [string, Op][] = [
   ['a share info on an album', op({ ...share, e: 'album' })],
   ['an ending that is not boolean', op({ s: S, e: 'share', id: 's1', g: 'ending', v: 1 })],
   ['an ending on an album', op({ s: S, e: 'album', id: 'a1', g: 'ending', v: true })],
+  ['an omit without k', op({ s: S, e: 'content', id: 'c1', g: 'omit', v: true })],
+  ['an omit with a slash in k', op({ s: S, e: 'content', id: 'c1', g: 'omit', k: 'a/b', v: true })],
+  ['an omit that is not boolean', op({ s: S, e: 'content', id: 'c1', g: 'omit', k: 'fkn', v: 1 })],
+  ['an omit on a file', op({ s: S, e: 'file', id: 'f1', g: 'omit', k: 'fkn', v: true })],
 ]
 
 describe('decoding rejects', () => {

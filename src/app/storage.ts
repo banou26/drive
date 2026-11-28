@@ -82,6 +82,7 @@ export const createStorage = (parts: Parts, deps: {
   site?: (id: Id) => SiteSession | null
   /** Called when a folder becomes usable, so the copies it wants can be made. */
   changed?: () => void
+  onRemoved?: (id: Id) => void
   newId?: () => Id
 }): StorageCommands => {
   const { library } = parts
@@ -119,7 +120,7 @@ export const createStorage = (parts: Parts, deps: {
       return setConfig(backendId, { ...config, mirror: on })
     },
     setFknMirror: on => setStorage({ fknMirror: on }),
-    remove: id => {
+    remove: async id => {
       const view = library.view()
       if (!view.backends.has(id)) return refuse('That storage is gone.')
       if (view.storage.primary === id) return refuse('The default storage cannot be removed.')
@@ -127,12 +128,13 @@ export const createStorage = (parts: Parts, deps: {
       const sole = liveContents(view).filter(content =>
         !isPack(content) && content.replicas.length > 0 && content.replicas.every(replica => replica.backendId === id)).length
       if (sole > 0) return refuse(`${sole} ${sole === 1 ? 'file exists' : 'files exist'} only on this storage.`, { count: sole })
-      return library.commit([
+      await library.commit([
         { e: 'backend', id, g: 'dead', v: true },
         ...[...view.contents.values()]
           .filter(content => content.replicas.some(replica => replica.backendId === id))
           .map(content => ({ e: 'content', id: content.id, g: 'replica', k: id, v: null }) as const),
       ])
+      deps.onRemoved?.(id)
     },
     evacuate: async id => {
       const view = library.view()

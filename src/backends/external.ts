@@ -71,6 +71,14 @@ export const createExternalBackend = (entry: BackendEntry, raw: RawStore, option
     ({ backendId: entry.id, locator, encrypted, storedSize })
   const remove = (replica: Replica) => guard(raw.remove(replica.locator))
 
+  const toRawPath = (path: string) => (entry.kind === 'site' ? `/${path}` : path)
+  const crawl: NonNullable<Backend['crawl']> = {
+    list: () => guard(raw.list(entry.kind === 'site' ? '/' : '')),
+    open: async (path, size, signal) =>
+      ({ size, read: (start, end, readSignal) => guardStream(raw.read(toRawPath(path), start, end, readSignal ?? signal)) }),
+    remove: path => guard(raw.remove(toRawPath(path))),
+  }
+
   if (entry.encrypted) {
     return {
       id: entry.id,
@@ -82,12 +90,16 @@ export const createExternalBackend = (entry: BackendEntry, raw: RawStore, option
         return { replica: stored(locator, sealed.size, true), key }
       },
       open: async (replica, key, signal) => {
+        if (!replica.encrypted) {
+          return { size: replica.storedSize, read: (start, end, readSignal) => guardStream(raw.read(replica.locator, start, end, readSignal ?? signal)) }
+        }
         const plain = await guard(decrypt(rawReadable(raw, replica.locator, 0, replica.storedSize, signal), key, { signal }))
         return { size: plain.size, read: (start, end) => guardStream(plain.slice(start, end).stream()) }
       },
       remove,
       list: async () =>
         (await guard(raw.list(OBJECTS))).map(object => ({ locator: object.path, created: object.modified, ready: true })),
+      crawl,
     }
   }
 
@@ -116,6 +128,7 @@ export const createExternalBackend = (entry: BackendEntry, raw: RawStore, option
     remove,
     list: async () => [],
     inPlace: (replica, place) => {
+      if (replica.locator.startsWith('/')) return true
       const { plain, tagged } = paths(place)
       return replica.locator === plain || replica.locator === tagged
     },
@@ -129,5 +142,6 @@ export const createExternalBackend = (entry: BackendEntry, raw: RawStore, option
       if (replica.locator !== tagged) await guard(raw.copy(replica.locator, tagged))
       return { ...replica, locator: tagged }
     },
+    crawl,
   }
 }

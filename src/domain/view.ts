@@ -1,6 +1,6 @@
 import type { Registers } from './merge'
 import type { Entity, Op } from './ops'
-import type { Album, BackendEntry, Content, Id, LibraryView, Node, Replica, Share, StorageSettings } from './types'
+import type { Album, BackendEntry, Content, Id, LibraryView, Node, Share, StorageSettings } from './types'
 
 import { registersOf } from './merge'
 import { entityKey, registerKey, SETTINGS_ID } from './ops'
@@ -36,23 +36,35 @@ const nodeOf = (registers: Registers, e: 'folder' | 'file', id: Id): Node | unde
   return { ...folder, sharedAt: read(registers, e, id, 'share') ?? null, contentId: body.contentId, modifiedAt: body.modifiedAt }
 }
 
-const byBackend = (a: Replica, b: Replica) => {
-  if (a.backendId === FKN_BACKEND) return -1
-  if (b.backendId === FKN_BACKEND) return 1
-  return a.backendId < b.backendId ? -1 : 1
+const compareBackendId = (a: string, b: string) => {
+  if (a === FKN_BACKEND) return -1
+  if (b === FKN_BACKEND) return 1
+  return a < b ? -1 : a > b ? 1 : 0
 }
 
 const contentOf = (registers: Registers, id: Id): Content | undefined => {
   const blob = read(registers, 'content', id, 'blob')
   if (!blob) return undefined
-  const replicas = registersOf(registers, entityKey({ e: 'content', id }))
+  const regs = registersOf(registers, entityKey({ e: 'content', id }))
+  const replicas = regs
     .flatMap(op => (op.g === 'replica' && op.v ? [{ backendId: op.k, ...op.v }] : []))
-    .sort(byBackend)
+    .sort((a, b) => compareBackendId(a.backendId, b.backendId))
+  const omitted = regs
+    .flatMap(op => (op.g === 'omit' && op.v ? [op.k] : []))
+    .sort(compareBackendId)
   const { size, mime, key, sha256 } = blob
   const media = read(registers, 'content', id, 'media')
   const thumbs = read(registers, 'content', id, 'thumbs')
   return {
-    id, size, mime, key, ...(sha256 === undefined ? {} : { sha256 }), replicas, ...(media ? { media } : {}), ...(thumbs ? { thumbs } : {}),
+    id,
+    size,
+    mime,
+    key,
+    ...(sha256 === undefined ? {} : { sha256 }),
+    replicas,
+    ...(omitted.length > 0 ? { omitted } : {}),
+    ...(media ? { media } : {}),
+    ...(thumbs ? { thumbs } : {}),
   }
 }
 

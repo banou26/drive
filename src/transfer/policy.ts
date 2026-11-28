@@ -80,7 +80,7 @@ export const liveContents = (view: LibraryView): Content[] => {
 export const missingCopies = (view: LibraryView): MissingCopy[] => {
   const targets = targetsOf(view)
   return liveContents(view).flatMap(content => targets
-    .filter(target => !content.replicas.some(replica => replica.backendId === target))
+    .filter(target => !content.omitted?.includes(target) && !content.replicas.some(replica => replica.backendId === target))
     .map(target => ({ content, target })))
 }
 

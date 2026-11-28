@@ -1,11 +1,14 @@
 import type { Content, FileNode, LibraryView, Media } from '../../domain/types'
 
+import { contentProviders } from '../../domain/providers'
 import { parentOf } from '../../domain/tree'
 import { formatSize } from '../shared/format'
 
 export type InfoLink = { text: string, href: string }
 
-export type InfoRow = { key: 'date' | 'name' | 'size' | 'camera' | 'place', text: string } | { key: 'folder' | 'albums', links: InfoLink[] }
+export type InfoRow =
+  | { key: 'date' | 'name' | 'size' | 'camera' | 'place' | 'providers', text: string }
+  | { key: 'folder' | 'albums', links: InfoLink[] }
 
 /** `timeZone` is where a date the file did not place is shown, this device's by default. */
 export type InfoOptions = { locale?: string, timeZone?: string }
@@ -41,8 +44,10 @@ export const infoRows = (node: FileNode, content: Content | undefined, view: Lib
     .filter(album => album.items.has(node.id))
     .sort((a, b) => a.name.localeCompare(b.name) || (a.id < b.id ? -1 : 1))
     .map(album => ({ text: album.name, href: `/albums/${album.id}` }))
+  const providers = contentProviders(view, content)
   return [
     ...factRows({ name: node.name, size: content?.size, modifiedAt: node.modifiedAt, media: content?.media }, options),
+    ...(providers.length > 0 ? [{ key: 'providers' as const, text: `Stored in ${providers.map(p => `${p.name} (${p.tag})`).join(', ')}` }] : []),
     { key: 'folder', links: [{ text: 'Show in folder', href: folder === null ? '/files' : `/files/${folder}` }] },
     ...(albums.length > 0 ? [{ key: 'albums', links: albums } as const] : []),
   ]

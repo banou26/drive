@@ -79,6 +79,8 @@ export type Content = {
   key: string
   sha256?: string
   replicas: Replica[]
+  /** Backends this content was explicitly removed from, so reconciliation does not copy it back there. */
+  omitted?: readonly string[]
   media?: Media
   thumbs?: Thumbs
 }
