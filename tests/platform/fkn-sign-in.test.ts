@@ -1,9 +1,13 @@
 // The sign-in window goes through @banou/fkn-3p-auth, which must open it on the click itself, ask nothing it does not
 // need (never Evaluation on Google's pages), and turn every way the window can end into one outcome. This runs the real
 // package against a mocked @fkn/lib, so what reaches attachFrame and the window is what the app would send.
+import type { SiteProvider } from '../../src/backends/site/agent'
 import type { SignInRequest } from '../../src/platform/port'
 
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vite-plus/test'
+
+import { GOOGLE_DRIVE } from '../../src/backends/site/google'
+import { ONEDRIVE } from '../../src/backends/site/onedrive'
 
 const named = (name: string, fields: object = {}) => Object.assign(new Error(name), { name }, fields)
 
@@ -21,49 +25,75 @@ vi.mock('@fkn/lib/cloud/fs', () => ({}))
 vi.mock('@fkn/lib/extension', () => ({ isExtensionExposed: () => false }))
 vi.mock('@fkn/lib/storage', () => ({}))
 
-/** A window as `attachFrame({ window })` resolves it, signed in once `signIn()` is called, with every call recorded. */
+/** A window as `attachFrame({ window })` resolves it, driven by `state.signedIn`, `state.rejected`, and `emitDocument()`, with every call recorded. */
 const fakeWindow = () => {
   let end = () => {}
   const closed = new Promise<void>(resolve => {
     end = resolve
   })
-  const state = { signedIn: false, clicks: [] as string[], read: [] as string[] }
+  const docListeners = new Set<(event: { origin: string }) => void>()
+  const state = {
+    signedIn: false,
+    rejected: false,
+    clicks: [] as string[],
+    clickReasons: [] as Array<string | undefined>,
+    read: [] as string[],
+    styles: [] as string[],
+  }
+  const matches = (selector: string) =>
+    state.signedIn ||
+    selector.includes('ServiceLogin') ||
+    (state.rejected && (selector.includes('accounts/answer/7675428') || selector.includes('/restart')))
   const frame = {
     backend: () => 'cloud' as const,
     closed,
     close: vi.fn(async () => end()),
-    on: vi.fn(),
+    on: vi.fn((type: string, listener: (event: { origin: string }) => void, opts?: { signal?: AbortSignal }) => {
+      if (type !== 'document') return
+      docListeners.add(listener)
+      opts?.signal?.addEventListener('abort', () => docListeners.delete(listener), { once: true })
+    }),
     goto: vi.fn(async () => {}),
     evaluate: vi.fn(async () => true),
-    addStyleTag: vi.fn(async () => {}),
+    addStyleTag: vi.fn(async ({ content }: { content: string }) => {
+      state.styles.push(content)
+    }),
     locator: vi.fn((selector: string) => {
       const chain = {
         first: () => chain,
         count: async () => {
           state.read.push(selector)
-          return state.signedIn || selector.includes('ServiceLogin') ? 1 : 0
+          return matches(selector) ? 1 : 0
         },
-        isVisible: async () => true,
-        click: async () => {
+        isVisible: async () => matches(selector),
+        click: async (options?: { reason?: string }) => {
           state.clicks.push(selector)
+          state.clickReasons.push(options?.reason)
         },
       }
       return chain
     }),
   }
-  return { frame, state, end }
+  const emitDocument = (origin: string) => {
+    for (const listener of docListeners) listener({ origin })
+  }
+  return { frame, state, end, emitDocument }
 }
 
 const REQUEST: SignInRequest = { id: 'memory', url: 'https://files.example.test/sign-in', domains: ['files.example.test'], jar: 'persistent', signedIn: '#account' }
 
-const GOOGLE: SignInRequest = {
-  id: 'google-drive',
-  url: 'https://accounts.google.com/ServiceLogin?continue=https://drive.google.com/drive/my-drive',
-  domains: ['drive.google.com', 'accounts.google.com'],
-  jar: 'native',
-  signedIn: 'button[guidedhelpid="new_menu_button"]',
-  with: 'google',
-}
+const requestOf = (provider: SiteProvider, jar: SignInRequest['jar']): SignInRequest => ({
+  id: provider.id,
+  url: provider.signInUrl,
+  domains: provider.domains,
+  jar,
+  signedIn: provider.signedIn,
+  ...(provider.signInWith ? { with: provider.signInWith } : {}),
+})
+
+const GOOGLE = requestOf(GOOGLE_DRIVE, 'native')
+const GOOGLE_PERSISTENT = requestOf(GOOGLE_DRIVE, 'persistent')
+const ONEDRIVE_REQUEST = requestOf(ONEDRIVE, 'persistent')
 
 /** A platform from a fresh copy of the module, so the library starts unloaded. */
 const platform = async () => (await import('../../src/platform/fkn')).createFknPlatform()
@@ -177,6 +207,108 @@ describe('once the library has loaded', () => {
     frame.goto.mockRejectedValue(new Error('the sign-in page did not load'))
     lib.attachFrame.mockResolvedValue(frame)
     expect(await made.frames.signIn(REQUEST)).toBe('failed')
+    expect(frame.close).toHaveBeenCalled()
+  })
+
+  test('Google hides the rejected-browser screen on persistent cloud sign-in, clicks Try again, and finishes', async () => {
+    const made = await warmed()
+    const { frame, state, emitDocument } = fakeWindow()
+    frame.goto.mockImplementationOnce(async () => {
+      state.rejected = true
+      emitDocument('https://accounts.google.com')
+    })
+    lib.attachFrame.mockResolvedValue(frame)
+    const signing = made.frames.signIn(GOOGLE_PERSISTENT)
+    await vi.advanceTimersByTimeAsync(10)
+    expect(state.styles).toHaveLength(1)
+    expect(state.styles[0]).toContain('accounts/answer/7675428')
+    expect(state.styles[0]).toContain('opacity: 0 !important')
+    await vi.advanceTimersByTimeAsync(1_000)
+    expect(state.clicks).toEqual(['a[href*="/restart"]'])
+    expect(state.clickReasons).toEqual(['Help navigate Google sign-in steps'])
+    state.rejected = false
+    state.signedIn = true
+    await vi.advanceTimersByTimeAsync(1_000)
+    expect(await signing).toBe('authed')
+    expect(frame.evaluate).not.toHaveBeenCalled()
+    expect(frame.close).toHaveBeenCalled()
+  })
+
+  test('Google stops retrying rejected-browser after two clicks and reveals the same document once past cooldown', async () => {
+    const made = await warmed()
+    const { frame, state, end, emitDocument } = fakeWindow()
+    frame.goto.mockImplementationOnce(async () => {
+      state.rejected = true
+      emitDocument('https://accounts.google.com')
+    })
+    lib.attachFrame.mockResolvedValue(frame)
+    const signing = made.frames.signIn(GOOGLE_PERSISTENT)
+    await vi.advanceTimersByTimeAsync(1_010)
+    expect(state.clicks).toHaveLength(1)
+    await vi.advanceTimersByTimeAsync(3_000)
+    expect(state.clicks).toHaveLength(2)
+    await vi.advanceTimersByTimeAsync(3_000)
+    expect(state.clicks).toEqual(['a[href*="/restart"]', 'a[href*="/restart"]'])
+    expect(state.styles).toHaveLength(2)
+    expect(state.styles[0]).toContain('opacity: 0 !important')
+    expect(state.styles[1]).toContain('opacity: 1 !important')
+    await vi.advanceTimersByTimeAsync(4_000)
+    expect(state.clicks).toHaveLength(2)
+    expect(state.styles).toHaveLength(2)
+    end()
+    await vi.advanceTimersByTimeAsync(10)
+    expect(await signing).toBe('closed')
+  })
+
+  test('Google hides each rejected document up to two retries and leaves the post-cap document unhidden', async () => {
+    const made = await warmed()
+    const { frame, state, end, emitDocument } = fakeWindow()
+    frame.goto.mockImplementationOnce(async () => {
+      state.rejected = true
+      emitDocument('https://accounts.google.com')
+    })
+    lib.attachFrame.mockResolvedValue(frame)
+    const signing = made.frames.signIn(GOOGLE_PERSISTENT)
+    await vi.advanceTimersByTimeAsync(1_010)
+    expect(state.clicks).toHaveLength(1)
+    expect(state.styles).toHaveLength(1)
+    expect(state.styles[0]).toContain('opacity: 0 !important')
+    emitDocument('https://accounts.google.com')
+    await vi.advanceTimersByTimeAsync(10)
+    expect(state.styles).toHaveLength(2)
+    expect(state.styles[1]).toContain('opacity: 0 !important')
+    await vi.advanceTimersByTimeAsync(3_000)
+    expect(state.clicks).toHaveLength(2)
+    emitDocument('https://accounts.google.com')
+    await vi.advanceTimersByTimeAsync(10)
+    expect(state.styles).toHaveLength(2)
+    await vi.advanceTimersByTimeAsync(4_000)
+    expect(state.clicks).toEqual(['a[href*="/restart"]', 'a[href*="/restart"]'])
+    expect(state.styles).toHaveLength(2)
+    end()
+    await vi.advanceTimersByTimeAsync(10)
+    expect(await signing).toBe('closed')
+  })
+
+  test('OneDrive opens with persistent cookies, all provider domains, no extra permissions, and no style or script access', async () => {
+    const made = await warmed()
+    const { frame, state } = fakeWindow()
+    lib.attachFrame.mockResolvedValue(frame)
+    const signing = made.frames.signIn(ONEDRIVE_REQUEST)
+    expect(lib.attachFrame.mock.calls[0]?.[0]).toEqual({
+      window: {},
+      domains: ONEDRIVE.domains,
+      cookies: 'persistent',
+    })
+    await vi.advanceTimersByTimeAsync(1_500)
+    state.signedIn = true
+    await vi.advanceTimersByTimeAsync(1_000)
+    expect(await signing).toBe('authed')
+    expect(frame.goto).toHaveBeenCalledWith(ONEDRIVE.signInUrl, expect.objectContaining({ waitUntil: 'commit' }))
+    expect([...new Set(state.read)]).toEqual([ONEDRIVE.signedIn])
+    expect(frame.evaluate).not.toHaveBeenCalled()
+    expect(frame.addStyleTag).not.toHaveBeenCalled()
+    expect(state.clicks).toEqual([])
     expect(frame.close).toHaveBeenCalled()
   })
 

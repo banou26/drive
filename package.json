@@ -21,7 +21,7 @@
     "test:e2e:storage": "npm run build:test && node scripts/e2e-storage.mjs"
   },
   "dependencies": {
-    "@banou/fkn-3p-auth": "^0.1.0",
+    "@banou/fkn-3p-auth": "^0.1.1",
     "@banou/media-player": "^0.10.65",
     "@banou/ponyfill": "^0.0.17",
     "@emotion/react": "^11.14.0",
