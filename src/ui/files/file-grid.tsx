@@ -14,9 +14,11 @@ import { kindOf } from '../../domain/sniff'
 import { isFile } from '../../domain/types'
 import { formatDate, formatSize } from '../shared/format'
 import IconButton from '../shared/icon-button'
-import { dropStyle } from './list-style'
+import { dropStyle, marqueeBoxStyle } from './list-style'
+import { intersects } from './marquee'
 import { carriesFiles } from './pick'
 import ProviderBadges from './provider-badges'
+import { useMarquee } from './use-marquee'
 
 const wrapStyle = css`
   position: relative;
@@ -24,6 +26,10 @@ const wrapStyle = css`
   min-height: 0;
   overflow-y: auto;
   outline: none;
+`
+
+const draggingStyle = css`
+  user-select: none;
 `
 
 const gridStyle = css`
@@ -192,11 +198,37 @@ const FileGrid = (props: Props) => {
   const ids = rows.map(row => row.node.id)
   const activeIndex = selection.active === null ? -1 : ids.indexOf(selection.active)
   const activeRow = rows[activeIndex]
+  const marquee = useMarquee({
+    containerRef: ref,
+    ids,
+    selection,
+    dispatch,
+    hitTest: rect => {
+      const container = ref.current
+      const gridEl = gridRef.current
+      if (!container || !gridEl) return []
+      const box = container.getBoundingClientRect()
+      const hitSet = new Set<Id>()
+      for (const el of gridEl.querySelectorAll<HTMLElement>('[data-item-id]')) {
+        const id = el.dataset.itemId
+        if (!id) continue
+        const b = el.getBoundingClientRect()
+        const itemRect = {
+          left: b.left - box.left + container.scrollLeft,
+          top: b.top - box.top + container.scrollTop,
+          right: b.right - box.left + container.scrollLeft,
+          bottom: b.bottom - box.top + container.scrollTop,
+        }
+        if (intersects(rect, itemRect)) hitSet.add(id)
+      }
+      return ids.filter(id => hitSet.has(id))
+    },
+  })
 
   useEffect(() => {
-    if (!activeRow) return
+    if (!activeRow || marquee.dragging) return
     document.getElementById(`card-${activeRow.node.id}`)?.scrollIntoView({ block: 'nearest' })
-  }, [activeRow])
+  }, [activeRow, marquee.dragging])
 
   const columnsCount = () => {
     const first = gridRef.current?.firstElementChild as HTMLElement | null
@@ -255,8 +287,10 @@ const FileGrid = (props: Props) => {
       aria-multiselectable
       aria-activedescendant={activeRow ? `card-${activeRow.node.id}` : undefined}
       tabIndex={0}
-      css={[wrapStyle, target === null && dropStyle]}
+      css={[wrapStyle, target === null && dropStyle, marquee.dragging && draggingStyle]}
       onKeyDown={onKeyDown}
+      onPointerDown={marquee.onPointerDown}
+      onClickCapture={marquee.onClickCapture}
       onDragOver={over}
       onDragLeave={event => {
         if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setTarget(undefined)
@@ -287,6 +321,7 @@ const FileGrid = (props: Props) => {
                 key={node.id}
                 role="gridcell"
                 id={`card-${node.id}`}
+                data-item-id={node.id}
                 aria-label={node.name}
                 aria-selected={selected}
                 data-active={active || undefined}
@@ -355,6 +390,19 @@ const FileGrid = (props: Props) => {
           })}
         </div>
       )}
+      {marquee.rect ? (
+        <div
+          data-marquee
+          aria-hidden
+          css={marqueeBoxStyle}
+          style={{
+            left: marquee.rect.left,
+            top: marquee.rect.top,
+            width: marquee.rect.right - marquee.rect.left,
+            height: marquee.rect.bottom - marquee.rect.top,
+          }}
+        />
+      ) : null}
     </div>
   )
 }

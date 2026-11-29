@@ -8,7 +8,7 @@ import { columnsStyle, HEADER_HEIGHT } from './list-style'
 const style = css`
   position: sticky;
   top: 0;
-  z-index: 1;
+  z-index: 3;
   height: ${HEADER_HEIGHT}px;
   border-bottom: 1px solid var(--border);
   background: var(--surface);

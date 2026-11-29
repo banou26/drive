@@ -7,13 +7,15 @@ import type { Selection, SelectionAction } from './selection'
 import type { UpdatingFile } from './updating'
 
 import { css } from '@emotion/react'
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 
 import { useVirtual } from '../shared/use-virtual'
 import ListHeader from './list-header'
-import { dropStyle, HEADER_HEIGHT, ROW_HEIGHT } from './list-style'
+import { dropStyle, HEADER_HEIGHT, marqueeBoxStyle, ROW_HEIGHT } from './list-style'
+import { listHits } from './marquee'
 import { carriesFiles } from './pick'
 import Row from './row'
+import { useMarquee } from './use-marquee'
 
 const style = css`
   position: relative;
@@ -29,6 +31,10 @@ const style = css`
   &:focus-visible:not(:has([data-active])) {
     box-shadow: inset 0 0 0 2px var(--focus);
   }
+`
+
+const draggingStyle = css`
+  user-select: none;
 `
 
 const emptyStyle = css`
@@ -68,20 +74,29 @@ type Props = {
 const FileList = (props: Props) => {
   const { label, rows, sort, onSort, dateLabel, location, updatingFor, selection, dispatch, onOpen, onMenu, onStar, onDrop, empty } = props
   const { ref, start, end, viewport } = useVirtual(rows.length, ROW_HEIGHT, HEADER_HEIGHT)
+  const rowGroupRef = useRef<HTMLDivElement>(null)
   const [target, setTarget] = useState<Target>(undefined)
   const ids = rows.map(row => row.node.id)
   const activeIndex = selection.active === null ? -1 : ids.indexOf(selection.active)
   const activeRow = rows[activeIndex]
   const [now] = useState(Date.now)
+  const marquee = useMarquee({
+    containerRef: ref,
+    ids,
+    selection,
+    dispatch,
+    headerHeight: HEADER_HEIGHT,
+    hitTest: rect => listHits(ids, rect, ROW_HEIGHT, HEADER_HEIGHT),
+  })
 
   useEffect(() => {
     const element = ref.current
-    if (!element || activeIndex < 0) return
+    if (!element || activeIndex < 0 || marquee.dragging) return
     const top = activeIndex * ROW_HEIGHT
     const bottom = top + ROW_HEIGHT + HEADER_HEIGHT
     if (top < element.scrollTop) element.scrollTop = top
     else if (bottom > element.scrollTop + element.clientHeight) element.scrollTop = bottom - element.clientHeight
-  }, [activeIndex, ref])
+  }, [activeIndex, marquee.dragging, ref])
 
   const pick = (row: RowData, how: PickMode) => {
     ref.current?.focus({ preventScroll: true })
@@ -136,19 +151,21 @@ const FileList = (props: Props) => {
       aria-colcount={location ? 5 : 4}
       aria-activedescendant={visible && activeRow ? `row-${activeRow.node.id}` : undefined}
       tabIndex={0}
-      css={[style, target === null && dropStyle]}
+      css={[style, target === null && dropStyle, marquee.dragging && draggingStyle]}
       onKeyDown={onKeyDown}
+      onPointerDown={marquee.onPointerDown}
+      onClickCapture={marquee.onClickCapture}
       onDragOver={over}
       onDragLeave={event => {
         if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setTarget(undefined)
       }}
       onDrop={drop}
       onClick={event => {
-        if (event.target === event.currentTarget || event.target === event.currentTarget.lastElementChild) dispatch({ type: 'clear' })
+        if (event.target === event.currentTarget || event.target === rowGroupRef.current) dispatch({ type: 'clear' })
       }}
     >
       <ListHeader sort={sort} onSort={onSort} dateLabel={dateLabel} location={location !== undefined} />
-      <div role="rowgroup" style={{ position: 'relative', height: rows.length * ROW_HEIGHT }}>
+      <div ref={rowGroupRef} role="rowgroup" style={{ position: 'relative', height: rows.length * ROW_HEIGHT }}>
         {rows.slice(start, end).map((row, offset) => (
           <Row
             key={row.node.id}
@@ -168,6 +185,19 @@ const FileList = (props: Props) => {
           />
         ))}
       </div>
+      {marquee.rect ? (
+        <div
+          data-marquee
+          aria-hidden
+          css={marqueeBoxStyle}
+          style={{
+            left: marquee.rect.left,
+            top: marquee.rect.top,
+            width: marquee.rect.right - marquee.rect.left,
+            height: marquee.rect.bottom - marquee.rect.top,
+          }}
+        />
+      ) : null}
       {rows.length === 0 ? <div css={emptyStyle}>{empty}</div> : null}
     </div>
   )

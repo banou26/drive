@@ -41,3 +41,12 @@ export const dropStyle = css`
   outline: 2px dashed var(--accent);
   outline-offset: -2px;
 `
+
+export const marqueeBoxStyle = css`
+  position: absolute;
+  z-index: 2;
+  border: 1px solid var(--accent);
+  border-radius: 3px;
+  background: var(--accent-wash);
+  pointer-events: none;
+`

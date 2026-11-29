@@ -69,6 +69,18 @@ describe('select', () => {
     expect(run({ type: 'click', id: 'c' }, { type: 'reset' })).toEqual(emptySelection)
   })
 
+  test('replace sets selection, anchor, and active, with optional overrides for marquee drags', () => {
+    const plain = run({ type: 'click', id: 'e' }, { type: 'replace', ids: ['b', 'c'] })
+    expect(chosen(plain)).toEqual(['b', 'c'])
+    expect(plain.anchor).toBe('b')
+    expect(plain.active).toBe('c')
+
+    const midDrag = select(plain, { type: 'replace', ids: ['a', 'b'], anchor: 'a', active: 'c' })
+    expect(chosen(midDrag)).toEqual(['a', 'b'])
+    expect(midDrag.anchor).toBe('a')
+    expect(midDrag.active).toBe('c')
+  })
+
   test('an arrow from a row no longer listed starts again from the top', () => {
     expect(run({ type: 'click', id: 'gone' }, { type: 'move', by: 1, extend: false, ids }).active).toBe('a')
   })

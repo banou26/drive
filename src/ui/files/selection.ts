@@ -9,6 +9,7 @@ export type SelectionAction =
   | { type: 'move', by: number, extend: boolean, ids: readonly Id[] }
   | { type: 'all', ids: readonly Id[] }
   | { type: 'extend', id: Id, ids: readonly Id[] }
+  | { type: 'replace', ids: readonly Id[], anchor?: Id | null, active?: Id | null }
   | { type: 'mark', ids: readonly Id[], on: boolean }
   | { type: 'clear' }
   | { type: 'reset' }
@@ -54,6 +55,12 @@ export const select = (state: Selection, action: SelectionAction): Selection => 
         selected: new Set([...state.selected, ...between(action.ids, state.anchor ?? action.id, action.id)]),
         anchor: action.id,
         active: action.id,
+      }
+    case 'replace':
+      return {
+        selected: new Set(action.ids),
+        anchor: action.anchor !== undefined ? action.anchor : (action.ids[0] ?? null),
+        active: action.active !== undefined ? action.active : (action.ids.at(-1) ?? state.active),
       }
     case 'mark': {
       const selected = new Set(state.selected)
