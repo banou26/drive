@@ -4,9 +4,10 @@ import type { Anchor } from '../shared/menu'
 import type { Row as RowData } from './listing'
 import type { PickMode } from './row'
 import type { Selection, SelectionAction } from './selection'
+import type { UpdatingFile } from './updating'
 
-import { css } from '@emotion/react'
-import { Ellipsis, File, FileImage, FileText, FileVideo, Folder, Images, Star } from 'lucide-react'
+import { css, keyframes } from '@emotion/react'
+import { Ellipsis, File, FileImage, FileText, FileVideo, Folder, Images, Loader2, Star } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 
 import { kindOf } from '../../domain/sniff'
@@ -106,11 +107,40 @@ const nameStyle = css`
 `
 
 const metaStyle = css`
+  flex: 1;
+  min-width: 0;
   overflow: hidden;
   color: var(--muted);
   font-size: 12px;
   font-variant-numeric: tabular-nums;
   text-overflow: ellipsis;
+  white-space: nowrap;
+`
+
+const metaRowStyle = css`
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+`
+
+const spin = keyframes`
+  from { transform: rotate(0deg); }
+  to { transform: rotate(360deg); }
+`
+
+const spinStyle = css`
+  animation: ${spin} 0.9s linear infinite;
+`
+
+const updatingMetaStyle = css`
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 3px;
+  color: var(--accent);
+  font-size: 11px;
+  font-weight: 500;
   white-space: nowrap;
 `
 
@@ -140,6 +170,7 @@ type Props = {
   label: string
   rows: readonly RowData[]
   location?: (row: RowData) => string
+  updatingFor?: (row: RowData) => UpdatingFile | undefined
   selection: Selection
   dispatch: (action: SelectionAction) => void
   onOpen?: (row: RowData) => void
@@ -153,7 +184,7 @@ type Props = {
 
 /** Responsive grid layout for unified Files view, showing provider tags over each item icon. */
 const FileGrid = (props: Props) => {
-  const { label, rows, location, selection, dispatch, onOpen, onMenu, onStar, onDrop, empty } = props
+  const { label, rows, location, updatingFor, selection, dispatch, onOpen, onMenu, onStar, onDrop, empty } = props
   const ref = useRef<HTMLDivElement>(null)
   const gridRef = useRef<HTMLDivElement>(null)
   const [target, setTarget] = useState<Target>(undefined)
@@ -246,6 +277,7 @@ const FileGrid = (props: Props) => {
             const selected = selection.selected.has(node.id)
             const active = node.id === selection.active
             const loc = location?.(row)
+            const updating = updatingFor?.(row)
             const detail = [
               size === null ? 'Folder' : formatSize(size),
               loc || formatDate(date, now),
@@ -307,7 +339,17 @@ const FileGrid = (props: Props) => {
                   <ProviderBadges badges={row.providers} variant="overlay" />
                 </div>
                 <span css={nameStyle} title={node.name}>{node.name}</span>
-                <span css={metaStyle} title={detail}>{detail}</span>
+                {updating ? (
+                  <div css={metaRowStyle}>
+                    <span css={metaStyle} title={detail}>{detail}</span>
+                    <span css={updatingMetaStyle} data-updating="true" title={`Updating ${updating.providerName}`}>
+                      <Loader2 size={11} css={spinStyle} aria-hidden />
+                      <span>Updating</span>
+                    </span>
+                  </div>
+                ) : (
+                  <span css={metaStyle} title={detail}>{detail}</span>
+                )}
               </div>
             )
           })}

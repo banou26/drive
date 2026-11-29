@@ -1,8 +1,9 @@
 import type { Anchor } from '../shared/menu'
 import type { Row as RowData } from './listing'
+import type { UpdatingFile } from './updating'
 
-import { css } from '@emotion/react'
-import { Ellipsis, File, Folder, Images, Star } from 'lucide-react'
+import { css, keyframes } from '@emotion/react'
+import { Ellipsis, File, Folder, Images, Loader2, Star } from 'lucide-react'
 
 import { isFile } from '../../domain/types'
 import Button from '../shared/button'
@@ -63,6 +64,32 @@ const starredStyle = css`
   color: var(--accent);
 `
 
+const spin = keyframes`
+  from { transform: rotate(0deg); }
+  to { transform: rotate(360deg); }
+`
+
+const spinStyle = css`
+  animation: ${spin} 0.9s linear infinite;
+`
+
+const updatingStyle = css`
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 4px;
+  height: 18px;
+  padding: 0 6px;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  background: var(--accent-wash);
+  color: var(--accent);
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 1;
+  white-space: nowrap;
+`
+
 export type PickMode = 'one' | 'toggle' | 'range'
 
 type Props = {
@@ -70,6 +97,7 @@ type Props = {
   index: number
   now: number
   location?: string
+  updating?: UpdatingFile
   selected: boolean
   active: boolean
   dropping: boolean
@@ -84,7 +112,7 @@ const retryStyle = css`
   margin-left: auto;
 `
 
-const Row = ({ row, index, now, location, selected, active, dropping, onPick, onOpen, onMenu: menu, onStar, onRetry }: Props) => {
+const Row = ({ row, index, now, location, updating, selected, active, dropping, onPick, onOpen, onMenu: menu, onStar, onRetry }: Props) => {
   const { node, date, size, link } = row
   const folder = !isFile(node)
   const running = useRunning()
@@ -114,6 +142,12 @@ const Row = ({ row, index, now, location, selected, active, dropping, onPick, on
         <Icon size={16} aria-hidden />
         <span>{node.name}</span>
         <ProviderBadges badges={row.providers} variant="inline" />
+        {updating ? (
+          <span css={updatingStyle} data-updating="true" title={`Updating ${updating.providerName}`}>
+            <Loader2 size={12} css={spinStyle} aria-hidden />
+            <span>Updating</span>
+          </span>
+        ) : null}
         {shown?.action === 'retry' && onRetry ? (
           <Button
             kind="quiet"

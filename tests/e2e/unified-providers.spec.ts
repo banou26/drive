@@ -162,15 +162,32 @@ test('keeps showing updating state when the Providers menu is closed and reopene
     await expect(memoryCheck).toHaveAttribute('aria-disabled', 'true')
 
     await closeMenus(page)
+    const updatingBar = page.getByRole('status', { name: 'Updating files' })
+    await expect(updatingBar).toBeVisible()
+    await expect(updatingBar).toContainText('uploaded.txt')
+    await expect(updatingBar).toContainText('memory')
+    await expect(row(page, 'uploaded.txt').locator('[data-updating="true"]')).toBeVisible()
+
     const reopened = await openProvidersMenu(page, row(page, 'uploaded.txt'), 'uploaded.txt')
     const reopenedMemory = reopened.getByRole('menuitemcheckbox', { name: /Memory/ })
     await expect(reopened.getByRole('status')).toContainText('Updating replicas...')
     await expect(reopenedMemory).toHaveAttribute('aria-disabled', 'true')
+    await closeMenus(page)
+    await page.getByRole('button', { name: 'Clear selection' }).click()
+    await page.getByRole('button', { name: 'Grid view', exact: true }).click()
+    await expect(updatingBar).toBeVisible()
+    await expect(gridCard(page, 'uploaded.txt').locator('[data-updating="true"]')).toBeVisible()
+
+    const gridReopened = await openProvidersMenu(page, gridCard(page, 'uploaded.txt'), 'uploaded.txt')
+    const gridMemory = gridReopened.getByRole('menuitemcheckbox', { name: /Memory/ })
+    await expect(gridReopened.getByRole('status')).toContainText('Updating replicas...')
 
     await control(page, 'release')
-    await expect(reopenedMemory).toHaveAttribute('aria-checked', 'true', { timeout: 15_000 })
-    await expect(reopened.getByRole('status')).toHaveCount(0)
-    await expect(reopenedMemory).not.toHaveAttribute('aria-disabled', 'true')
+    await expect(gridMemory).toHaveAttribute('aria-checked', 'true', { timeout: 15_000 })
+    await expect(gridReopened.getByRole('status')).toHaveCount(0)
+    await expect(gridMemory).not.toHaveAttribute('aria-disabled', 'true')
+    await expect(updatingBar).toHaveCount(0)
+    await expect(gridCard(page, 'uploaded.txt').locator('[data-updating="true"]')).toHaveCount(0)
   } finally {
     await control(page, 'release')
   }

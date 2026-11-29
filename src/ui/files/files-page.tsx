@@ -5,15 +5,15 @@ import type { Row, Sort } from './listing'
 import type { RowCommands } from './row-menu'
 import type { FilesViewMode } from './view-mode'
 
-import { css } from '@emotion/react'
-import { LayoutGrid, List, RefreshCw } from 'lucide-react'
+import { css, keyframes } from '@emotion/react'
+import { LayoutGrid, List, Loader2, RefreshCw } from 'lucide-react'
 import { useEffect, useMemo, useState } from 'react'
 import { Link, useLocation, useSearch } from 'wouter'
 
 import { normalizeCrawlPath } from '../../domain/crawl'
 import { allProviders, providerInfoOf } from '../../domain/providers'
 import { isFile } from '../../domain/types'
-import { useCrawl, useLibrary, useSession } from '../context'
+import { useCrawl, useLibrary, useProviderUpdates, useReconcile, useSession } from '../context'
 import Button from '../shared/button'
 import { messageOf } from '../shared/message'
 import LinkDialog from '../sharing/link-dialog'
@@ -31,6 +31,7 @@ import RowMenu from './row-menu'
 import SelectionBar from './selection-bar'
 import Toolbar from './toolbar'
 import { unifiedLocationOf, unifiedRows } from './unified'
+import { updatingFiles, updatingForRow } from './updating'
 import { useSelection } from './use-selection'
 import { getFilesViewMode, setFilesViewMode } from './view-mode'
 
@@ -121,6 +122,77 @@ const syncWrapStyle = css`
   flex: none;
 `
 
+const spin = keyframes`
+  from { transform: rotate(0deg); }
+  to { transform: rotate(360deg); }
+`
+
+const spinStyle = css`
+  flex: none;
+  color: var(--accent);
+  animation: ${spin} 0.9s linear infinite;
+`
+
+const updatingBarStyle = css`
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 8px;
+  min-height: 36px;
+  padding: 4px 16px;
+  border-bottom: 1px solid var(--border);
+  background: var(--surface);
+  font-size: 12px;
+  overflow-x: auto;
+`
+
+const updatingLeadStyle = css`
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 6px;
+  color: var(--muted);
+  font-weight: 500;
+  white-space: nowrap;
+`
+
+const updatingListStyle = css`
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+`
+
+const updatingChipStyle = css`
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 6px;
+  max-width: 220px;
+  height: 24px;
+  padding: 0 8px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--sunken);
+  color: var(--text);
+`
+
+const updatingNameStyle = css`
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+`
+
+const updatingTagStyle = css`
+  flex: none;
+  color: var(--accent);
+  font-size: 11px;
+  font-weight: 500;
+`
+
 type Open = { rename: Node } | { move: readonly Id[] } | { share: Id } | { link: Id }
 
 const NAME_SORT: Sort = { key: 'name', dir: 'asc' }
@@ -132,6 +204,8 @@ const FilesPage = ({ folderId }: { folderId: Id | null }) => {
   const session = useSession()
   const { view } = useLibrary()
   const crawl = useCrawl()
+  const providerUpdates = useProviderUpdates()
+  const reconcile = useReconcile()
   const [, navigate] = useLocation()
   const viewer = useViewer()
   const search = useSearch()
@@ -258,6 +332,10 @@ const FilesPage = ({ folderId }: { folderId: Id | null }) => {
   const canDownloadSelection = !hasCrawled || (single !== undefined && !single.crawled?.folder)
   const providers = allProviders(view)
   const syncing = [...crawl.status.values()].some(state => state === 'crawling')
+  const updating = useMemo(
+    () => updatingFiles(view, providerUpdates, reconcile.active),
+    [view, providerUpdates, reconcile.active],
+  )
 
   const empty = crawledPath !== null
     ? 'This folder is empty'
@@ -327,12 +405,29 @@ const FilesPage = ({ folderId }: { folderId: Id | null }) => {
           </span>
         </nav>
       ) : null}
+      {updating.length > 0 ? (
+        <div role="status" aria-live="polite" aria-label="Updating files" data-updating-bar css={updatingBarStyle}>
+          <span css={updatingLeadStyle}>
+            <Loader2 size={14} css={spinStyle} aria-hidden />
+            <span>Updating</span>
+          </span>
+          <ul css={updatingListStyle}>
+            {updating.map(item => (
+              <li key={item.key} css={updatingChipStyle} title={`${item.name} (${item.providerName})`}>
+                <span css={updatingNameStyle}>{item.name}</span>
+                <span css={updatingTagStyle}>{item.providerTag}</span>
+              </li>
+            ))}
+          </ul>
+        </div>
+      ) : null}
       {notice?.place === place ? <p role="alert" css={noticeStyle}>{notice.text}</p> : null}
       {viewMode === 'grid' ? (
         <FileGrid
           label="Files"
           rows={rows}
           location={mode === 'all' && providerFilter === null ? undefined : row => unifiedLocationOf(view, row)}
+          updatingFor={row => updatingForRow(row, updating)}
           selection={selection}
           dispatch={dispatch}
           onOpen={commands.open}
@@ -351,6 +446,7 @@ const FilesPage = ({ folderId }: { folderId: Id | null }) => {
           onSort={setSort}
           dateLabel="Modified"
           location={mode === 'all' && providerFilter === null ? undefined : row => unifiedLocationOf(view, row)}
+          updatingFor={row => updatingForRow(row, updating)}
           selection={selection}
           dispatch={dispatch}
           onOpen={commands.open}

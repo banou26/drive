@@ -4,6 +4,7 @@ import type { Anchor } from '../shared/menu'
 import type { Row as RowData, Sort } from './listing'
 import type { PickMode } from './row'
 import type { Selection, SelectionAction } from './selection'
+import type { UpdatingFile } from './updating'
 
 import { css } from '@emotion/react'
 import { useEffect, useState } from 'react'
@@ -50,6 +51,7 @@ type Props = {
   onSort: (sort: Sort) => void
   dateLabel: string
   location?: (row: RowData) => string
+  updatingFor?: (row: RowData) => UpdatingFile | undefined
   selection: Selection
   dispatch: (action: SelectionAction) => void
   onOpen?: (row: RowData) => void
@@ -64,7 +66,7 @@ type Props = {
 
 /** One focusable grid over a virtual window of rows: the keyboard moves an active row instead of focus. */
 const FileList = (props: Props) => {
-  const { label, rows, sort, onSort, dateLabel, location, selection, dispatch, onOpen, onMenu, onStar, onDrop, empty } = props
+  const { label, rows, sort, onSort, dateLabel, location, updatingFor, selection, dispatch, onOpen, onMenu, onStar, onDrop, empty } = props
   const { ref, start, end, viewport } = useVirtual(rows.length, ROW_HEIGHT, HEADER_HEIGHT)
   const [target, setTarget] = useState<Target>(undefined)
   const ids = rows.map(row => row.node.id)
@@ -154,6 +156,7 @@ const FileList = (props: Props) => {
             index={start + offset}
             now={now}
             location={location?.(row)}
+            updating={updatingFor?.(row)}
             selected={selection.selected.has(row.node.id)}
             active={row.node.id === selection.active}
             dropping={target === row.node.id}
