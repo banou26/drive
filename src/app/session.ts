@@ -174,7 +174,14 @@ const serial = () => {
 export const createSession = (options: SessionOptions): Session => {
   const oneAtATime = serial()
   const { platform, now } = options
-  const library = createLibrary({ files: platform.files, now, channel: options.channel, locks: options.locks })
+  let crawlRef: CrawlStore | null = null
+  const library = createLibrary({
+    files: platform.files,
+    now,
+    channel: options.channel,
+    locks: options.locks,
+    onListing: listing => crawlRef?.prefetch(listing),
+  })
   const handles = deferredHandles(whenKnown(library, options.handles ?? createMemoryLocalHandles))
   const sites = options.mount
     ? { frames: platform.frames, mount: options.mount, providers: options.providers, seen: options.seen }
@@ -211,6 +218,7 @@ export const createSession = (options: SessionOptions): Session => {
     onRemoved: id => crawl.forgetBackend(id),
   })
   const crawl = createCrawl({ ...parts, files: platform.files, status: storage.status, now, refreshQuota: refresh })
+  crawlRef = crawl
   const providers = createProviders({ ...parts, refreshQuota: refresh, onRemoved: crawl.dropPath, adopt: crawl.adopt })
   const actions = createActions(library, { now })
   const albums = createAlbums(library, { now })

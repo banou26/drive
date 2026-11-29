@@ -1,7 +1,8 @@
 import type { Draft, Op } from '../domain/ops'
 import type { LibraryView } from '../domain/types'
-import type { Platform, PlatformErrorCode } from '../platform/port'
+import type { FileEntry, Platform, PlatformErrorCode } from '../platform/port'
 import type { LibraryState, LibraryStatus } from './state'
+import type { Listing } from './sync'
 
 import { createClock, newWriterId } from '../domain/clock'
 import { emptyRegisters } from '../domain/merge'
@@ -33,7 +34,7 @@ export type Library = {
   /** The code of the last rejection of the batch still waiting to be stored, `null` once it is stored. */
   problem: () => PlatformErrorCode | null
   /** Reads what other writers stored. Single flight: a call during a run joins it and one more run follows. */
-  sync: () => Promise<void>
+  sync: (initialList?: () => Promise<FileEntry[]>) => Promise<void>
   unlock: () => Promise<void>
   close: () => void
 }
@@ -45,16 +46,17 @@ export type LibraryOptions = {
   writer?: string
   channel?: (libraryId: string) => Channel
   locks?: Locks
+  onListing?: (listing: Listing) => void
   /** Milliseconds between a commit and its flush, 250 by default. */
   flushDelay?: number
-  /** How many listed segments above the loaded covers trigger compaction, 64 by default. */
+  /** How many listed segments above the loaded covers trigger compaction, 4 by default. */
   compactAfter?: number
 }
 
 export const createLibrary = (options: LibraryOptions): Library => {
   const listeners = new Set<() => void>()
   const writer = options.writer ?? newWriterId()
-  const compactAfter = options.compactAfter ?? 64
+  const compactAfter = options.compactAfter ?? 4
   const state: LibraryState = {
     files: options.files,
     now: options.now ?? Date.now,
@@ -96,9 +98,9 @@ export const createLibrary = (options: LibraryOptions): Library => {
     state.notify()
   }
 
-  const run = async () => {
+  const run = async (initialList?: () => Promise<FileEntry[]>) => {
     if (closed) return
-    const listing = await syncOnce(state, adopt)
+    const listing = await syncOnce(state, adopt, { initialList, onListing: options.onListing })
     if (!listing || closed) return
     log.kick()
     // A snapshot holds every op in memory, so one written with an unstored batch would publish an edit that may never be stored.
@@ -107,9 +109,9 @@ export const createLibrary = (options: LibraryOptions): Library => {
     else await maintenance()
   }
 
-  const sync = (): Promise<void> => {
+  const sync = (initialList?: () => Promise<FileEntry[]>): Promise<void> => {
     if (!running) {
-      running = run().finally(() => {
+      running = run(initialList).finally(() => {
         running = null
       })
       return running

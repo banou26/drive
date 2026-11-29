@@ -1,4 +1,4 @@
-import type { AccountInfo, Platform } from '../platform/port'
+import type { AccountInfo, FileEntry, Platform } from '../platform/port'
 import type { Session, SessionOptions } from './session'
 
 import { createSession } from './session'
@@ -30,7 +30,7 @@ export const createApp = (platform: Platform, env: AppEnv): App => {
     for (const listener of listeners) listener()
   }
 
-  const apply = (account: AccountInfo | null) => {
+  const apply = (account: AccountInfo | null, initialList?: () => Promise<FileEntry[]>) => {
     if (closed) return
     const current = state.session
     if (current && account?.name === current.account.name) return
@@ -38,13 +38,29 @@ export const createApp = (platform: Platform, env: AppEnv): App => {
     current?.close()
     const session = account ? createSession({ ...env, platform, account }) : null
     set({ phase: session ? 'ready' : 'signed-out', session })
-    void session?.library.sync()
+    void session?.library.sync(initialList)
   }
 
   const refresh = async () => {
     const turn = ++asked
+    const prefetched = turn === 1 && state.phase === 'loading' && !state.session
+      ? platform.files.list().then(
+          entries => ({ ok: true as const, entries }),
+          (error: unknown) => ({ ok: false as const, error }),
+        )
+      : null
     const account = await platform.account.info().catch(() => null)
-    if (turn === asked) apply(account)
+    if (turn === asked) {
+      apply(
+        account,
+        account && prefetched
+          ? () => prefetched.then(result => {
+              if (result.ok) return result.entries
+              throw result.error
+            })
+          : undefined,
+      )
+    }
   }
 
   env.presence.hold(env.tabId)

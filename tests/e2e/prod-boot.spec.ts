@@ -87,4 +87,9 @@ test('booting requests no chunk that holds the library\'s sockets', async ({ pag
   await settled(page)
   expect(requested.filter(path => heavy.some(name => path.endsWith(name)))).toEqual([])
   expect(requested.some(path => /\/assets\/fkn-/.test(path))).toBe(true)
+
+  const indexHtml = readFileSync(new URL('../../build/index.html', import.meta.url), 'utf8')
+  const preloads = [...indexHtml.matchAll(/<link[^>]+rel="modulepreload"[^>]+href="([^"]+)"/g)].map(match => match[1] ?? '')
+  expect(preloads.some(href => /^\/assets\/fkn-/.test(href))).toBe(true)
+  expect(preloads.filter(href => heavy.some(name => href.endsWith(name)))).toEqual([])
 })

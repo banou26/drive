@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto'
 import { builtinModules } from 'node:module'
-import { readFile, writeFile } from 'node:fs/promises'
+import { readdir, readFile, writeFile } from 'node:fs/promises'
 import { resolve } from 'node:path'
 
 import type { Plugin, Rollup } from 'vite-plus'
@@ -127,6 +127,29 @@ const vendorAssets = (): Plugin => ({
 
 const serviceWorker = (mock: boolean): Plugin => {
   let outDir = 'build'
+  const preloadAssets = async (html: string): Promise<string> => {
+    const assetsDir = resolve(outDir, 'assets')
+    const files = await readdir(assetsDir)
+    const entry = files.find(name => /^fkn-[\w-]+\.js$/.test(name))
+    if (!entry) return html
+    const seen = new Set<string>()
+    const links: string[] = []
+    const queue = [entry]
+    for (let at = 0; at < queue.length; at++) {
+      const name = queue[at]
+      if (!name || seen.has(name)) continue
+      seen.add(name)
+      const code = await readFile(resolve(assetsDir, name), 'utf8').catch(() => null)
+      if (!code || code.includes('Duplex')) continue
+      if (!html.includes(`/assets/${name}`)) links.push(name)
+      for (const match of code.matchAll(/(?:\bfrom|\bimport)\s*["']\.\/([^"']+\.js)["']/g)) {
+        if (match[1]) queue.push(match[1])
+      }
+    }
+    if (links.length === 0) return html
+    const tags = links.map(name => `    <link rel="modulepreload" crossorigin href="/assets/${name}">`).join('\n')
+    return html.replace('  </head>', `${tags}\n  </head>`)
+  }
   return {
     name: 'drive-service-worker',
     configResolved: config => {
@@ -145,7 +168,14 @@ const serviceWorker = (mock: boolean): Plugin => {
     },
     writeBundle: async () => {
       await buildWorker(outDir, true)
-      const html = await readFile(resolve(outDir, 'index.html'), 'utf8')
+      let html = await readFile(resolve(outDir, 'index.html'), 'utf8')
+      if (!mock) {
+        const nextHtml = await preloadAssets(html)
+        if (nextHtml !== html) {
+          html = nextHtml
+          await writeFile(resolve(outDir, 'index.html'), html)
+        }
+      }
       const inline = /<script>([\s\S]*?)<\/script>/.exec(html)?.[1]
       const scriptHash = inline === undefined ? null : createHash('sha256').update(inline).digest('base64')
       await writeFile(resolve(outDir, '_headers'), headers(scriptHash, mock))

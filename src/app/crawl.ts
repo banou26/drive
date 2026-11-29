@@ -2,7 +2,7 @@ import type { ByteSource } from '../backends/port'
 import type { CrawlState, CrawlStatus, ProviderCrawl } from '../domain/crawl'
 import type { Draft } from '../domain/ops'
 import type { BackendEntry, FolderNode, Id, LibraryView, Node } from '../domain/types'
-import type { Platform } from '../platform/port'
+import type { FileEntry, Platform } from '../platform/port'
 import type { DownloadParts } from '../transfer/download'
 import type { StorageStatus } from './storage'
 
@@ -13,6 +13,7 @@ import { safeName, validName } from '../domain/name'
 import { childrenOf, isTrashed } from '../domain/tree'
 import { FKN_BACKEND, isFile } from '../domain/types'
 import { decodeCrawl, encodeCrawl } from '../library/crawl-codec'
+import { pool } from '../library/sync'
 import { errorCode, platformError } from '../platform/port'
 import { lazy } from '../transfer/download'
 import { targetsOf } from '../transfer/policy'
@@ -24,6 +25,8 @@ export type CrawlStore = {
   subscribe: (listener: () => void) => () => void
   /** Same reference until crawl state changes. */
   view: () => CrawlState
+  /** Starts reading persisted `v2/crawl/` files from an already-fetched listing in parallel with library sync. */
+  prefetch: (listing: ReadonlyMap<string, FileEntry>) => void
   /** Reads persisted `v2/crawl/` indexes from `cloud.fs` once the library is ready (pruning unknown backend files). */
   load: () => Promise<void>
   /** Scans ready external backends not yet attempted in this session. Never touches unauthenticated sites. */
@@ -82,6 +85,8 @@ const buildFolderChain = (
   return { parentId, drafts }
 }
 
+const CRAWL_READERS = 16
+
 export const createCrawl = (deps: CrawlDeps): CrawlStore => {
   const { library, backends } = deps
   const makeId = deps.newId ?? (() => crypto.randomUUID())
@@ -89,6 +94,9 @@ export const createCrawl = (deps: CrawlDeps): CrawlStore => {
   const attempted = new Map<Id, string>()
   const inFlight = new Map<Id, Promise<void>>()
   const adoptQueues = new Map<string, Promise<unknown>>()
+  const prefetched = new Map<Id, ProviderCrawl>()
+  const prefetching = new Map<Id, Promise<void>>()
+  let latestListing: ReadonlyMap<string, FileEntry> | null = null
   let byBackend = new Map<Id, ProviderCrawl>()
   let status = new Map<Id, CrawlStatus>()
   let errors = new Map<Id, string>()
@@ -133,43 +141,94 @@ export const createCrawl = (deps: CrawlDeps): CrawlStore => {
     }
   })
 
-  const load = async () => {
-    const listed = await deps.files.list().catch(() => [])
-    if (closed) return
-    const loaded: ProviderCrawl[] = []
-    for (const item of listed) {
-      const id = parseCrawlPath(item.path)
-      if (!id) continue
-      if (!library.view().backends.has(id)) {
-        void deps.files.remove(item.path).catch(() => {})
-        continue
+  const applyReady = (listing: ReadonlyMap<string, FileEntry> | null) => {
+    if (closed || library.status() !== 'ready') return
+    const view = library.view()
+    if (listing) {
+      for (const path of listing.keys()) {
+        const id = parseCrawlPath(path)
+        if (id && !view.backends.has(id)) {
+          prefetched.delete(id)
+          void deps.files.remove(path).catch(() => {})
+        }
       }
-      if (byBackend.has(id)) continue
-      const bytes = await deps.files.read(item.path).catch(() => null)
-      if (!bytes || closed) continue
-      const decoded = await decodeCrawl(bytes)
-      if (decoded === 'corrupt' || decoded === 'unsupported' || decoded.backendId !== id) continue
-      const entry = library.view().backends.get(id)
-      if (!entry) continue
-      loaded.push({
-        backendId: id,
-        crawledAt: decoded.crawledAt,
-        entries: filterCrawledEntries(entry, library.view(), decoded.entries),
-      })
     }
-    if (closed || loaded.length === 0) return
     const next = new Map(byBackend)
     let changed = false
-    for (const crawl of loaded) {
-      if (!next.has(crawl.backendId) && library.view().backends.has(crawl.backendId)) {
-        next.set(crawl.backendId, crawl)
-        changed = true
-      }
+    for (const [id, decoded] of prefetched) {
+      prefetched.delete(id)
+      if (next.has(id)) continue
+      const entry = view.backends.get(id)
+      if (!entry) continue
+      next.set(id, {
+        backendId: id,
+        crawledAt: decoded.crawledAt,
+        entries: filterCrawledEntries(entry, view, decoded.entries),
+      })
+      changed = true
     }
     if (changed) {
       byBackend = next
       publish()
     }
+  }
+
+  const startPrefetchReads = (listing: ReadonlyMap<string, FileEntry>, pruneUnknown: boolean) => {
+    if (closed) return
+    const view = library.view()
+    const wanted: Array<{ path: string, id: Id }> = []
+    for (const path of listing.keys()) {
+      const id = parseCrawlPath(path)
+      if (!id) continue
+      if (pruneUnknown && !view.backends.has(id)) {
+        prefetched.delete(id)
+        void deps.files.remove(path).catch(() => {})
+        continue
+      }
+      if (byBackend.has(id) || prefetched.has(id) || prefetching.has(id)) continue
+      wanted.push({ path, id })
+    }
+    if (wanted.length === 0) return
+    const batch: Promise<void> = pool(wanted, CRAWL_READERS, async ({ path, id }) => {
+      const bytes = await deps.files.read(path).catch(() => null)
+      if (!bytes || closed) return
+      const decoded = await decodeCrawl(bytes)
+      if (closed || decoded === 'corrupt' || decoded === 'unsupported' || decoded.backendId !== id) return
+      prefetched.set(id, decoded)
+    }).catch(() => {}).finally(() => {
+      for (const { id } of wanted) {
+        if (prefetching.get(id) === batch) prefetching.delete(id)
+      }
+      if (!closed && library.status() === 'ready') applyReady(latestListing)
+    })
+    for (const { id } of wanted) prefetching.set(id, batch)
+  }
+
+  const prefetch = (listing: ReadonlyMap<string, FileEntry>) => {
+    if (closed) return
+    latestListing = listing
+    startPrefetchReads(listing, library.status() === 'ready')
+    if (library.status() === 'ready') applyReady(listing)
+  }
+
+  const load = async () => {
+    if (closed) return
+    const listing = latestListing
+    latestListing = null
+    if (listing !== null) {
+      applyReady(listing)
+      if (prefetching.size > 0) {
+        await Promise.all([...prefetching.values()])
+        if (!closed) applyReady(listing)
+      }
+      return
+    }
+    const listed = await deps.files.list().catch(() => [])
+    if (closed) return
+    const fresh = new Map(listed.map(item => [item.path, item]))
+    startPrefetchReads(fresh, library.status() === 'ready')
+    if (prefetching.size > 0) await Promise.all([...prefetching.values()])
+    if (!closed) applyReady(fresh)
   }
 
   const refreshOne = (id: Id, onlyIfNew: boolean, throwOnError: boolean): Promise<void> => {
@@ -242,6 +301,7 @@ export const createCrawl = (deps: CrawlDeps): CrawlStore => {
 
   const forgetBackend = (backendId: Id) => {
     attempted.delete(backendId)
+    prefetched.delete(backendId)
     let changed = false
     if (byBackend.has(backendId)) {
       const next = new Map(byBackend)
@@ -292,6 +352,7 @@ export const createCrawl = (deps: CrawlDeps): CrawlStore => {
       }
     },
     view: () => current,
+    prefetch,
     load,
     ensure: async () => {
       const ids = [...library.view().backends.keys()]
@@ -389,6 +450,9 @@ export const createCrawl = (deps: CrawlDeps): CrawlStore => {
     },
     close: () => {
       closed = true
+      latestListing = null
+      prefetched.clear()
+      prefetching.clear()
       stopLibrary()
       listeners.clear()
     },

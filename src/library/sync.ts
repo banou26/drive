@@ -3,14 +3,16 @@ import type { DecodeError } from './codec'
 import type { LibraryState, LibraryStatus } from './state'
 
 import { FORMAT_VERSION, LOG_PREFIX, parseSegmentPath, ROOT_PATH, SNAP_PREFIX } from '../domain/ops'
-import { errorCode } from '../platform/port'
+import { errorCode, platformError } from '../platform/port'
 import { decodeRoot, decodeSegment, decodeSnapshot, encodeRoot } from './codec'
 import { absorb, raiseCovers, setStatus } from './state'
 
 export type Listing = Map<string, FileEntry>
+export type SyncOnceOptions = { initialList?: () => Promise<FileEntry[]>, onListing?: (listing: Listing) => void }
 
 const PASSES = 3
-const READERS = 6
+const READERS = 16
+const PARALLEL_SEGMENT_LIMIT = 8
 
 // A malformed file is treated as a newer one: this build cannot read it, and must not write over or around it.
 const UNSUPPORTED = new Error('The library holds a file this version cannot read.')
@@ -49,9 +51,7 @@ const readRoot = async (state: LibraryState, listing: Listing, adopt: (libraryId
   adopt(root.libraryId)
 }
 
-const readSnapshots = async (state: LibraryState, listing: Listing) => {
-  for (const path of state.snapshots.keys()) if (!listing.has(path)) state.snapshots.delete(path)
-  const wanted = [...listing.keys()].filter(path => path.startsWith(SNAP_PREFIX) && !state.snapshots.has(path))
+const readSnapshots = async (state: LibraryState, wanted: readonly string[]) => {
   await pool(wanted, READERS, async path => {
     const snapshot = decoded(await decodeSnapshot(await state.files.read(path)))
     absorb(state, snapshot.ops)
@@ -60,16 +60,26 @@ const readSnapshots = async (state: LibraryState, listing: Listing) => {
   })
 }
 
-const readSegments = async (state: LibraryState, listing: Listing) => {
-  for (const path of state.appliedPaths) if (!listing.has(path)) state.appliedPaths.delete(path)
-  const wanted = [...listing.keys()].filter(path => {
+const uncoveredSegments = (state: LibraryState, listing: Listing): string[] =>
+  [...listing.keys()].filter(path => {
     const segment = path.startsWith(LOG_PREFIX) ? parseSegmentPath(path) : null
     return segment !== null && segment.writer !== state.writer && !state.appliedPaths.has(path)
       && segment.seq > (state.loadedCovers[segment.writer] ?? 0)
   })
+
+const readSegments = async (state: LibraryState, wanted: readonly string[], missingOnNotFound?: string[]) => {
   await pool(wanted, READERS, async path => {
-    absorb(state, decoded(await decodeSegment(await state.files.read(path))).ops)
-    state.appliedPaths.add(path)
+    try {
+      const bytes = await state.files.read(path)
+      absorb(state, decoded(await decodeSegment(bytes)).ops)
+      state.appliedPaths.add(path)
+    } catch (error) {
+      if (missingOnNotFound && errorCode(error) === 'not-found') {
+        missingOnNotFound.push(path)
+        return
+      }
+      throw error
+    }
   })
 }
 
@@ -81,13 +91,39 @@ const statusOf = (error: unknown): LibraryStatus => {
 }
 
 /** Reads what other writers stored, in up to three passes, and answers the last listing or `null` on failure. */
-export const syncOnce = async (state: LibraryState, adopt: (libraryId: string) => void): Promise<Listing | null> => {
+export const syncOnce = async (
+  state: LibraryState,
+  adopt: (libraryId: string) => void,
+  options: SyncOnceOptions = {},
+): Promise<Listing | null> => {
   for (let pass = 1; ; pass++) {
     try {
-      const listing: Listing = new Map((await state.files.list()).map(entry => [entry.path, entry]))
-      await readRoot(state, listing, adopt)
-      await readSnapshots(state, listing)
-      await readSegments(state, listing)
+      const entries = pass === 1 && options.initialList ? await options.initialList() : await state.files.list()
+      const listing: Listing = new Map(entries.map(entry => [entry.path, entry]))
+      options.onListing?.(listing)
+      for (const path of state.snapshots.keys()) if (!listing.has(path)) state.snapshots.delete(path)
+      for (const path of state.appliedPaths) if (!listing.has(path)) state.appliedPaths.delete(path)
+      const wantedSnapshots = [...listing.keys()].filter(path => path.startsWith(SNAP_PREFIX) && !state.snapshots.has(path))
+      const wantedSegments = uncoveredSegments(state, listing)
+      if (wantedSnapshots.length === 0) {
+        await Promise.all([readRoot(state, listing, adopt), readSegments(state, wantedSegments)])
+      } else if (wantedSegments.length <= PARALLEL_SEGMENT_LIMIT) {
+        const missingSegments: string[] = []
+        await Promise.all([
+          readRoot(state, listing, adopt),
+          readSnapshots(state, wantedSnapshots),
+          readSegments(state, wantedSegments, missingSegments),
+        ])
+        for (const path of missingSegments) {
+          const segment = parseSegmentPath(path)
+          if (!segment || segment.seq > (state.loadedCovers[segment.writer] ?? 0)) {
+            throw platformError('not-found', `Missing segment ${path}.`)
+          }
+        }
+      } else {
+        await Promise.all([readRoot(state, listing, adopt), readSnapshots(state, wantedSnapshots)])
+        await readSegments(state, uncoveredSegments(state, listing))
+      }
       setStatus(state, 'ready')
       return listing
     } catch (error) {

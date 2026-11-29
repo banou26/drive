@@ -191,4 +191,83 @@ describe('crawl', () => {
     await expect.poll(async () => (await d1.platform.files.list()).some(item => item.path === crawlPath('deleted-id'))).toBe(false)
     crawl1.close()
   })
+
+  test('prefetch reads crawl files in parallel while sync is loading, avoids premature orphan pruning, and skips redundant list', async () => {
+    const w = storageWorld()
+    const d = await w.device()
+    const box1 = await d.storage.add(dav('Box 1', true))
+    const box2 = await d.storage.add(dav('Box 2', true))
+    w.storeOf(box1).objects.set('one.txt', { bytes: encodeText('1'), modified: 1_700_000_000_000 })
+    w.storeOf(box2).objects.set('two.txt', { bytes: encodeText('2'), modified: 1_700_000_000_000 })
+
+    const seeder = createCrawl({ ...d.parts, files: d.platform.files, status: d.storage.status, now: w.server.time })
+    await seeder.refresh()
+    seeder.close()
+
+    await d.platform.files.write(crawlPath('orphan-id'), new Uint8Array([1, 2, 3]))
+    const seededEntries = await d.platform.files.list()
+    const seededListing = new Map(seededEntries.map(entry => [entry.path, entry]))
+
+    let lists = 0
+    let activeCrawlReads = 0
+    let maxCrawlReads = 0
+    let releaseReads: () => void = () => {}
+    let readyToRelease: () => void = () => {}
+    const startedBoth = new Promise<void>(resolve => {
+      readyToRelease = resolve
+    })
+    const gateRelease = new Promise<void>(resolve => {
+      releaseReads = resolve
+    })
+
+    const statusRef: { value: 'loading' | 'ready' } = { value: 'loading' }
+    const library = {
+      ...d.library,
+      status: () => statusRef.value,
+    }
+    const removed: string[] = []
+    const crawl2 = createCrawl({
+      ...d.parts,
+      library,
+      health: d.health,
+      files: {
+        ...d.platform.files,
+        list: () => {
+          lists++
+          return d.platform.files.list()
+        },
+        read: async path => {
+          if (path.startsWith('v2/crawl/') && path !== crawlPath('orphan-id')) {
+            activeCrawlReads++
+            maxCrawlReads = Math.max(maxCrawlReads, activeCrawlReads)
+            if (activeCrawlReads >= 2) readyToRelease()
+            await gateRelease
+            activeCrawlReads--
+          }
+          return d.platform.files.read(path)
+        },
+        remove: async path => {
+          removed.push(path)
+          return d.platform.files.remove(path)
+        },
+      },
+      status: async () => 'signed-out',
+      now: w.server.time,
+    })
+
+    crawl2.prefetch(seededListing)
+    await startedBoth
+    expect(maxCrawlReads).toBeGreaterThanOrEqual(2)
+    expect(removed).toEqual([])
+
+    releaseReads()
+    statusRef.value = 'ready'
+    await crawl2.load()
+
+    expect(lists).toBe(0)
+    expect(crawl2.view().byBackend.get(box1)?.entries.map(e => e.path)).toEqual(['one.txt'])
+    expect(crawl2.view().byBackend.get(box2)?.entries.map(e => e.path)).toEqual(['two.txt'])
+    expect(removed).toContain(crawlPath('orphan-id'))
+    crawl2.close()
+  })
 })

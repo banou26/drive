@@ -8,7 +8,7 @@ import { createApp } from '../../src/app/app'
 import { createMemoryJobStore } from '../../src/transfer/journal'
 import { createFakePlatform } from '../fake/platform'
 import { createFakeServer } from '../fake/server'
-import { folder, until } from '../library/helpers'
+import { folder, tick, until } from '../library/helpers'
 import { fakeMedia } from '../media/fake'
 
 const untilApp = (app: App, check: () => boolean) =>
@@ -143,6 +143,144 @@ describe('the app', () => {
     await device.signIn('alice')
     await app.sync()
     expect(app.state().session).toBe(session)
+    app.close()
+  })
+
+  test('initial boot starts files.list before account.info settles and reuses it cleanly', async () => {
+    const server = createFakeServer()
+    const device = createFakePlatform(server, { account: 'alice' })
+    const setupLib = createFakePlatform(server, { account: 'alice' })
+    const seedApp = createApp(setupLib, {
+      now: server.time,
+      origin: 'https://drive.example',
+      tabId: 'seed',
+      presence: { hold: () => {}, alive: async () => false },
+      jobs: () => createMemoryJobStore(),
+      collectDelay: 0,
+      save: async () => {},
+      media: fakeMedia(),
+    })
+    await untilApp(seedApp, () => seedApp.state().session !== null)
+    const seedSession = seedApp.state().session!
+    await until(seedSession.library, () => seedSession.library.status() === 'ready')
+    await seedSession.library.commit(folder('early'))
+    seedApp.close()
+
+    let releaseInfo = () => {}
+    let arriveInfo = () => {}
+    const infoArrived = new Promise<void>(resolve => {
+      arriveInfo = resolve
+    })
+    const infoHeld = new Promise<void>(resolve => {
+      releaseInfo = resolve
+    })
+    let accountResolved = false
+    let fileListBeforeAccount = false
+    let fileLists = 0
+
+    const platform: Platform = {
+      ...device,
+      account: {
+        ...device.account,
+        info: async () => {
+          arriveInfo()
+          await infoHeld
+          accountResolved = true
+          return device.account.info()
+        },
+      },
+      files: {
+        ...device.files,
+        list: () => {
+          fileLists++
+          if (!accountResolved) fileListBeforeAccount = true
+          return device.files.list()
+        },
+      },
+    }
+
+    const app = createApp(platform, {
+      now: server.time,
+      origin: 'https://drive.example',
+      tabId: 'tab-boot',
+      presence: { hold: () => {}, alive: async () => false },
+      jobs: () => createMemoryJobStore(),
+      collectDelay: 0,
+      save: async () => {},
+      media: fakeMedia(),
+    })
+
+    await infoArrived
+    await tick()
+    expect(fileListBeforeAccount).toBe(true)
+    expect(fileLists).toBe(1)
+
+    releaseInfo()
+    await untilApp(app, () => app.state().session !== null)
+    const session = app.state().session!
+    await until(session.library, () => session.library.status() === 'ready')
+    expect(fileLists).toBe(1)
+    expect(session.library.view().nodes.size).toBe(1)
+    app.close()
+  })
+
+  test('initial boot discards prefetched files.list if account switches before account.info resolves', async () => {
+    const server = createFakeServer()
+    const device = createFakePlatform(server, { account: 'alice' })
+    let releaseFirst = () => {}
+    let arriveFirst = () => {}
+    const firstArrived = new Promise<void>(resolve => {
+      arriveFirst = resolve
+    })
+    const firstHeld = new Promise<void>(resolve => {
+      releaseFirst = resolve
+    })
+    let infoCalls = 0
+    let fileLists = 0
+    let aliceAccountCalls = 0
+
+    const platform: Platform = {
+      ...device,
+      account: {
+        ...device.account,
+        info: async () => {
+          infoCalls++
+          if (infoCalls === 1) {
+            arriveFirst()
+            await firstHeld
+          }
+          aliceAccountCalls++
+          return device.account.info()
+        },
+      },
+      files: {
+        ...device.files,
+        list: () => {
+          fileLists++
+          return device.files.list()
+        },
+      },
+    }
+
+    const app = createApp(platform, {
+      now: server.time,
+      origin: 'https://drive.example',
+      tabId: 'tab-switch',
+      presence: { hold: () => {}, alive: async () => false },
+      jobs: () => createMemoryJobStore(),
+      collectDelay: 0,
+      save: async () => {},
+      media: fakeMedia(),
+    })
+
+    await firstArrived
+    await device.switchAccount('bob')
+    releaseFirst()
+    await untilApp(app, () => app.state().session?.account.name === 'bob')
+    const session = app.state().session!
+    await until(session.library, () => session.library.status() === 'ready')
+    expect(aliceAccountCalls).toBeGreaterThanOrEqual(1)
+    expect(fileLists).toBe(2)
     app.close()
   })
 })

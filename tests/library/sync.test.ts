@@ -3,9 +3,9 @@ import { describe, expect, test } from 'vite-plus/test'
 
 import type { Op } from '../../src/domain/ops'
 
-import { decodeRoot } from '../../src/library/codec'
-import { ROOT_PATH, segmentPath } from '../../src/domain/ops'
-import { file, folder, gate, hub, plain, tick, world } from './helpers'
+import { decodeRoot, encodeRoot } from '../../src/library/codec'
+import { LOG_PREFIX, ROOT_PATH, segmentPath, SNAP_PREFIX } from '../../src/domain/ops'
+import { commitFolders, file, folder, gate, hub, logs, plain, snaps, tick, world } from './helpers'
 
 describe('commit and sync', () => {
   test('a commit resolves once its segment is stored, and another device reads it', async () => {
@@ -177,4 +177,116 @@ test('a segment deleted between the listing and the read ends ready with the sna
   expect(c.status()).toBe('ready')
   expect(plain(c.view())).toEqual(plain(a.view()))
   expect(c.view().nodes.size).toBe(4)
+})
+
+test('reads root, snapshots, and up to 8 segments concurrently in one parallel wave', async () => {
+  const { device, open, paths } = world()
+  const a = open(device().files, { writer: 'writerA01', compactAfter: 4 })
+  const b = open(device().files, { writer: 'writerB01', compactAfter: 99 })
+  await a.sync()
+  await b.sync()
+  await commitFolders(a, 'a', 4)
+  await a.sync()
+  await commitFolders(b, 'b', 2)
+  expect(snaps(paths()).length).toBe(1)
+  expect(logs(paths()).length).toBe(2)
+
+  const raw = device().files
+  let active = 0
+  let maxActive = 0
+  let releaseWave = () => {}
+  const waveGate = new Promise<void>(resolve => {
+    releaseWave = resolve
+  })
+  const started = new Set<string>()
+
+  const c = open({
+    ...raw,
+    read: async path => {
+      active++
+      maxActive = Math.max(maxActive, active)
+      started.add(path)
+      if (started.size >= 4) releaseWave()
+      await Promise.race([waveGate, new Promise<void>(resolve => setTimeout(resolve, 25))])
+      active--
+      return raw.read(path)
+    },
+  })
+
+  await c.sync()
+  expect(maxActive).toBe(4)
+  expect(c.status()).toBe('ready')
+  expect(c.view().nodes.size).toBe(6)
+})
+
+test('missing parallel segment covered by loaded snapshot succeeds in 1 pass without re-listing', async () => {
+  const { device, open, paths } = world()
+  const held = gate(device().files, 'remove', path => path.startsWith(LOG_PREFIX))
+  const a = open(held.files, { writer: 'writerA01', compactAfter: 4 })
+  const b = open(device().files, { writer: 'writerB01', compactAfter: 99 })
+  await a.sync()
+  await b.sync()
+  await commitFolders(b, 'b', 1)
+  await a.sync()
+  await commitFolders(a, 'a', 4)
+  const syncA = a.sync()
+  await held.arrived
+  expect(snaps(paths()).length).toBe(1)
+
+  const deletedSeg = segmentPath('writerB01', 1)
+  expect(logs(paths())).toContain(deletedSeg)
+
+  const deviceC = device()
+  let listCalls = 0
+  const c = open({
+    ...deviceC.files,
+    list: async () => {
+      listCalls++
+      const listing = await deviceC.files.list()
+      await device().files.remove(deletedSeg)
+      return listing
+    },
+    read: async path => {
+      if (path.startsWith(SNAP_PREFIX)) await tick()
+      return deviceC.files.read(path)
+    },
+  })
+
+  await c.sync()
+  expect(listCalls).toBe(1)
+  expect(c.status()).toBe('ready')
+  expect(c.view().nodes.size).toBe(5)
+  held.release()
+  await syncA
+})
+
+test('defers segment reads until after snapshots when more than 8 uncovered segments exist', async () => {
+  const { device, open, paths } = world()
+  const held = gate(device().files, 'remove', path => path.startsWith(LOG_PREFIX))
+  const a = open(held.files, { writer: 'writerA01', compactAfter: 4 })
+  const b = open(device().files, { writer: 'writerB01', compactAfter: 99 })
+  await a.sync()
+  await b.sync()
+  await commitFolders(b, 'b', 9)
+  const syncA = a.sync()
+  await held.arrived
+  expect(snaps(paths()).length).toBe(1)
+  expect(logs(paths()).length).toBe(9)
+
+  const raw = device().files
+  let segmentReads = 0
+  const c = open({
+    ...raw,
+    read: path => {
+      if (path.startsWith(LOG_PREFIX)) segmentReads++
+      return raw.read(path)
+    },
+  })
+
+  await c.sync()
+  expect(segmentReads).toBe(0)
+  expect(c.status()).toBe('ready')
+  expect(c.view().nodes.size).toBe(9)
+  held.release()
+  await syncA
 })
