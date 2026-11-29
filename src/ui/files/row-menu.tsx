@@ -1,16 +1,17 @@
 import type { ProviderInfo } from '../../domain/providers'
-import type { Id } from '../../domain/types'
+import type { Id, LibraryView } from '../../domain/types'
 import type { Anchor } from '../shared/menu'
 import type { Row } from './listing'
 
-import { css } from '@emotion/react'
-import { Check, ChevronRight } from 'lucide-react'
+import { css, keyframes } from '@emotion/react'
+import { Check, ChevronRight, Loader2 } from 'lucide-react'
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 
 import { allProviders, contentProviders } from '../../domain/providers'
 import { exposure } from '../../domain/share-manifest'
+import { isTrashed } from '../../domain/tree'
 import { FKN_BACKEND, isFile } from '../../domain/types'
-import { useLibrary, useSession } from '../context'
+import { useLibrary, useProviderUpdates, useReconcile, useSession } from '../context'
 import Menu from '../shared/menu'
 import MenuItem from '../shared/menu-item'
 import { messageOf } from '../shared/message'
@@ -110,6 +111,20 @@ const boxStyle = css`
     border-color: var(--accent);
     background: var(--accent);
   }
+
+  [data-updating='true'][aria-checked='false'] & {
+    border-color: var(--accent);
+    color: var(--accent);
+  }
+`
+
+const spin = keyframes`
+  from { transform: rotate(0deg); }
+  to { transform: rotate(360deg); }
+`
+
+const spinStyle = css`
+  animation: ${spin} 0.9s linear infinite;
 `
 
 const labelTextStyle = css`
@@ -233,6 +248,7 @@ const ProviderChecklist = ({
     >
       {providers.map(provider => {
         const checked = hostedIds.has(provider.id)
+        const updating = busy === provider.id
         const onlyHost = checked && hostedIds.size <= 1
         const linkLocked = checked && provider.id === FKN_BACKEND && exposedOnFkn
         const locked = onlyHost || linkLocked
@@ -246,6 +262,7 @@ const ProviderChecklist = ({
             role="menuitemcheckbox"
             aria-checked={checked}
             aria-disabled={busy !== null && !locked ? true : undefined}
+            data-updating={updating || undefined}
             disabled={locked}
             title={title}
             tabIndex={-1}
@@ -254,7 +271,9 @@ const ProviderChecklist = ({
               if (busy === null) onToggle(provider.id, checked)
             }}
           >
-            <span css={boxStyle} aria-hidden>{checked ? <Check size={12} strokeWidth={3} /> : null}</span>
+            <span css={boxStyle} aria-hidden>
+              {updating ? <Loader2 size={12} css={spinStyle} /> : checked ? <Check size={12} strokeWidth={3} /> : null}
+            </span>
             <span css={labelTextStyle}>{provider.name}</span>
             <span css={tagStyle}>{provider.tag}</span>
           </button>
@@ -267,20 +286,43 @@ const ProviderChecklist = ({
   )
 }
 
-type Props = { row: Row, anchor: Anchor, commands: RowCommands, onClose: () => void }
+const adoptedFromView = (view: LibraryView, backendId: Id, path: string): Id | null => {
+  const entry = view.backends.get(backendId)
+  const locator = entry?.kind === 'site' ? `/${path}` : path
+  for (const node of view.nodes.values()) {
+    if (!isFile(node) || isTrashed(view, node.id)) continue
+    const content = view.contents.get(node.contentId)
+    if (content?.replicas.some(replica => replica.backendId === backendId && replica.locator === locator)) return node.id
+  }
+  return null
+}
 
-const RowMenu = ({ row, anchor, commands, onClose }: Props) => {
+type Props = { row: Row, anchor: Anchor, commands: RowCommands, onError?: (text: string) => void, onClose: () => void }
+
+const RowMenu = ({ row, anchor, commands, onError, onClose }: Props) => {
   const session = useSession()
   const { view } = useLibrary()
+  const providerUpdates = useProviderUpdates()
+  const reconcile = useReconcile()
   const [providersMenu, setProvidersMenu] = useState<{ anchor: HTMLElement, focusFirst: boolean } | null>(null)
-  const [adoptedFileId, setAdoptedFileId] = useState<Id | null>(null)
-  const [busy, setBusy] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
   const triggerRef = useRef<HTMLButtonElement>(null)
+  const mountedRef = useRef(true)
+
+  useEffect(() => {
+    mountedRef.current = true
+    return () => {
+      mountedRef.current = false
+    }
+  }, [])
 
   const crawled = row.crawled
   const showProviders = crawled ? !crawled.folder : isFile(row.node)
-  const activeFileId = adoptedFileId ?? (!crawled && isFile(row.node) ? row.node.id : null)
+  const activeFileId = !crawled && isFile(row.node)
+    ? row.node.id
+    : crawled && !crawled.folder
+      ? adoptedFromView(view, crawled.backendId, crawled.path)
+      : null
   const activeNode = activeFileId ? view.nodes.get(activeFileId) : undefined
   const activeContent = activeNode && isFile(activeNode) ? view.contents.get(activeNode.contentId) : undefined
 
@@ -291,22 +333,26 @@ const RowMenu = ({ row, anchor, commands, onClose }: Props) => {
   )
   const exposedOnFkn = activeContent ? exposure(view).has(activeContent.id) : false
   const providers = allProviders(view)
+  const activeUpdate = providerUpdates.find(item =>
+    item.rowId === row.node.id
+    || (activeFileId !== null && item.rowId === activeFileId)
+    || (activeContent !== undefined && item.contentId === activeContent.id))
+  const busy = activeUpdate?.backendId ?? (activeContent ? reconcile.active.get(activeContent.id) ?? null : null)
 
-  const toggleProvider = async (targetId: string, currentlyChecked: boolean) => {
+  const toggleProvider = (targetId: string, currentlyChecked: boolean) => {
+    if (busy !== null) return
     setError(null)
-    setBusy(targetId)
-    try {
-      if (activeFileId) {
-        await session.providers.set(activeFileId, targetId, !currentlyChecked)
-      } else if (crawled && !crawled.folder && !currentlyChecked) {
-        const createdId = await session.crawl.adopt(crawled.backendId, crawled.path, row.size ?? 0, row.date, targetId)
-        setAdoptedFileId(createdId)
-      }
-    } catch (failure) {
-      setError(messageOf(failure))
-    } finally {
-      setBusy(null)
-    }
+    const work = activeFileId
+      ? session.providers.set(activeFileId, targetId, !currentlyChecked)
+      : crawled && !crawled.folder && !currentlyChecked
+        ? session.providers.adopt(crawled.backendId, crawled.path, row.size ?? 0, row.date, targetId)
+        : null
+    if (!work) return
+    void work.catch((failure: unknown) => {
+      const message = messageOf(failure)
+      if (mountedRef.current) setError(message)
+      else onError?.(message)
+    })
   }
 
   const closeSubmenu = () => {
@@ -359,7 +405,7 @@ const RowMenu = ({ row, anchor, commands, onClose }: Props) => {
           exposedOnFkn={exposedOnFkn}
           busy={busy}
           error={error}
-          onToggle={(id, checked) => void toggleProvider(id, checked)}
+          onToggle={toggleProvider}
           onClose={closeSubmenu}
         />
       ) : null}

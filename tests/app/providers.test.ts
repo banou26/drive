@@ -2,8 +2,10 @@ import type { Backend } from '../../src/backends/port'
 
 import { describe, expect, test } from 'vite-plus/test'
 
+import { createCrawl } from '../../src/app/crawl'
 import { createProviders } from '../../src/app/providers'
 import { openContent } from '../../src/backends/open'
+import { crawledFileId } from '../../src/domain/crawl'
 import { FKN_BACKEND } from '../../src/domain/types'
 import { platformError } from '../../src/platform/port'
 import { missingCopies } from '../../src/transfer/policy'
@@ -14,12 +16,24 @@ const setup = async () => {
   const w = storageWorld()
   const d = await w.device()
   const removed: Array<{ backendId: string, locator: string }> = []
+  let crawlRef: ReturnType<typeof createCrawl> | null = null
+  const crawl = createCrawl({
+    ...d.parts,
+    files: d.platform.files,
+    status: d.storage.status,
+    now: w.server.time,
+  })
+  crawlRef = crawl
   const providers = createProviders({
     ...d.parts,
     health: d.health,
-    onRemoved: (backendId, locator) => removed.push({ backendId, locator }),
+    onRemoved: (backendId, locator) => {
+      removed.push({ backendId, locator })
+      crawlRef?.dropPath(backendId, locator)
+    },
+    adopt: crawl.adopt,
   })
-  return { w, d, providers, removed }
+  return { w, d, crawl, providers, removed }
 }
 
 describe('providers', () => {
@@ -163,5 +177,73 @@ describe('providers', () => {
     expect(d.library.view().contents.get('c-f1')?.omitted).toEqual([box])
     expect(missingCopies(d.library.view())).toEqual([])
     expect(removed).toEqual([])
+  })
+
+  test('view publishes in-flight set and adopt updates, keeps snapshot reference stable, and clears on rejection', async () => {
+    const { w, d, crawl, providers } = await setup()
+    const box = await d.storage.add(dav('Box', true))
+    await d.addFile('f1', 'report.txt', 'hello', [FKN_BACKEND])
+    w.storeOf(box).objects.set('ext.txt', { bytes: new TextEncoder().encode('external'), modified: 1_700_000_000_000 })
+    await crawl.refresh(box)
+
+    const holdPut = () => {
+      let arrive = () => {}
+      let release = () => {}
+      const arrived = new Promise<void>(resolve => {
+        arrive = resolve
+      })
+      const held = new Promise<void>(resolve => {
+        release = resolve
+      })
+      return { arrive, release, arrived, held }
+    }
+
+    const boxHold = holdPut()
+    d.wraps.set(box, backend => ({
+      ...backend,
+      put: async (data, options) => {
+        boxHold.arrive()
+        await boxHold.held
+        return backend.put(data, options)
+      },
+    }))
+
+    const fknHold = holdPut()
+    d.wraps.set(FKN_BACKEND, backend => ({
+      ...backend,
+      put: async () => {
+        fknHold.arrive()
+        await fknHold.held
+        throw platformError('unavailable', 'offline')
+      },
+    }))
+
+    const initial = providers.view()
+    expect(initial).toEqual([])
+    expect(providers.view()).toBe(initial)
+
+    const snapshots: Array<ReturnType<typeof providers.view>> = []
+    const unsub = providers.subscribe(() => snapshots.push(providers.view()))
+
+    const pendingSet = providers.set('f1', box, true)
+    expect(providers.view()).toEqual([{ rowId: 'f1', contentId: 'c-f1', name: 'report.txt', backendId: box, enabled: true }])
+    await boxHold.arrived
+    expect(providers.view()).toHaveLength(1)
+    boxHold.release()
+    await pendingSet
+    expect(providers.view()).toEqual([])
+    expect(snapshots).toHaveLength(2)
+
+    const pendingAdopt = providers.adopt(box, 'ext.txt', 8, 1_700_000_000_000, FKN_BACKEND)
+    expect(providers.view()).toEqual([
+      { rowId: crawledFileId(box, 'ext.txt'), contentId: null, name: 'ext.txt', backendId: FKN_BACKEND, enabled: true },
+    ])
+    await fknHold.arrived
+    fknHold.release()
+    await expect(pendingAdopt).rejects.toThrow('offline')
+    expect(providers.view()).toEqual([])
+    unsub()
+    crawl.close()
+    providers.close()
   })
 })

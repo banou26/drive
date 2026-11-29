@@ -48,3 +48,13 @@ export const useCrawl = () => {
   const { crawl } = useSession()
   return useSyncExternalStore(crawl.subscribe, crawl.view)
 }
+
+export const useProviderUpdates = () => {
+  const { providers } = useSession()
+  return useSyncExternalStore(providers.subscribe, providers.view)
+}
+
+export const useReconcile = () => {
+  const { reconciler } = useSession()
+  return useSyncExternalStore(reconciler.subscribe, reconciler.view)
+}

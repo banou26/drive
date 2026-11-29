@@ -211,7 +211,7 @@ export const createSession = (options: SessionOptions): Session => {
     onRemoved: id => crawl.forgetBackend(id),
   })
   const crawl = createCrawl({ ...parts, files: platform.files, status: storage.status, now, refreshQuota: refresh })
-  const providers = createProviders({ ...parts, refreshQuota: refresh, onRemoved: crawl.dropPath })
+  const providers = createProviders({ ...parts, refreshQuota: refresh, onRemoved: crawl.dropPath, adopt: crawl.adopt })
   const actions = createActions(library, { now })
   const albums = createAlbums(library, { now })
   const thumbs = createPackReader({ parts, health })
@@ -282,6 +282,7 @@ export const createSession = (options: SessionOptions): Session => {
       videos?.close()
       packs.close()
       options.media.close()
+      providers.close()
       crawl.close()
       reconciler.close()
       registry.close()

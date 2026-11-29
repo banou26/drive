@@ -1,5 +1,5 @@
 import type { Health } from '../backends/open'
-import type { Content, LibraryView } from '../domain/types'
+import type { Content, Id, LibraryView } from '../domain/types'
 import type { Locks } from '../library/library'
 import type { PlatformErrorCode } from '../platform/port'
 import type { MisplacedCopy } from './policy'
@@ -15,7 +15,11 @@ import { liveContents, misplacedCopies, missingCopies, placeOf, targetsOf } from
 export type BackendProgress = { wanted: number, present: number, misplaced: number, error: PlatformErrorCode | null }
 
 /** Per target: how many live contents it should hold, how many it holds, how many sit at a stale path, and its last error. */
-export type ReconcileView = { running: boolean, backends: ReadonlyMap<string, BackendProgress> }
+export type ReconcileView = {
+  running: boolean
+  active: ReadonlyMap<Id, string>
+  backends: ReadonlyMap<string, BackendProgress>
+}
 
 export type Reconciler = {
   subscribe: (listener: () => void) => () => void
@@ -113,6 +117,7 @@ export const createReconciler = (options: {
   const listeners = new Set<() => void>()
   const backoff = new Map<string, { until: number, delay: number }>()
   const failing = new Map<string, { error: PlatformErrorCode, until: number }>()
+  const inFlight = new Map<string, { contentId: Id, backendId: string }>()
   let timer: (() => void) | null = null
   let current: Promise<void> | null = null
   let again = false
@@ -155,14 +160,28 @@ export const createReconciler = (options: {
   }
 
   const work = async () => {
-    for (let batch = tasks(); batch.length > 0 && ready(); batch = tasks()) {
-      const before = library.view()
-      await pool(batch, options.parallel ?? 2, async task => {
-        if (!ready() || waiting(task)) return
-        await task.run().then(() => settle(task), (error: unknown) => settle(task, error ?? 'failed'))
+    try {
+      for (let batch = tasks(); batch.length > 0 && ready(); batch = tasks()) {
+        const before = library.view()
+        await pool(batch, options.parallel ?? 2, async task => {
+          if (!ready() || waiting(task)) return
+          const key = keyOf(task)
+          inFlight.set(key, { contentId: task.contentId, backendId: task.backendId })
+          publish()
+          try {
+            await task.run().then(() => settle(task), (error: unknown) => settle(task, error ?? 'failed'))
+          } finally {
+            inFlight.delete(key)
+            publish()
+          }
+        })
+        if (library.view() === before) return
+      }
+    } finally {
+      if (inFlight.size > 0) {
+        inFlight.clear()
         publish()
-      })
-      if (library.view() === before) return
+      }
     }
   }
 
@@ -215,8 +234,14 @@ export const createReconciler = (options: {
       // Packs are copied like any content but are not files, so the counts a person reads leave them out.
       const live = liveContents(view).filter(content => !isPack(content))
       const misplaced = misplacedCopies(view, parts.backends())
+      const active = new Map<Id, string>()
+      for (const entry of inFlight.values()) {
+        const content = view.contents.get(entry.contentId)
+        if (content && !isPack(content) && !active.has(entry.contentId)) active.set(entry.contentId, entry.backendId)
+      }
       const result: ReconcileView = {
         running: current !== null,
+        active,
         backends: new Map(targetsOf(view).map(target => {
           const wanted = live.filter(content => !content.omitted?.includes(target))
           return [target, {

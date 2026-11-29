@@ -1,6 +1,6 @@
 // Unified Files view across providers: separate v2/crawl/ index, grid + badges + filter strip, and right-click
 // Providers backup checklist with remote replica deletion and last-provider guard.
-import type { Page } from '@playwright/test'
+import type { Locator, Page } from '@playwright/test'
 
 import { go, stored, uploaded } from '../e2e-storage/rig'
 import { expect, fake, grid, row, shell, test } from './fixture'
@@ -13,7 +13,7 @@ const seedSite = async (page: Page, path: string, body: string) => {
 
 const gridCard = (page: Page, name: string) => grid(page).getByRole('gridcell', { name, exact: true })
 
-const openProvidersMenu = async (page: Page, target: ReturnType<typeof gridCard>, name: string) => {
+const openProvidersMenu = async (page: Page, target: Locator, name: string) => {
   await target.click({ button: 'right' })
   const menu = page.getByRole('menu', { name })
   await expect(menu).toBeVisible()
@@ -144,4 +144,34 @@ test('shows uploaded and separately crawled files in grid view and manages repli
   const migratedViewer = page.getByRole('dialog', { name: 'external.txt' })
   await expect(migratedViewer.locator('pre')).toHaveText('external text')
   await page.keyboard.press('Escape')
+})
+
+test('keeps showing updating state when the Providers menu is closed and reopened during a replica update', async ({ page }) => {
+  await shell(page)
+  await addSite(page)
+  await signIn(page)
+  await go(page, 'Files')
+  await uploaded(page, 'uploaded.txt', 'uploaded to fkn')
+
+  await control(page, 'hold')
+  try {
+    const submenu = await openProvidersMenu(page, row(page, 'uploaded.txt'), 'uploaded.txt')
+    const memoryCheck = submenu.getByRole('menuitemcheckbox', { name: /Memory/ })
+    await memoryCheck.click()
+    await expect(submenu.getByRole('status')).toContainText('Updating replicas...')
+    await expect(memoryCheck).toHaveAttribute('aria-disabled', 'true')
+
+    await closeMenus(page)
+    const reopened = await openProvidersMenu(page, row(page, 'uploaded.txt'), 'uploaded.txt')
+    const reopenedMemory = reopened.getByRole('menuitemcheckbox', { name: /Memory/ })
+    await expect(reopened.getByRole('status')).toContainText('Updating replicas...')
+    await expect(reopenedMemory).toHaveAttribute('aria-disabled', 'true')
+
+    await control(page, 'release')
+    await expect(reopenedMemory).toHaveAttribute('aria-checked', 'true', { timeout: 15_000 })
+    await expect(reopened.getByRole('status')).toHaveCount(0)
+    await expect(reopenedMemory).not.toHaveAttribute('aria-disabled', 'true')
+  } finally {
+    await control(page, 'release')
+  }
 })

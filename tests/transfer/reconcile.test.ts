@@ -192,4 +192,34 @@ describe('failures', () => {
     expect(names).toEqual([`drive:reconcile:${d.library.libraryId()}`])
     expect(pathsOf(w.storeOf(mirror))).toEqual([])
   })
+
+  test('view.active exposes in-flight non-pack replications while put is in progress and clears after settling', async () => {
+    const w = storageWorld()
+    const d = await w.device()
+    await d.addFile('f1', 'active.txt', 'hello', [FKN_BACKEND])
+    const mirror = await d.storage.add(dav('Mirror', true, true))
+    let arrive = () => {}
+    let release = () => {}
+    const arrived = new Promise<void>(resolve => {
+      arrive = resolve
+    })
+    const released = new Promise<void>(resolve => {
+      release = resolve
+    })
+    d.wraps.set(mirror, backend => ({
+      ...backend,
+      put: async (data, options) => {
+        arrive()
+        await released
+        return backend.put(data, options)
+      },
+    }))
+    d.reconciler().kick()
+    const passing = d.fire(2_000)
+    await arrived
+    expect(d.reconciler().view().active.get('c-f1')).toBe(mirror)
+    release()
+    await passing
+    expect(d.reconciler().view().active.size).toBe(0)
+  })
 })

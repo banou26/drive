@@ -362,7 +362,7 @@ const FilesPage = ({ folderId }: { folderId: Id | null }) => {
           empty={empty}
         />
       )}
-      {menu ? <RowMenu row={menu.row} anchor={menu.anchor} commands={commands} onClose={() => setMenu(null)} /> : null}
+      {menu ? <RowMenu row={menu.row} anchor={menu.anchor} commands={commands} onError={text => setNotice({ place, text })} onClose={() => setMenu(null)} /> : null}
       {open && 'rename' in open ? <RenameDialog node={open.rename} onClose={() => setOpen(null)} /> : null}
       {open && 'move' in open ? <MoveDialog ids={open.move} onClose={() => setOpen(null)} /> : null}
       {open && 'share' in open ? <ShareDialog id={open.share} onClose={() => setOpen(null)} /> : null}
