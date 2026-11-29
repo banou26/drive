@@ -32,7 +32,40 @@ export const useMarquee = ({ containerRef, ids, selection, dispatch, headerHeigh
   const latestRef = useRef({ ids, dispatch, headerHeight, hitTest })
   const suppressClickRef = useRef(false)
   const clickTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const clearReleaseRef = useRef<(() => void) | null>(null)
   const stopDragRef = useRef<(() => void) | null>(null)
+
+  const clearPendingSuppression = () => {
+    clearReleaseRef.current?.()
+    clearReleaseRef.current = null
+    if (clickTimerRef.current === null) return
+    clearTimeout(clickTimerRef.current)
+    clickTimerRef.current = null
+  }
+
+  const scheduleClearSuppression = () => {
+    clearPendingSuppression()
+    clickTimerRef.current = setTimeout(() => {
+      suppressClickRef.current = false
+      clickTimerRef.current = null
+    }, 0)
+  }
+
+  const waitForReleaseToClearSuppression = () => {
+    clearPendingSuppression()
+    const finish = () => {
+      clearPendingSuppression()
+      scheduleClearSuppression()
+    }
+    window.addEventListener('pointerup', finish, true)
+    window.addEventListener('pointercancel', finish, true)
+    window.addEventListener('blur', finish)
+    clearReleaseRef.current = () => {
+      window.removeEventListener('pointerup', finish, true)
+      window.removeEventListener('pointercancel', finish, true)
+      window.removeEventListener('blur', finish)
+    }
+  }
 
   useEffect(() => {
     latestRef.current = { ids, dispatch, headerHeight, hitTest }
@@ -40,14 +73,8 @@ export const useMarquee = ({ containerRef, ids, selection, dispatch, headerHeigh
 
   useEffect(() => () => {
     stopDragRef.current?.()
-    if (clickTimerRef.current !== null) clearTimeout(clickTimerRef.current)
+    clearPendingSuppression()
   }, [])
-
-  const clearClickTimer = () => {
-    if (clickTimerRef.current === null) return
-    clearTimeout(clickTimerRef.current)
-    clickTimerRef.current = null
-  }
 
   const onPointerDown = (event: ReactPointerEvent<HTMLElement>) => {
     if (event.button !== 0 || event.pointerType === 'touch') return
@@ -61,7 +88,7 @@ export const useMarquee = ({ containerRef, ids, selection, dispatch, headerHeigh
     if (event.clientY < initialBox.top + headerHeight) return
 
     stopDragRef.current?.()
-    clearClickTimer()
+    clearPendingSuppression()
     suppressClickRef.current = false
 
     const mode: MarqueeMode = event.shiftKey ? 'add' : event.ctrlKey || event.metaKey ? 'toggle' : 'replace'
@@ -151,7 +178,7 @@ export const useMarquee = ({ containerRef, ids, selection, dispatch, headerHeigh
       update()
     }
 
-    const cleanup = (outcome: 'commit' | 'cancel' | 'unmount') => {
+    const cleanup = (outcome: 'commit' | 'cancel' | 'escape' | 'unmount') => {
       if (rafId !== 0) {
         cancelAnimationFrame(rafId)
         rafId = 0
@@ -182,7 +209,7 @@ export const useMarquee = ({ containerRef, ids, selection, dispatch, headerHeigh
           anchor,
           active,
         })
-      } else if (outcome === 'cancel') {
+      } else if (outcome === 'cancel' || outcome === 'escape') {
         latestRef.current.dispatch({
           type: 'replace',
           ids: baseIds,
@@ -191,17 +218,15 @@ export const useMarquee = ({ containerRef, ids, selection, dispatch, headerHeigh
         })
       }
       setRect(null)
-      clickTimerRef.current = setTimeout(() => {
-        suppressClickRef.current = false
-        clickTimerRef.current = null
-      }, 0)
+      if (outcome === 'escape') waitForReleaseToClearSuppression()
+      else scheduleClearSuppression()
     }
 
     const onKeyDown = (keyEvent: KeyboardEvent) => {
       if (!started || keyEvent.key !== 'Escape') return
       keyEvent.preventDefault()
       keyEvent.stopPropagation()
-      cleanup('cancel')
+      cleanup('escape')
     }
 
     const onUp = () => cleanup('commit')
@@ -219,7 +244,7 @@ export const useMarquee = ({ containerRef, ids, selection, dispatch, headerHeigh
   const onClickCapture = (event: ReactMouseEvent<HTMLElement>) => {
     if (!suppressClickRef.current) return
     suppressClickRef.current = false
-    clearClickTimer()
+    clearPendingSuppression()
     event.preventDefault()
     event.stopPropagation()
   }

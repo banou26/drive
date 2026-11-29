@@ -161,13 +161,17 @@ export const createReconciler = (options: {
   const settle = (task: Task, error?: unknown) => {
     if (error === undefined) {
       backoff.delete(keyOf(task))
-      failing.delete(task.backendId)
+      if (failing.delete(task.backendId)) publish()
       return
     }
     const delay = Math.min(MAX_BACKOFF_MS, 2 * (backoff.get(keyOf(task))?.delay ?? BACKOFF_MS / 2))
     backoff.set(keyOf(task), { until: now() + delay, delay })
     const code = errorCode(error)
-    if (code && BACKEND_CODES.has(code)) failing.set(task.backendId, { error: code, until: now() + SKIP_MS })
+    if (code && BACKEND_CODES.has(code)) {
+      const prev = failing.get(task.backendId)?.error
+      failing.set(task.backendId, { error: code, until: now() + SKIP_MS })
+      if (prev !== code) publish()
+    }
   }
 
   const tasks = (): Task[] => {

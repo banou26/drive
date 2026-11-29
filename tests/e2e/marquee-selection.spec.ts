@@ -255,4 +255,8 @@ test('upward drag keeps scroll position, sets active to topmost hit, and Escape 
   await page.mouse.up()
   await expect(toolbar(page)).toContainText('1 selected')
   await expect(row(page, 'file-00001.txt')).toHaveAttribute('aria-selected', 'true')
+
+  await row(page, 'file-00002.txt').click()
+  await expect(row(page, 'file-00002.txt')).toHaveAttribute('aria-selected', 'true')
+  await expect(row(page, 'file-00001.txt')).toHaveAttribute('aria-selected', 'false')
 })
