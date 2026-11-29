@@ -87,3 +87,18 @@ export const edgeVelocity = (
   }
   return 0
 }
+
+/** Places the anchor at the start end of `hits` and the active item at the release end from drag direction. */
+export const marqueeEndpoints = (
+  hits: readonly Id[],
+  start: Point,
+  current: Point,
+): { anchor: Id | null, active: Id | null } => {
+  if (hits.length === 0) return { anchor: null, active: null }
+  const dx = current.x - start.x
+  const dy = current.y - start.y
+  const backward = Math.abs(dy) < 24 && Math.abs(dx) > Math.abs(dy) ? dx < 0 : dy < 0
+  return backward
+    ? { anchor: hits.at(-1) ?? null, active: hits[0] ?? null }
+    : { anchor: hits[0] ?? null, active: hits.at(-1) ?? null }
+}

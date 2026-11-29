@@ -1,5 +1,5 @@
 import type { ProviderUpdate } from '../../app/providers'
-import type { Id, LibraryView } from '../../domain/types'
+import type { FileNode, Id, LibraryView, Node } from '../../domain/types'
 import type { Row } from './listing'
 
 import { providerInfoOf } from '../../domain/providers'
@@ -15,6 +15,20 @@ export type UpdatingFile = {
   backendId: string
   providerName: string
   providerTag: string
+}
+
+const filesByContentCache = new WeakMap<ReadonlyMap<Id, Node>, ReadonlyMap<Id, FileNode>>()
+
+const filesByContent = (view: LibraryView): ReadonlyMap<Id, FileNode> => {
+  const cached = filesByContentCache.get(view.nodes)
+  if (cached) return cached
+  const index = new Map<Id, FileNode>()
+  for (const node of view.nodes.values()) {
+    if (!isFile(node) || isTrashed(view, node.id)) continue
+    if (!index.has(node.contentId)) index.set(node.contentId, node)
+  }
+  filesByContentCache.set(view.nodes, index)
+  return index
 }
 
 /** Merges explicit provider toggles/adopts with background reconciler work, deduplicated per content and backend. */
@@ -46,18 +60,18 @@ export const updatingFiles = (
   }
 
   if (reconcileActive.size > 0) {
-    for (const node of view.nodes.values()) {
-      if (!isFile(node) || isTrashed(view, node.id)) continue
-      const backendId = reconcileActive.get(node.contentId)
-      if (!backendId) continue
-      const pair = `${node.contentId}\0${backendId}`
+    const byContent = filesByContent(view)
+    for (const [contentId, backendId] of reconcileActive) {
+      const node = byContent.get(contentId)
+      if (!node) continue
+      const pair = `${contentId}\0${backendId}`
       if (seenPairs.has(pair)) continue
       seenPairs.add(pair)
       const provider = info(backendId)
       items.push({
         key: `${node.id}\0${backendId}`,
         rowId: node.id,
-        contentId: node.contentId,
+        contentId,
         name: node.name,
         backendId,
         providerName: provider?.name ?? backendId,

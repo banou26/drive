@@ -188,3 +188,71 @@ test('grid view 2D rectangular drag selects across rows and columns, supports Sh
   await page.mouse.click(wrapBox.x + wrapBox.width * 0.5, wrapBox.y + wrapBox.height - 20)
   await expect(toolbar(page)).toHaveCount(0)
 })
+
+test('upward drag keeps scroll position, sets active to topmost hit, and Escape cancels mid-drag', async ({ page }) => {
+  await shell(page)
+  await fake(page, 'seed', 60)
+  await shell(page)
+
+  await grid(page).evaluate(element => {
+    element.scrollTop = 1000
+  })
+  await expect.poll(() => grid(page).evaluate(element => element.scrollTop)).toBeGreaterThanOrEqual(800)
+  await expect(row(page, 'file-00035.txt')).toBeVisible()
+
+  const b35 = await boxOf(row(page, 'file-00035.txt'))
+  const dragX = b35.x + b35.width * 0.45
+
+  await page.mouse.move(dragX, b35.y + 20)
+  await page.mouse.down()
+  await page.mouse.move(dragX, b35.y - 8, { steps: 4 })
+  await expect(grid(page).locator('[data-marquee]')).toBeVisible()
+
+  await page.mouse.wheel(0, -600)
+  await expect.poll(() => grid(page).evaluate(element => element.scrollTop)).toBeLessThanOrEqual(500)
+  await expect(row(page, 'file-00020.txt')).toBeVisible()
+  await expect(row(page, 'file-00035.txt')).toHaveCount(0)
+
+  const b20 = await boxOf(row(page, 'file-00020.txt'))
+  await page.mouse.move(dragX, b20.y + 8, { steps: 4 })
+  const scrollBeforeRelease = await grid(page).evaluate(element => element.scrollTop)
+  const topRowId = await row(page, 'file-00020.txt').getAttribute('id')
+  expect(topRowId).not.toBeNull()
+
+  await page.mouse.up()
+  await expect(grid(page).locator('[data-marquee]')).toHaveCount(0)
+  const scrollAfterRelease = await grid(page).evaluate(element => element.scrollTop)
+  expect(Math.abs(scrollAfterRelease - scrollBeforeRelease)).toBeLessThanOrEqual(1)
+
+  await expect(toolbar(page)).toContainText('16 selected')
+  if (topRowId) await expect(grid(page)).toHaveAttribute('aria-activedescendant', topRowId)
+  await expect(row(page, 'file-00020.txt')).toHaveAttribute('aria-selected', 'true')
+
+  await page.keyboard.press('Shift+ArrowDown')
+  await expect(toolbar(page)).toContainText('15 selected')
+  await expect(row(page, 'file-00020.txt')).toHaveAttribute('aria-selected', 'false')
+  await expect(row(page, 'file-00021.txt')).toHaveAttribute('aria-selected', 'true')
+
+  await page.keyboard.press('Home')
+  await expect(toolbar(page)).toContainText('1 selected')
+  await expect(row(page, 'file-00001.txt')).toHaveAttribute('aria-selected', 'true')
+  await expect.poll(() => grid(page).evaluate(element => element.scrollTop)).toBe(0)
+
+  const b3 = await boxOf(row(page, 'file-00003.txt'))
+  const b4 = await boxOf(row(page, 'file-00004.txt'))
+  await page.mouse.move(dragX, b3.y + 8)
+  await page.mouse.down()
+  await page.mouse.move(dragX, b4.y + b4.height - 6, { steps: 6 })
+  await expect(grid(page).locator('[data-marquee]')).toBeVisible()
+  await expect(toolbar(page)).toContainText('2 selected')
+
+  await page.keyboard.press('Escape')
+  await expect(grid(page).locator('[data-marquee]')).toHaveCount(0)
+  await expect(toolbar(page)).toContainText('1 selected')
+  await expect(row(page, 'file-00001.txt')).toHaveAttribute('aria-selected', 'true')
+  await expect(row(page, 'file-00003.txt')).toHaveAttribute('aria-selected', 'false')
+
+  await page.mouse.up()
+  await expect(toolbar(page)).toContainText('1 selected')
+  await expect(row(page, 'file-00001.txt')).toHaveAttribute('aria-selected', 'true')
+})

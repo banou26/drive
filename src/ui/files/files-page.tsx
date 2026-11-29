@@ -5,7 +5,7 @@ import type { Row, Sort } from './listing'
 import type { RowCommands } from './row-menu'
 import type { FilesViewMode } from './view-mode'
 
-import { css, keyframes } from '@emotion/react'
+import { css } from '@emotion/react'
 import { LayoutGrid, List, Loader2, RefreshCw } from 'lucide-react'
 import { useEffect, useMemo, useState } from 'react'
 import { Link, useLocation, useSearch } from 'wouter'
@@ -13,7 +13,7 @@ import { Link, useLocation, useSearch } from 'wouter'
 import { normalizeCrawlPath } from '../../domain/crawl'
 import { allProviders, providerInfoOf } from '../../domain/providers'
 import { isFile } from '../../domain/types'
-import { useCrawl, useLibrary, useProviderUpdates, useReconcile, useSession } from '../context'
+import { useCrawl, useLibrary, useProviderUpdates, useReconcileActive, useSession } from '../context'
 import Button from '../shared/button'
 import { messageOf } from '../shared/message'
 import LinkDialog from '../sharing/link-dialog'
@@ -24,6 +24,7 @@ import Breadcrumb from './breadcrumb'
 import FileGrid from './file-grid'
 import FileList from './file-list'
 import FilterLinks, { filterOf } from './filter'
+import { spinStyle } from './list-style'
 import MoveDialog from './move-dialog'
 import { dropped, pickFiles } from './pick'
 import RenameDialog from './rename-dialog'
@@ -122,17 +123,6 @@ const syncWrapStyle = css`
   flex: none;
 `
 
-const spin = keyframes`
-  from { transform: rotate(0deg); }
-  to { transform: rotate(360deg); }
-`
-
-const spinStyle = css`
-  flex: none;
-  color: var(--accent);
-  animation: ${spin} 0.9s linear infinite;
-`
-
 const updatingBarStyle = css`
   display: flex;
   flex: none;
@@ -154,6 +144,10 @@ const updatingLeadStyle = css`
   color: var(--muted);
   font-weight: 500;
   white-space: nowrap;
+
+  & svg {
+    color: var(--accent);
+  }
 `
 
 const updatingListStyle = css`
@@ -205,7 +199,7 @@ const FilesPage = ({ folderId }: { folderId: Id | null }) => {
   const { view } = useLibrary()
   const crawl = useCrawl()
   const providerUpdates = useProviderUpdates()
-  const reconcile = useReconcile()
+  const reconcileActive = useReconcileActive()
   const [, navigate] = useLocation()
   const viewer = useViewer()
   const search = useSearch()
@@ -333,8 +327,8 @@ const FilesPage = ({ folderId }: { folderId: Id | null }) => {
   const providers = allProviders(view)
   const syncing = [...crawl.status.values()].some(state => state === 'crawling')
   const updating = useMemo(
-    () => updatingFiles(view, providerUpdates, reconcile.active),
-    [view, providerUpdates, reconcile.active],
+    () => updatingFiles(view, providerUpdates, reconcileActive),
+    [view, providerUpdates, reconcileActive],
   )
 
   const empty = crawledPath !== null

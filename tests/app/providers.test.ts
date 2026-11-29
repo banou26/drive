@@ -246,4 +246,43 @@ describe('providers', () => {
     crawl.close()
     providers.close()
   })
+
+  test('two back-to-back toggles on the same file both stay visible in view while queued/in-flight and clear when both settle', async () => {
+    const { d, providers, crawl } = await setup()
+    const box1 = await d.storage.add(dav('Box 1', true))
+    const box2 = await d.storage.add(dav('Box 2', true))
+    await d.addFile('f1', 'queued.txt', 'hello', [FKN_BACKEND])
+
+    let arriveFirst = () => {}
+    let releaseFirst = () => {}
+    const firstArrived = new Promise<void>(resolve => {
+      arriveFirst = resolve
+    })
+    const firstHeld = new Promise<void>(resolve => {
+      releaseFirst = resolve
+    })
+    d.wraps.set(box1, backend => ({
+      ...backend,
+      put: async (data, options) => {
+        arriveFirst()
+        await firstHeld
+        return backend.put(data, options)
+      },
+    }))
+
+    const first = providers.set('f1', box1, true)
+    const second = providers.set('f1', box2, true)
+    await firstArrived
+
+    expect(providers.view()).toEqual([
+      { rowId: 'f1', contentId: 'c-f1', name: 'queued.txt', backendId: box1, enabled: true },
+      { rowId: 'f1', contentId: 'c-f1', name: 'queued.txt', backendId: box2, enabled: true },
+    ])
+
+    releaseFirst()
+    await Promise.all([first, second])
+    expect(providers.view()).toEqual([])
+    crawl.close()
+    providers.close()
+  })
 })

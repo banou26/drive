@@ -1,6 +1,20 @@
-import { css } from '@emotion/react'
+import { css, keyframes } from '@emotion/react'
 
 import { NARROW } from '../shell/top-bar-style'
+
+const spin = keyframes`
+  from { transform: rotate(0deg); }
+  to { transform: rotate(360deg); }
+`
+
+export const spinStyle = css`
+  flex: none;
+  animation: ${spin} 0.9s linear infinite;
+`
+
+export const draggingStyle = css`
+  user-select: none;
+`
 
 export const ROW_HEIGHT = 40
 

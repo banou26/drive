@@ -2,8 +2,8 @@ import type { Anchor } from '../shared/menu'
 import type { Row as RowData } from './listing'
 import type { UpdatingFile } from './updating'
 
-import { css, keyframes } from '@emotion/react'
-import { Ellipsis, File, Folder, Images, Loader2, Star } from 'lucide-react'
+import { css } from '@emotion/react'
+import { Ellipsis, File, Folder, Images, Star } from 'lucide-react'
 
 import { isFile } from '../../domain/types'
 import Button from '../shared/button'
@@ -13,6 +13,7 @@ import { linkRow } from '../sharing/links'
 import { useRunning } from '../sharing/stopping'
 import { columnsStyle, dropStyle, ROW_HEIGHT, secondaryStyle } from './list-style'
 import ProviderBadges from './provider-badges'
+import UpdatingBadge from './updating-badge'
 
 const style = css`
   position: absolute;
@@ -62,32 +63,6 @@ const nameStyle = css`
 
 const starredStyle = css`
   color: var(--accent);
-`
-
-const spin = keyframes`
-  from { transform: rotate(0deg); }
-  to { transform: rotate(360deg); }
-`
-
-const spinStyle = css`
-  animation: ${spin} 0.9s linear infinite;
-`
-
-const updatingStyle = css`
-  display: inline-flex;
-  flex: none;
-  align-items: center;
-  gap: 4px;
-  height: 18px;
-  padding: 0 6px;
-  border: 1px solid var(--border);
-  border-radius: 4px;
-  background: var(--accent-wash);
-  color: var(--accent);
-  font-size: 11px;
-  font-weight: 500;
-  line-height: 1;
-  white-space: nowrap;
 `
 
 export type PickMode = 'one' | 'toggle' | 'range'
@@ -142,12 +117,7 @@ const Row = ({ row, index, now, location, updating, selected, active, dropping, 
         <Icon size={16} aria-hidden />
         <span>{node.name}</span>
         <ProviderBadges badges={row.providers} variant="inline" />
-        {updating ? (
-          <span css={updatingStyle} data-updating="true" title={`Updating ${updating.providerName}`}>
-            <Loader2 size={12} css={spinStyle} aria-hidden />
-            <span>Updating</span>
-          </span>
-        ) : null}
+        {updating ? <UpdatingBadge updating={updating} variant="inline" /> : null}
         {shown?.action === 'retry' && onRetry ? (
           <Button
             kind="quiet"

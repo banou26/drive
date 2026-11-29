@@ -6,6 +6,7 @@ import type { RawError, RawStore } from './raw'
 
 import { readAll } from '../crypto/bytes'
 import { decrypt, encrypt, newKey } from '../crypto/dkc1'
+import { crawlLocatorOf } from '../domain/crawl'
 import { errorCode, platformError } from '../platform/port'
 import { placePath, taggedPath } from './place'
 
@@ -71,7 +72,7 @@ export const createExternalBackend = (entry: BackendEntry, raw: RawStore, option
     ({ backendId: entry.id, locator, encrypted, storedSize })
   const remove = (replica: Replica) => guard(raw.remove(replica.locator))
 
-  const toRawPath = (path: string) => (entry.kind === 'site' ? `/${path}` : path)
+  const toRawPath = (path: string) => crawlLocatorOf(entry, path)
   const crawl: NonNullable<Backend['crawl']> = {
     list: () => guard(raw.list(entry.kind === 'site' ? '/' : '')),
     open: async (path, size, signal) =>

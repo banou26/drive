@@ -1,4 +1,7 @@
-import type { BackendEntry, Id, LibraryView } from './types'
+import type { BackendEntry, FileNode, Id, LibraryView } from './types'
+
+import { isTrashed } from './tree'
+import { isFile } from './types'
 
 /** One file discovered outside Drive's own managed object/file set on an external provider. */
 export type CrawledFile = { path: string, size: number, modified: number }
@@ -96,4 +99,19 @@ export const filterCrawledEntries = (
     kept.push({ path, size: item.size, modified: item.modified })
   }
   return kept
+}
+
+/** Locator where a crawled file on `entry` lives if stored as an unencrypted replica. */
+export const crawlLocatorOf = (entry: Pick<BackendEntry, 'kind'> | undefined, path: string): string =>
+  (entry?.kind === 'site' ? `/${path}` : path)
+
+/** Finds an existing untrashed Drive file backed by the crawled `path` on `backendId`. */
+export const adoptedNodeOf = (view: LibraryView, backendId: Id, path: string): FileNode | null => {
+  const locator = crawlLocatorOf(view.backends.get(backendId), path)
+  for (const node of view.nodes.values()) {
+    if (!isFile(node) || isTrashed(view, node.id)) continue
+    const content = view.contents.get(node.contentId)
+    if (content?.replicas.some(replica => replica.backendId === backendId && replica.locator === locator)) return node
+  }
+  return null
 }

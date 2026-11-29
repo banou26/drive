@@ -193,7 +193,7 @@ describe('failures', () => {
     expect(pathsOf(w.storeOf(mirror))).toEqual([])
   })
 
-  test('view.active exposes in-flight non-pack replications while put is in progress and clears after settling', async () => {
+  test('activeView exposes in-flight non-pack replications via subscribeActive without firing view subscribe per task', async () => {
     const w = storageWorld()
     const d = await w.device()
     await d.addFile('f1', 'active.txt', 'hello', [FKN_BACKEND])
@@ -214,12 +214,29 @@ describe('failures', () => {
         return backend.put(data, options)
       },
     }))
-    d.reconciler().kick()
+    const reconciler = d.reconciler()
+    const viewSnapshots: Array<ReturnType<typeof reconciler.view>> = []
+    const activeSnapshots: Array<ReadonlyMap<string, string>> = []
+    const unsubView = reconciler.subscribe(() => viewSnapshots.push(reconciler.view()))
+    const unsubActive = reconciler.subscribeActive(() => activeSnapshots.push(reconciler.activeView()))
+
+    const initialActive = reconciler.activeView()
+    expect(reconciler.activeView()).toBe(initialActive)
+    expect(initialActive.size).toBe(0)
+
+    reconciler.kick()
     const passing = d.fire(2_000)
     await arrived
-    expect(d.reconciler().view().active.get('c-f1')).toBe(mirror)
+    expect(reconciler.activeView().get('c-f1')).toBe(mirror)
+    expect(activeSnapshots).toHaveLength(1)
+    expect(viewSnapshots).toHaveLength(1)
+
     release()
     await passing
-    expect(d.reconciler().view().active.size).toBe(0)
+    expect(reconciler.activeView().size).toBe(0)
+    expect(activeSnapshots).toHaveLength(2)
+    expect(viewSnapshots).toHaveLength(2)
+    unsubView()
+    unsubActive()
   })
 })

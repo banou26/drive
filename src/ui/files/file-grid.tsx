@@ -6,18 +6,20 @@ import type { PickMode } from './row'
 import type { Selection, SelectionAction } from './selection'
 import type { UpdatingFile } from './updating'
 
-import { css, keyframes } from '@emotion/react'
-import { Ellipsis, File, FileImage, FileText, FileVideo, Folder, Images, Loader2, Star } from 'lucide-react'
+import { css } from '@emotion/react'
+import { Ellipsis, File, FileImage, FileText, FileVideo, Folder, Images, Star } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 
 import { kindOf } from '../../domain/sniff'
 import { isFile } from '../../domain/types'
 import { formatDate, formatSize } from '../shared/format'
 import IconButton from '../shared/icon-button'
-import { dropStyle, marqueeBoxStyle } from './list-style'
+import { draggingStyle, dropStyle } from './list-style'
 import { intersects } from './marquee'
+import MarqueeBox from './marquee-box'
 import { carriesFiles } from './pick'
 import ProviderBadges from './provider-badges'
+import UpdatingBadge from './updating-badge'
 import { useMarquee } from './use-marquee'
 
 const wrapStyle = css`
@@ -26,10 +28,6 @@ const wrapStyle = css`
   min-height: 0;
   overflow-y: auto;
   outline: none;
-`
-
-const draggingStyle = css`
-  user-select: none;
 `
 
 const gridStyle = css`
@@ -130,26 +128,6 @@ const metaRowStyle = css`
   min-width: 0;
 `
 
-const spin = keyframes`
-  from { transform: rotate(0deg); }
-  to { transform: rotate(360deg); }
-`
-
-const spinStyle = css`
-  animation: ${spin} 0.9s linear infinite;
-`
-
-const updatingMetaStyle = css`
-  display: inline-flex;
-  flex: none;
-  align-items: center;
-  gap: 3px;
-  color: var(--accent);
-  font-size: 11px;
-  font-weight: 500;
-  white-space: nowrap;
-`
-
 const emptyStyle = css`
   display: flex;
   flex-direction: column;
@@ -193,6 +171,7 @@ const FileGrid = (props: Props) => {
   const { label, rows, location, updatingFor, selection, dispatch, onOpen, onMenu, onStar, onDrop, empty } = props
   const ref = useRef<HTMLDivElement>(null)
   const gridRef = useRef<HTMLDivElement>(null)
+  const wasDraggingRef = useRef(false)
   const [target, setTarget] = useState<Target>(undefined)
   const [now] = useState(Date.now)
   const ids = rows.map(row => row.node.id)
@@ -226,7 +205,9 @@ const FileGrid = (props: Props) => {
   })
 
   useEffect(() => {
-    if (!activeRow || marquee.dragging) return
+    const justEnded = wasDraggingRef.current && !marquee.dragging
+    wasDraggingRef.current = marquee.dragging
+    if (!activeRow || marquee.dragging || justEnded) return
     document.getElementById(`card-${activeRow.node.id}`)?.scrollIntoView({ block: 'nearest' })
   }, [activeRow, marquee.dragging])
 
@@ -377,10 +358,7 @@ const FileGrid = (props: Props) => {
                 {updating ? (
                   <div css={metaRowStyle}>
                     <span css={metaStyle} title={detail}>{detail}</span>
-                    <span css={updatingMetaStyle} data-updating="true" title={`Updating ${updating.providerName}`}>
-                      <Loader2 size={11} css={spinStyle} aria-hidden />
-                      <span>Updating</span>
-                    </span>
+                    <UpdatingBadge updating={updating} variant="meta" />
                   </div>
                 ) : (
                   <span css={metaStyle} title={detail}>{detail}</span>
@@ -390,19 +368,7 @@ const FileGrid = (props: Props) => {
           })}
         </div>
       )}
-      {marquee.rect ? (
-        <div
-          data-marquee
-          aria-hidden
-          css={marqueeBoxStyle}
-          style={{
-            left: marquee.rect.left,
-            top: marquee.rect.top,
-            width: marquee.rect.right - marquee.rect.left,
-            height: marquee.rect.bottom - marquee.rect.top,
-          }}
-        />
-      ) : null}
+      <MarqueeBox rect={marquee.rect} />
     </div>
   )
 }

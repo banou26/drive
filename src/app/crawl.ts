@@ -7,7 +7,7 @@ import type { DownloadParts } from '../transfer/download'
 import type { StorageStatus } from './storage'
 
 import {
-  crawlPath, emptyCrawlState, filterCrawledEntries, normalizeCrawlPath, parseCrawlPath,
+  adoptedNodeOf, crawlLocatorOf, crawlPath, emptyCrawlState, filterCrawledEntries, normalizeCrawlPath, parseCrawlPath,
 } from '../domain/crawl'
 import { safeName, validName } from '../domain/name'
 import { childrenOf, isTrashed } from '../domain/tree'
@@ -327,17 +327,15 @@ export const createCrawl = (deps: CrawlDeps): CrawlStore => {
         if (!sourceEntry) throw new Error('That storage is gone.')
         if (targetBackendId !== FKN_BACKEND && !view.backends.has(targetBackendId)) throw new Error('That storage is gone.')
 
-        const sourceLocator = sourceEntry.kind === 'site' ? `/${normalized}` : normalized
-        for (const node of view.nodes.values()) {
-          if (!isFile(node) || isTrashed(view, node.id)) continue
-          const existing = view.contents.get(node.contentId)
-          if (existing?.replicas.some(replica => replica.backendId === sourceBackendId && replica.locator === sourceLocator)) {
-            if (!existing.replicas.some(replica => replica.backendId === targetBackendId)) {
-              await replicate(deps, existing, targetBackendId, deps.health, { clearOmit: true })
-              if (targetBackendId === FKN_BACKEND) deps.refreshQuota?.()
-            }
-            return node.id
+        const sourceLocator = crawlLocatorOf(sourceEntry, normalized)
+        const existingNode = adoptedNodeOf(view, sourceBackendId, normalized)
+        if (existingNode) {
+          const existing = view.contents.get(existingNode.contentId)
+          if (existing && !existing.replicas.some(replica => replica.backendId === targetBackendId)) {
+            await replicate(deps, existing, targetBackendId, deps.health, { clearOmit: true })
+            if (targetBackendId === FKN_BACKEND) deps.refreshQuota?.()
           }
+          return existingNode.id
         }
 
         const stores = backends()

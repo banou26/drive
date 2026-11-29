@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'vite-plus/test'
 
-import { edgeVelocity, intersects, listHits, mergeMarquee, rectOf } from '../../../src/ui/files/marquee'
+import { edgeVelocity, intersects, listHits, marqueeEndpoints, mergeMarquee, rectOf } from '../../../src/ui/files/marquee'
 
 describe('marquee geometry', () => {
   test('rectOf normalizes drags in any direction and clamps inside bounds', () => {
@@ -48,5 +48,14 @@ describe('marquee geometry', () => {
     expect(edgeVelocity(10, 36, 500)).toBe(-18)
     expect(edgeVelocity(490, 36, 500)).toBeGreaterThan(0)
     expect(edgeVelocity(530, 36, 500)).toBe(18)
+  })
+
+  test('marqueeEndpoints assigns anchor at start and active at release end for all drag directions', () => {
+    const hits = ['r2', 'r3', 'r4']
+    expect(marqueeEndpoints([], { x: 10, y: 10 }, { x: 20, y: 50 })).toEqual({ anchor: null, active: null })
+    expect(marqueeEndpoints(hits, { x: 10, y: 100 }, { x: 20, y: 220 })).toEqual({ anchor: 'r2', active: 'r4' })
+    expect(marqueeEndpoints(hits, { x: 10, y: 220 }, { x: 120, y: 100 })).toEqual({ anchor: 'r4', active: 'r2' })
+    expect(marqueeEndpoints(hits, { x: 200, y: 120 }, { x: 40, y: 110 })).toEqual({ anchor: 'r4', active: 'r2' })
+    expect(marqueeEndpoints(hits, { x: 40, y: 120 }, { x: 200, y: 105 })).toEqual({ anchor: 'r2', active: 'r4' })
   })
 })

@@ -1,20 +1,20 @@
 import type { ProviderInfo } from '../../domain/providers'
-import type { Id, LibraryView } from '../../domain/types'
 import type { Anchor } from '../shared/menu'
 import type { Row } from './listing'
 
-import { css, keyframes } from '@emotion/react'
+import { css } from '@emotion/react'
 import { Check, ChevronRight, Loader2 } from 'lucide-react'
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 
+import { adoptedNodeOf } from '../../domain/crawl'
 import { allProviders, contentProviders } from '../../domain/providers'
 import { exposure } from '../../domain/share-manifest'
-import { isTrashed } from '../../domain/tree'
 import { FKN_BACKEND, isFile } from '../../domain/types'
-import { useLibrary, useProviderUpdates, useReconcile, useSession } from '../context'
+import { useLibrary, useProviderUpdates, useReconcileActive, useSession } from '../context'
 import Menu from '../shared/menu'
 import MenuItem from '../shared/menu-item'
 import { messageOf } from '../shared/message'
+import { spinStyle } from './list-style'
 
 export type RowCommands = {
   open: (row: Row) => void
@@ -116,15 +116,6 @@ const boxStyle = css`
     border-color: var(--accent);
     color: var(--accent);
   }
-`
-
-const spin = keyframes`
-  from { transform: rotate(0deg); }
-  to { transform: rotate(360deg); }
-`
-
-const spinStyle = css`
-  animation: ${spin} 0.9s linear infinite;
 `
 
 const labelTextStyle = css`
@@ -261,6 +252,7 @@ const ProviderChecklist = ({
             type="button"
             role="menuitemcheckbox"
             aria-checked={checked}
+            aria-busy={updating || undefined}
             aria-disabled={busy !== null && !locked ? true : undefined}
             data-updating={updating || undefined}
             disabled={locked}
@@ -286,24 +278,13 @@ const ProviderChecklist = ({
   )
 }
 
-const adoptedFromView = (view: LibraryView, backendId: Id, path: string): Id | null => {
-  const entry = view.backends.get(backendId)
-  const locator = entry?.kind === 'site' ? `/${path}` : path
-  for (const node of view.nodes.values()) {
-    if (!isFile(node) || isTrashed(view, node.id)) continue
-    const content = view.contents.get(node.contentId)
-    if (content?.replicas.some(replica => replica.backendId === backendId && replica.locator === locator)) return node.id
-  }
-  return null
-}
-
 type Props = { row: Row, anchor: Anchor, commands: RowCommands, onError?: (text: string) => void, onClose: () => void }
 
 const RowMenu = ({ row, anchor, commands, onError, onClose }: Props) => {
   const session = useSession()
   const { view } = useLibrary()
   const providerUpdates = useProviderUpdates()
-  const reconcile = useReconcile()
+  const reconcileActive = useReconcileActive()
   const [providersMenu, setProvidersMenu] = useState<{ anchor: HTMLElement, focusFirst: boolean } | null>(null)
   const [error, setError] = useState<string | null>(null)
   const triggerRef = useRef<HTMLButtonElement>(null)
@@ -321,7 +302,7 @@ const RowMenu = ({ row, anchor, commands, onError, onClose }: Props) => {
   const activeFileId = !crawled && isFile(row.node)
     ? row.node.id
     : crawled && !crawled.folder
-      ? adoptedFromView(view, crawled.backendId, crawled.path)
+      ? (adoptedNodeOf(view, crawled.backendId, crawled.path)?.id ?? null)
       : null
   const activeNode = activeFileId ? view.nodes.get(activeFileId) : undefined
   const activeContent = activeNode && isFile(activeNode) ? view.contents.get(activeNode.contentId) : undefined
@@ -337,7 +318,7 @@ const RowMenu = ({ row, anchor, commands, onError, onClose }: Props) => {
     item.rowId === row.node.id
     || (activeFileId !== null && item.rowId === activeFileId)
     || (activeContent !== undefined && item.contentId === activeContent.id))
-  const busy = activeUpdate?.backendId ?? (activeContent ? reconcile.active.get(activeContent.id) ?? null : null)
+  const busy = activeUpdate?.backendId ?? (activeContent ? reconcileActive.get(activeContent.id) ?? null : null)
 
   const toggleProvider = (targetId: string, currentlyChecked: boolean) => {
     if (busy !== null) return

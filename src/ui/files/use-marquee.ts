@@ -5,7 +5,7 @@ import type { Selection, SelectionAction } from './selection'
 
 import { useEffect, useRef, useState } from 'react'
 
-import { DRAG_THRESHOLD, edgeVelocity, mergeMarquee, rectOf } from './marquee'
+import { DRAG_THRESHOLD, edgeVelocity, marqueeEndpoints, mergeMarquee, rectOf } from './marquee'
 
 const INTERACTIVE = 'button, a, input, textarea, select, [role="columnheader"], [role="menu"], [role="menuitem"], [role="menuitemcheckbox"]'
 
@@ -66,6 +66,8 @@ export const useMarquee = ({ containerRef, ids, selection, dispatch, headerHeigh
 
     const mode: MarqueeMode = event.shiftKey ? 'add' : event.ctrlKey || event.metaKey ? 'toggle' : 'replace'
     const baseSelected = new Set(selection.selected)
+    const baseIds = ids.filter(id => selection.selected.has(id))
+    const baseAnchor = selection.anchor
     const baseActive = selection.active
     const startClient = { x: event.clientX, y: event.clientY }
     const startContent = {
@@ -73,6 +75,9 @@ export const useMarquee = ({ containerRef, ids, selection, dispatch, headerHeigh
       y: event.clientY - initialBox.top + container.scrollTop,
     }
     let currentClient = startClient
+    let lastContent = startContent
+    let lastScrollTop = container.scrollTop
+    let lastScrollLeft = container.scrollLeft
     let started = false
     let rafId = 0
     let lastIds: Id[] | null = null
@@ -83,8 +88,11 @@ export const useMarquee = ({ containerRef, ids, selection, dispatch, headerHeigh
       const box = container.getBoundingClientRect()
       const currentContent = {
         x: currentClient.x - box.left + container.scrollLeft,
-        y: currentClient.y - box.top + container.scrollTop,
+        y: Math.max(container.scrollTop + currentHeader, currentClient.y - box.top + container.scrollTop),
       }
+      lastContent = currentContent
+      lastScrollTop = container.scrollTop
+      lastScrollLeft = container.scrollLeft
       const nextRect = rectOf(startContent, currentContent, {
         width: Math.max(container.clientWidth, container.scrollWidth),
         height: Math.max(container.clientHeight, container.scrollHeight),
@@ -96,10 +104,11 @@ export const useMarquee = ({ containerRef, ids, selection, dispatch, headerHeigh
       lastHits = hits
       if (!sameIds(lastIds, merged)) {
         lastIds = merged
+        const endpoints = marqueeEndpoints(hits, startContent, currentContent)
         currentDispatch({
           type: 'replace',
           ids: merged,
-          anchor: hits[0] ?? merged[0] ?? null,
+          anchor: endpoints.anchor ?? baseAnchor ?? merged[0] ?? null,
           active: baseActive,
         })
       }
@@ -138,10 +147,11 @@ export const useMarquee = ({ containerRef, ids, selection, dispatch, headerHeigh
     }
 
     const onScroll = () => {
-      if (started) update()
+      if (!started || (container.scrollTop === lastScrollTop && container.scrollLeft === lastScrollLeft)) return
+      update()
     }
 
-    const cleanup = (commit: boolean) => {
+    const cleanup = (outcome: 'commit' | 'cancel' | 'unmount') => {
       if (rafId !== 0) {
         cancelAnimationFrame(rafId)
         rafId = 0
@@ -150,34 +160,59 @@ export const useMarquee = ({ containerRef, ids, selection, dispatch, headerHeigh
       window.removeEventListener('pointerup', onUp)
       window.removeEventListener('pointercancel', onCancel)
       window.removeEventListener('blur', onCancel)
+      window.removeEventListener('keydown', onKeyDown, true)
       container.removeEventListener('scroll', onScroll)
       stopDragRef.current = null
 
-      if (started) {
-        if (commit && lastIds !== null) {
-          latestRef.current.dispatch({
-            type: 'replace',
-            ids: lastIds,
-            anchor: lastHits[0] ?? lastIds[0] ?? null,
-            active: lastHits.at(-1) ?? lastIds.at(-1) ?? baseActive,
-          })
-        }
-        setRect(null)
-        clickTimerRef.current = setTimeout(() => {
-          suppressClickRef.current = false
-          clickTimerRef.current = null
-        }, 0)
+      if (!started || outcome === 'unmount') return
+
+      if (outcome === 'commit' && lastIds !== null) {
+        const endpoints = marqueeEndpoints(lastHits, startContent, lastContent)
+        const anchor = endpoints.anchor !== null
+          ? endpoints.anchor
+          : mode === 'replace' ? null : (baseAnchor ?? lastIds[0] ?? null)
+        const active = endpoints.active !== null
+          ? endpoints.active
+          : mode === 'replace'
+            ? baseActive
+            : (baseActive !== null && lastIds.includes(baseActive) ? baseActive : (lastIds.at(-1) ?? null))
+        latestRef.current.dispatch({
+          type: 'replace',
+          ids: lastIds,
+          anchor,
+          active,
+        })
+      } else if (outcome === 'cancel') {
+        latestRef.current.dispatch({
+          type: 'replace',
+          ids: baseIds,
+          anchor: baseAnchor,
+          active: baseActive,
+        })
       }
+      setRect(null)
+      clickTimerRef.current = setTimeout(() => {
+        suppressClickRef.current = false
+        clickTimerRef.current = null
+      }, 0)
     }
 
-    const onUp = () => cleanup(true)
-    const onCancel = () => cleanup(false)
+    const onKeyDown = (keyEvent: KeyboardEvent) => {
+      if (!started || keyEvent.key !== 'Escape') return
+      keyEvent.preventDefault()
+      keyEvent.stopPropagation()
+      cleanup('cancel')
+    }
 
-    stopDragRef.current = () => cleanup(false)
+    const onUp = () => cleanup('commit')
+    const onCancel = () => cleanup('cancel')
+
+    stopDragRef.current = () => cleanup('unmount')
     window.addEventListener('pointermove', onMove)
     window.addEventListener('pointerup', onUp)
     window.addEventListener('pointercancel', onCancel)
     window.addEventListener('blur', onCancel)
+    window.addEventListener('keydown', onKeyDown, true)
     container.addEventListener('scroll', onScroll, { passive: true })
   }
 

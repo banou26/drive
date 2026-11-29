@@ -17,7 +17,6 @@ export type BackendProgress = { wanted: number, present: number, misplaced: numb
 /** Per target: how many live contents it should hold, how many it holds, how many sit at a stale path, and its last error. */
 export type ReconcileView = {
   running: boolean
-  active: ReadonlyMap<Id, string>
   backends: ReadonlyMap<string, BackendProgress>
 }
 
@@ -25,6 +24,9 @@ export type Reconciler = {
   subscribe: (listener: () => void) => () => void
   /** The same object until something changes. */
   view: () => ReconcileView
+  subscribeActive: (listener: () => void) => () => void
+  /** In-flight non-pack content replications/relocations (`contentId -> backendId`), keeping the same reference until changed. */
+  activeView: () => ReadonlyMap<Id, string>
   /** Runs a pass 2 s after the first call since the last one began, so a steady stream of changes cannot hold it off. */
   kick: () => void
   /** Resolves once no pass is running. */
@@ -115,6 +117,7 @@ export const createReconciler = (options: {
   const { library } = parts
   const schedule = options.schedule ?? timeout
   const listeners = new Set<() => void>()
+  const activeListeners = new Set<() => void>()
   const backoff = new Map<string, { until: number, delay: number }>()
   const failing = new Map<string, { error: PlatformErrorCode, until: number }>()
   const inFlight = new Map<string, { contentId: Id, backendId: string }>()
@@ -125,10 +128,29 @@ export const createReconciler = (options: {
   let closed = false
   let version = 0
   let cached: { view: LibraryView, version: number, result: ReconcileView } | null = null
+  let activeSnapshot: ReadonlyMap<Id, string> = new Map()
 
   const publish = () => {
     version++
     for (const listener of listeners) listener()
+  }
+
+  const sameActive = (a: ReadonlyMap<Id, string>, b: ReadonlyMap<Id, string>): boolean => {
+    if (a.size !== b.size) return false
+    for (const [k, v] of a) if (b.get(k) !== v) return false
+    return true
+  }
+
+  const publishActive = () => {
+    const view = library.view()
+    const next = new Map<Id, string>()
+    for (const entry of inFlight.values()) {
+      const content = view.contents.get(entry.contentId)
+      if (content && !isPack(content) && !next.has(entry.contentId)) next.set(entry.contentId, entry.backendId)
+    }
+    if (sameActive(next, activeSnapshot)) return
+    activeSnapshot = next
+    for (const listener of activeListeners) listener()
   }
 
   const ready = () => !closed && library.status() === 'ready'
@@ -167,12 +189,12 @@ export const createReconciler = (options: {
           if (!ready() || waiting(task)) return
           const key = keyOf(task)
           inFlight.set(key, { contentId: task.contentId, backendId: task.backendId })
-          publish()
+          publishActive()
           try {
             await task.run().then(() => settle(task), (error: unknown) => settle(task, error ?? 'failed'))
           } finally {
             inFlight.delete(key)
-            publish()
+            publishActive()
           }
         })
         if (library.view() === before) return
@@ -180,7 +202,7 @@ export const createReconciler = (options: {
     } finally {
       if (inFlight.size > 0) {
         inFlight.clear()
-        publish()
+        publishActive()
       }
     }
   }
@@ -228,20 +250,21 @@ export const createReconciler = (options: {
         listeners.delete(listener)
       }
     },
+    subscribeActive: listener => {
+      activeListeners.add(listener)
+      return () => {
+        activeListeners.delete(listener)
+      }
+    },
+    activeView: () => activeSnapshot,
     view: () => {
       const view = library.view()
       if (cached?.view === view && cached.version === version) return cached.result
       // Packs are copied like any content but are not files, so the counts a person reads leave them out.
       const live = liveContents(view).filter(content => !isPack(content))
       const misplaced = misplacedCopies(view, parts.backends())
-      const active = new Map<Id, string>()
-      for (const entry of inFlight.values()) {
-        const content = view.contents.get(entry.contentId)
-        if (content && !isPack(content) && !active.has(entry.contentId)) active.set(entry.contentId, entry.backendId)
-      }
       const result: ReconcileView = {
         running: current !== null,
-        active,
         backends: new Map(targetsOf(view).map(target => {
           const wanted = live.filter(content => !content.omitted?.includes(target))
           return [target, {
@@ -271,7 +294,10 @@ export const createReconciler = (options: {
       closed = true
       timer?.()
       timer = null
+      inFlight.clear()
+      activeSnapshot = new Map()
       listeners.clear()
+      activeListeners.clear()
     },
   }
 }

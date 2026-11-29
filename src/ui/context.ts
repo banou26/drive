@@ -54,7 +54,7 @@ export const useProviderUpdates = () => {
   return useSyncExternalStore(providers.subscribe, providers.view)
 }
 
-export const useReconcile = () => {
+export const useReconcileActive = () => {
   const { reconciler } = useSession()
-  return useSyncExternalStore(reconciler.subscribe, reconciler.view)
+  return useSyncExternalStore(reconciler.subscribeActive, reconciler.activeView)
 }

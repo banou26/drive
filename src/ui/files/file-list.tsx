@@ -11,8 +11,9 @@ import { useEffect, useRef, useState } from 'react'
 
 import { useVirtual } from '../shared/use-virtual'
 import ListHeader from './list-header'
-import { dropStyle, HEADER_HEIGHT, marqueeBoxStyle, ROW_HEIGHT } from './list-style'
+import { draggingStyle, dropStyle, HEADER_HEIGHT, ROW_HEIGHT } from './list-style'
 import { listHits } from './marquee'
+import MarqueeBox from './marquee-box'
 import { carriesFiles } from './pick'
 import Row from './row'
 import { useMarquee } from './use-marquee'
@@ -31,10 +32,6 @@ const style = css`
   &:focus-visible:not(:has([data-active])) {
     box-shadow: inset 0 0 0 2px var(--focus);
   }
-`
-
-const draggingStyle = css`
-  user-select: none;
 `
 
 const emptyStyle = css`
@@ -75,6 +72,7 @@ const FileList = (props: Props) => {
   const { label, rows, sort, onSort, dateLabel, location, updatingFor, selection, dispatch, onOpen, onMenu, onStar, onDrop, empty } = props
   const { ref, start, end, viewport } = useVirtual(rows.length, ROW_HEIGHT, HEADER_HEIGHT)
   const rowGroupRef = useRef<HTMLDivElement>(null)
+  const wasDraggingRef = useRef(false)
   const [target, setTarget] = useState<Target>(undefined)
   const ids = rows.map(row => row.node.id)
   const activeIndex = selection.active === null ? -1 : ids.indexOf(selection.active)
@@ -91,7 +89,9 @@ const FileList = (props: Props) => {
 
   useEffect(() => {
     const element = ref.current
-    if (!element || activeIndex < 0 || marquee.dragging) return
+    const justEnded = wasDraggingRef.current && !marquee.dragging
+    wasDraggingRef.current = marquee.dragging
+    if (!element || activeIndex < 0 || marquee.dragging || justEnded) return
     const top = activeIndex * ROW_HEIGHT
     const bottom = top + ROW_HEIGHT + HEADER_HEIGHT
     if (top < element.scrollTop) element.scrollTop = top
@@ -185,19 +185,7 @@ const FileList = (props: Props) => {
           />
         ))}
       </div>
-      {marquee.rect ? (
-        <div
-          data-marquee
-          aria-hidden
-          css={marqueeBoxStyle}
-          style={{
-            left: marquee.rect.left,
-            top: marquee.rect.top,
-            width: marquee.rect.right - marquee.rect.left,
-            height: marquee.rect.bottom - marquee.rect.top,
-          }}
-        />
-      ) : null}
+      <MarqueeBox rect={marquee.rect} />
       {rows.length === 0 ? <div css={emptyStyle}>{empty}</div> : null}
     </div>
   )
