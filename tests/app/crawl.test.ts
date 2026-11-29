@@ -7,6 +7,7 @@ import { createMemoryLocalHandles } from '../../src/backends/local-handles'
 import { crawlPath } from '../../src/domain/crawl'
 import { pathOf } from '../../src/domain/tree'
 import { FKN_BACKEND } from '../../src/domain/types'
+import { createLibrary } from '../../src/library/library'
 import { collect } from '../../src/transfer/collect'
 import { createMemoryJobStore } from '../../src/transfer/journal'
 import { missingCopies } from '../../src/transfer/policy'
@@ -269,5 +270,68 @@ describe('crawl', () => {
     expect(crawl2.view().byBackend.get(box2)?.entries.map(e => e.path)).toEqual(['two.txt'])
     expect(removed).toContain(crawlPath('orphan-id'))
     crawl2.close()
+  })
+
+  test('later sync and prefetch on a ready library do not delete another device\'s newly added crawl file', async () => {
+    const w = storageWorld()
+    const dB = await w.device()
+    const dA = await w.device()
+    dA.library.close()
+
+    const removed: string[] = []
+    let crawlRef: ReturnType<typeof createCrawl> | null = null
+    let started = false
+    const libraryA = createLibrary({
+      files: {
+        ...dA.platform.files,
+        remove: async path => {
+          removed.push(path)
+          return dA.platform.files.remove(path)
+        },
+      },
+      now: w.server.time,
+      onListing: listing => {
+        if (!started) crawlRef?.prefetch(listing)
+      },
+    })
+    const crawlA = createCrawl({
+      library: libraryA,
+      backends: () => new Map(),
+      health: dA.health,
+      files: {
+        ...dA.platform.files,
+        remove: async path => {
+          removed.push(path)
+          return dA.platform.files.remove(path)
+        },
+      },
+      status: async () => 'signed-out',
+      now: w.server.time,
+    })
+    crawlRef = crawlA
+    const stop = libraryA.subscribe(() => {
+      if (started || libraryA.status() !== 'ready') return
+      started = true
+      void crawlA.load().catch(() => {})
+    })
+
+    await libraryA.sync()
+    expect(libraryA.status()).toBe('ready')
+
+    const boxB = await dB.storage.add(dav('Box B', true))
+    w.storeOf(boxB).objects.set('new.txt', { bytes: encodeText('hi'), modified: 1_700_000_000_000 })
+    const seeder = createCrawl({ ...dB.parts, files: dB.platform.files, status: dB.storage.status, now: w.server.time })
+    await seeder.refresh(boxB)
+    seeder.close()
+
+    const listingWithBoxB = new Map((await dA.platform.files.list()).map(entry => [entry.path, entry]))
+    crawlA.prefetch(listingWithBoxB)
+    await libraryA.sync()
+
+    expect(removed).toEqual([])
+    expect((await dA.platform.files.list()).some(item => item.path === crawlPath(boxB))).toBe(true)
+    stop()
+    crawlA.close()
+    libraryA.close()
   })
 })

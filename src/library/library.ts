@@ -34,7 +34,7 @@ export type Library = {
   /** The code of the last rejection of the batch still waiting to be stored, `null` once it is stored. */
   problem: () => PlatformErrorCode | null
   /** Reads what other writers stored. Single flight: a call during a run joins it and one more run follows. */
-  sync: (initialList?: () => Promise<FileEntry[]>) => Promise<void>
+  sync: (initialList?: () => Promise<FileEntry[] | null>) => Promise<void>
   unlock: () => Promise<void>
   close: () => void
 }
@@ -49,14 +49,14 @@ export type LibraryOptions = {
   onListing?: (listing: Listing) => void
   /** Milliseconds between a commit and its flush, 250 by default. */
   flushDelay?: number
-  /** How many listed segments above the loaded covers trigger compaction, 4 by default. */
+  /** How many listed segments above the loaded covers trigger compaction, 12 by default. */
   compactAfter?: number
 }
 
 export const createLibrary = (options: LibraryOptions): Library => {
   const listeners = new Set<() => void>()
   const writer = options.writer ?? newWriterId()
-  const compactAfter = options.compactAfter ?? 4
+  const compactAfter = options.compactAfter ?? 12
   const state: LibraryState = {
     files: options.files,
     now: options.now ?? Date.now,
@@ -98,7 +98,7 @@ export const createLibrary = (options: LibraryOptions): Library => {
     state.notify()
   }
 
-  const run = async (initialList?: () => Promise<FileEntry[]>) => {
+  const run = async (initialList?: () => Promise<FileEntry[] | null>) => {
     if (closed) return
     const listing = await syncOnce(state, adopt, { initialList, onListing: options.onListing })
     if (!listing || closed) return
@@ -109,7 +109,7 @@ export const createLibrary = (options: LibraryOptions): Library => {
     else await maintenance()
   }
 
-  const sync = (initialList?: () => Promise<FileEntry[]>): Promise<void> => {
+  const sync = (initialList?: () => Promise<FileEntry[] | null>): Promise<void> => {
     if (!running) {
       running = run(initialList).finally(() => {
         running = null

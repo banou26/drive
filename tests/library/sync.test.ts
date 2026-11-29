@@ -179,7 +179,7 @@ test('a segment deleted between the listing and the read ends ready with the sna
   expect(c.view().nodes.size).toBe(4)
 })
 
-test('reads root, snapshots, and up to 8 segments concurrently in one parallel wave', async () => {
+test('reads root, snapshots, and up to 12 segments concurrently in one parallel wave', async () => {
   const { device, open, paths } = world()
   const a = open(device().files, { writer: 'writerA01', compactAfter: 4 })
   const b = open(device().files, { writer: 'writerB01', compactAfter: 99 })
@@ -207,7 +207,7 @@ test('reads root, snapshots, and up to 8 segments concurrently in one parallel w
       maxActive = Math.max(maxActive, active)
       started.add(path)
       if (started.size >= 4) releaseWave()
-      await Promise.race([waveGate, new Promise<void>(resolve => setTimeout(resolve, 25))])
+      await waveGate
       active--
       return raw.read(path)
     },
@@ -260,18 +260,18 @@ test('missing parallel segment covered by loaded snapshot succeeds in 1 pass wit
   await syncA
 })
 
-test('defers segment reads until after snapshots when more than 8 uncovered segments exist', async () => {
+test('defers segment reads until after snapshots when more than 12 uncovered segments exist', async () => {
   const { device, open, paths } = world()
   const held = gate(device().files, 'remove', path => path.startsWith(LOG_PREFIX))
   const a = open(held.files, { writer: 'writerA01', compactAfter: 4 })
   const b = open(device().files, { writer: 'writerB01', compactAfter: 99 })
   await a.sync()
   await b.sync()
-  await commitFolders(b, 'b', 9)
+  await commitFolders(b, 'b', 13)
   const syncA = a.sync()
   await held.arrived
   expect(snaps(paths()).length).toBe(1)
-  expect(logs(paths()).length).toBe(9)
+  expect(logs(paths()).length).toBe(13)
 
   const raw = device().files
   let segmentReads = 0
@@ -286,7 +286,66 @@ test('defers segment reads until after snapshots when more than 8 uncovered segm
   await c.sync()
   expect(segmentReads).toBe(0)
   expect(c.status()).toBe('ready')
-  expect(c.view().nodes.size).toBe(9)
+  expect(c.view().nodes.size).toBe(13)
   held.release()
   await syncA
+})
+
+test('an unsupported root settles in-flight snapshot and segment reads and absorbs nothing', async () => {
+  const { device, open, paths } = world()
+  const a = open(device().files, { writer: 'writerA01', compactAfter: 4 })
+  const b = open(device().files, { writer: 'writerB01', compactAfter: 99 })
+  await a.sync()
+  await b.sync()
+  await commitFolders(a, 'a', 4)
+  await a.sync()
+  await commitFolders(b, 'b', 1)
+  expect(snaps(paths()).length).toBe(1)
+  expect(logs(paths()).length).toBe(1)
+
+  await device().files.write(ROOT_PATH, new TextEncoder().encode(JSON.stringify({ v: 99 })))
+
+  const raw = device().files
+  let rootRead = false
+  let otherStarted = 0
+  let otherSettled = 0
+  let releaseOther = () => {}
+  const otherGate = new Promise<void>(resolve => {
+    releaseOther = resolve
+  })
+  let notifyOthersStarted = () => {}
+  const bothOthersStarted = new Promise<void>(resolve => {
+    notifyOthersStarted = resolve
+  })
+
+  const c = open({
+    ...raw,
+    read: async path => {
+      if (path === ROOT_PATH) {
+        rootRead = true
+        return raw.read(path)
+      }
+      otherStarted++
+      if (otherStarted === 2) notifyOthersStarted()
+      await otherGate
+      try {
+        return await raw.read(path)
+      } finally {
+        otherSettled++
+      }
+    },
+  })
+
+  const syncing = c.sync()
+  await bothOthersStarted
+  expect(rootRead).toBe(true)
+  await tick()
+  expect(otherSettled).toBe(0)
+  releaseOther()
+  await syncing
+
+  expect(otherSettled).toBe(2)
+  expect(c.status()).toBe('unsupported')
+  expect(c.libraryId()).toBe(null)
+  expect(c.view().nodes.size).toBe(0)
 })

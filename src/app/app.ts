@@ -30,7 +30,7 @@ export const createApp = (platform: Platform, env: AppEnv): App => {
     for (const listener of listeners) listener()
   }
 
-  const apply = (account: AccountInfo | null, initialList?: () => Promise<FileEntry[]>) => {
+  const apply = (account: AccountInfo | null, initialList?: () => Promise<FileEntry[] | null>) => {
     if (closed) return
     const current = state.session
     if (current && account?.name === current.account.name) return
@@ -44,23 +44,10 @@ export const createApp = (platform: Platform, env: AppEnv): App => {
   const refresh = async () => {
     const turn = ++asked
     const prefetched = turn === 1 && state.phase === 'loading' && !state.session
-      ? platform.files.list().then(
-          entries => ({ ok: true as const, entries }),
-          (error: unknown) => ({ ok: false as const, error }),
-        )
+      ? platform.files.list().catch(() => null)
       : null
     const account = await platform.account.info().catch(() => null)
-    if (turn === asked) {
-      apply(
-        account,
-        account && prefetched
-          ? () => prefetched.then(result => {
-              if (result.ok) return result.entries
-              throw result.error
-            })
-          : undefined,
-      )
-    }
+    if (turn === asked) apply(account, account && prefetched ? () => prefetched : undefined)
   }
 
   env.presence.hold(env.tabId)

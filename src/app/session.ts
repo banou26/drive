@@ -175,12 +175,15 @@ export const createSession = (options: SessionOptions): Session => {
   const oneAtATime = serial()
   const { platform, now } = options
   let crawlRef: CrawlStore | null = null
+  let started = false
   const library = createLibrary({
     files: platform.files,
     now,
     channel: options.channel,
     locks: options.locks,
-    onListing: listing => crawlRef?.prefetch(listing),
+    onListing: listing => {
+      if (!started) crawlRef?.prefetch(listing)
+    },
   })
   const handles = deferredHandles(whenKnown(library, options.handles ?? createMemoryLocalHandles))
   const sites = options.mount
@@ -231,7 +234,6 @@ export const createSession = (options: SessionOptions): Session => {
     uploading = busy
   })
   let collecting: ReturnType<typeof setTimeout> | undefined
-  let started = false
   let seen = library.view()
 
   const stop = library.subscribe(() => {

@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto'
 import { builtinModules } from 'node:module'
-import { readdir, readFile, writeFile } from 'node:fs/promises'
+import { readFile, writeFile } from 'node:fs/promises'
 import { resolve } from 'node:path'
 
 import type { Plugin, Rollup } from 'vite-plus'
@@ -129,12 +129,14 @@ const serviceWorker = (mock: boolean): Plugin => {
   let outDir = 'build'
   const preloadAssets = async (html: string): Promise<string> => {
     const assetsDir = resolve(outDir, 'assets')
-    const files = await readdir(assetsDir)
-    const entry = files.find(name => /^fkn-[\w-]+\.js$/.test(name))
-    if (!entry) return html
+    const entryName = /<script type="module"[^>]*src="\/assets\/([^"]+\.js)"/.exec(html)?.[1]
+    if (!entryName) return html
+    const entryCode = await readFile(resolve(assetsDir, entryName), 'utf8').catch(() => null)
+    const fknChunk = entryCode ? /\bimport\(\s*[`'"]\.\/(fkn-[\w-]+\.js)[`'"]\s*\)/.exec(entryCode)?.[1] : null
+    if (!fknChunk) return html
     const seen = new Set<string>()
     const links: string[] = []
-    const queue = [entry]
+    const queue = [fknChunk]
     for (let at = 0; at < queue.length; at++) {
       const name = queue[at]
       if (!name || seen.has(name)) continue

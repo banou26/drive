@@ -5,6 +5,7 @@ import type { Platform } from '../../src/platform/port'
 import { describe, expect, test } from 'vite-plus/test'
 
 import { createApp } from '../../src/app/app'
+import { platformError } from '../../src/platform/port'
 import { createMemoryJobStore } from '../../src/transfer/journal'
 import { createFakePlatform } from '../fake/platform'
 import { createFakeServer } from '../fake/server'
@@ -281,6 +282,81 @@ describe('the app', () => {
     await until(session.library, () => session.library.status() === 'ready')
     expect(aliceAccountCalls).toBeGreaterThanOrEqual(1)
     expect(fileLists).toBe(2)
+    app.close()
+  })
+
+  test('initial boot falls back to files.list when prefetched list rejects before account.info settles', async () => {
+    const server = createFakeServer()
+    const device = createFakePlatform(server, { account: 'alice' })
+    const setupLib = createFakePlatform(server, { account: 'alice' })
+    const seedApp = createApp(setupLib, {
+      now: server.time,
+      origin: 'https://drive.example',
+      tabId: 'seed',
+      presence: { hold: () => {}, alive: async () => false },
+      jobs: () => createMemoryJobStore(),
+      collectDelay: 0,
+      save: async () => {},
+      media: fakeMedia(),
+    })
+    await untilApp(seedApp, () => seedApp.state().session !== null)
+    const seedSession = seedApp.state().session!
+    await until(seedSession.library, () => seedSession.library.status() === 'ready')
+    await seedSession.library.commit(folder('early'))
+    seedApp.close()
+
+    let releaseInfo = () => {}
+    let arriveInfo = () => {}
+    const infoArrived = new Promise<void>(resolve => {
+      arriveInfo = resolve
+    })
+    const infoHeld = new Promise<void>(resolve => {
+      releaseInfo = resolve
+    })
+    let fileLists = 0
+
+    const platform: Platform = {
+      ...device,
+      account: {
+        ...device.account,
+        info: async () => {
+          arriveInfo()
+          await infoHeld
+          return device.account.info()
+        },
+      },
+      files: {
+        ...device.files,
+        list: () => {
+          fileLists++
+          if (fileLists === 1) return Promise.reject(platformError('not-connected', 'No session yet.'))
+          return device.files.list()
+        },
+      },
+    }
+
+    const app = createApp(platform, {
+      now: server.time,
+      origin: 'https://drive.example',
+      tabId: 'tab-fallback',
+      presence: { hold: () => {}, alive: async () => false },
+      jobs: () => createMemoryJobStore(),
+      collectDelay: 0,
+      save: async () => {},
+      media: fakeMedia(),
+    })
+
+    await infoArrived
+    await tick()
+    expect(fileLists).toBe(1)
+
+    releaseInfo()
+    await untilApp(app, () => app.state().session !== null)
+    const session = app.state().session!
+    await until(session.library, () => session.library.status() === 'ready')
+    expect(fileLists).toBe(2)
+    expect(session.library.status()).toBe('ready')
+    expect(session.library.view().nodes.size).toBe(1)
     app.close()
   })
 })
