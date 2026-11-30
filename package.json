@@ -54,7 +54,8 @@
     "test": "vp test run --project unit",
     "test:integration": "node scripts/integration.mjs",
     "test:e2e": "npm run build && npm run build:test && playwright test",
-    "test:e2e:storage": "npm run build:test && node scripts/e2e-storage.mjs"
+    "test:e2e:storage": "npm run build:test && node scripts/e2e-storage.mjs",
+    "store-art": "node scripts/store-art.mjs"
   },
   "devDependencies": {
     "@banou/fkn-3p-auth": "^0.1.1",

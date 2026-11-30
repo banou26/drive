@@ -1,0 +1,72 @@
+<!doctype html>
+<!--
+  Drive's fkn.app store background (3840x1240, no text) and cover (600x900): ?format=background or ?format=cover.
+  scripts/store-art.mjs paints the photos, hands them to compose() and takes the picture.
+-->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<style>
+  html, body { margin: 0; overflow: hidden; background: #0f0f0f; }
+  body { position: relative; width: 100vw; height: 100vh; font-family: system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif; }
+  .mosaic { position: absolute; inset: 0; display: flex; flex-direction: column; gap: 8px; }
+  .row { display: flex; gap: 8px; flex: 1 1 0; min-height: 0; }
+  .row img { display: block; flex: var(--aspect) 1 0; min-width: 0; height: 100%; object-fit: cover; }
+  .shade { position: absolute; inset: 0; }
+  .marks { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; gap: 56px; }
+  .marks img { display: block; width: 300px; height: 300px; filter: drop-shadow(0 24px 48px rgba(0, 0, 0, 0.6)); }
+
+  [data-format='background'] .mosaic { inset: -40px -120px; }
+  [data-format='background'] .shade {
+    background:
+      radial-gradient(ellipse 1500px 640px at 50% 50%, rgba(15, 15, 15, 0.97), rgba(15, 15, 15, 0.9) 40%, rgba(15, 15, 15, 0.55) 80%, rgba(15, 15, 15, 0.42)),
+      linear-gradient(90deg, rgba(15, 15, 15, 0.7), rgba(15, 15, 15, 0) 22%, rgba(15, 15, 15, 0) 78%, rgba(15, 15, 15, 0.7));
+  }
+
+  [data-format='cover'] .mosaic { inset: -20px -40px auto; height: 620px; }
+  [data-format='cover'] .shade { background: linear-gradient(180deg, rgba(15, 15, 15, 0.3), rgba(15, 15, 15, 0.5) 36%, #0f0f0f 62%); }
+  [data-format='cover'] .marks { flex-direction: column; justify-content: flex-start; gap: 36px; padding-top: 508px; }
+  [data-format='cover'] .marks img { width: 176px; height: 176px; }
+  [data-format='cover'] .photos-mark { display: none; }
+  .word { display: none; margin: 0; color: #f2f2f2; font-size: 76px; font-weight: 600; letter-spacing: -0.02em; line-height: 1; }
+  [data-format='cover'] .word { display: block; }
+</style>
+</head>
+<body>
+<div class="mosaic"></div>
+<div class="shade"></div>
+<div class="marks">
+  <img src="../../public/drive.svg" alt="">
+  <img class="photos-mark" src="../../public/photos.svg" alt="">
+  <p class="word">Drive</p>
+</div>
+<script>
+  const format = new URLSearchParams(location.search).get('format') === 'cover' ? 'cover' : 'background'
+  document.body.dataset.format = format
+
+  /** Lays `photos` ({ src, aspect }) out in justified rows, and resolves once every picture has decoded. */
+  window.compose = async photos => {
+    const mosaic = document.querySelector('.mosaic')
+    const rows = format === 'cover' ? 3 : 4
+    const { width, height } = mosaic.getBoundingClientRect()
+    const target = (height - 8 * (rows - 1)) / rows
+    let next = 0
+    for (let index = 0; index < rows; index++) {
+      const row = document.createElement('div')
+      row.className = 'row'
+      let span = 0
+      while (span < width && next < photos.length) {
+        const { src, aspect } = photos[next++]
+        const image = new Image()
+        image.src = src
+        image.style.setProperty('--aspect', String(aspect))
+        row.append(image)
+        span += aspect * target + 8
+      }
+      mosaic.append(row)
+    }
+    await Promise.all([...document.images].map(image => image.decode()))
+  }
+</script>
+</body>
+</html>

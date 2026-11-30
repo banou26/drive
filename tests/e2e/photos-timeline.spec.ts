@@ -63,7 +63,7 @@ test('the photos site lands on Photos with its own rail and install identity, an
   expect(await page.locator('link[rel="manifest"]').getAttribute('href')).toBe('/photos.webmanifest')
   expect(await page.locator('link[rel="icon"]').getAttribute('href')).toBe('/photos.svg')
   const manifest = await within(page.evaluate(() => fetch('/photos.webmanifest').then(response => response.json())), 'manifest')
-  expect(manifest).toMatchObject({ name: 'Photos', short_name: 'Photos', icons: [{ src: '/photos.svg' }] })
+  expect(manifest).toMatchObject({ name: 'Photos', short_name: 'Photos', icons: [{ src: 'icons/photos-192.png' }, { src: 'icons/photos-512.png' }, { src: 'photos.svg' }] })
   await expect(page.getByRole('grid', { name: 'Photos' })).toContainText('No photos yet')
 })
 
