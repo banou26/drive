@@ -12,7 +12,8 @@ const read = path => (existsSync(join(root, path)) ? readFileSync(join(root, pat
 const size = path => (existsSync(join(root, path)) ? statSync(join(root, path)).size : 0)
 
 const pkg = JSON.parse(read('package.json'))
-const art = [pkg.fkn?.background, pkg.fkn?.cover, ...(pkg.fkn?.screenshots ?? [])]
+check(typeof pkg.fkn?.background === 'string' && typeof pkg.fkn?.cover === 'string', 'package.json fkn has no background or cover')
+const art = [pkg.fkn?.background, pkg.fkn?.cover, ...(pkg.fkn?.screenshots ?? [])].filter(path => typeof path === 'string')
 const EXPECTED = [
   'LICENSE',
   'README.md',

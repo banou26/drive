@@ -16,7 +16,7 @@ const NOW = '2026-11-20T15:42:00+01:00'
 
 // The clock starts on the day the first folder is made and only moves forward, to NOW before anything else is added.
 test.beforeEach(async ({ page }) => {
-  await page.clock.install({ time: '2026-11-10T10:05:00+01:00' })
+  await page.clock.install({ time: '2026-11-10T10:00:00+01:00' })
   await shell(page)
   await fake(page, 'switchAccount', 'Maya')
 })
