@@ -49,6 +49,8 @@ if (fake) {
   check(!policy.split(/[\s;]+/).some(source => source.startsWith('http:')), 'the policy allows an http: source')
 }
 check(headers.includes('Content-Security-Policy: default-src \'self\''), '_headers has no policy')
+// Pages answers a missing /assets/ file with the HTML fallback under the same rule, and the edge keeps it.
+check(!/max-age=[1-9]|immutable/.test(headers), '_headers caches something for longer than Pages does')
 const FRAMES = fake
   ? 'frame-src \'self\' https://fkn.app https://drive.google.com https://accounts.google.com https://drive.usercontent.google.com https://onedrive.live.com https://login.live.com'
   : 'frame-src \'self\' https://fkn.app'

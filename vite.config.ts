@@ -86,9 +86,6 @@ const headers = (scriptHash: string | null, mock: boolean) => `/*
   X-Content-Type-Options: nosniff
   Content-Security-Policy: ${csp(scriptHash, mock)}
 
-/assets/*
-  Cache-Control: public, max-age=31536000, immutable
-
 /sw.js
   Cache-Control: no-store
 `
