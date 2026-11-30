@@ -1,19 +1,54 @@
 {
   "name": "@banou/drive",
   "version": "0.1.0",
-  "description": "End-to-end encrypted cloud storage on FKN.",
-  "private": true,
+  "description": "End-to-end encrypted files and photos on FKN.",
   "type": "module",
   "license": "MIT",
+  "homepage": "https://drive.fkn.app",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/banou26/drive.git"
+  },
+  "keywords": [
+    "fkn",
+    "fkn-type:app",
+    "drive",
+    "photos",
+    "storage"
+  ],
+  "fkn": {
+    "app": "fkn:app:1rf2zo5zdc2lxnsepun2ybzgyuq4v3va2pyzaaak4eykpjgq4hluq",
+    "signed": true,
+    "url": "https://drive.fkn.app/",
+    "background": "store/background.webp",
+    "cover": "store/cover.webp",
+    "screenshots": [
+      "store/files.webp",
+      "store/photos.webp",
+      "store/viewer.webp",
+      "store/sharing.webp",
+      "store/phone.webp"
+    ]
+  },
+  "main": "dist/index.js",
+  "files": [
+    "dist/index.js",
+    "fkn.json",
+    "public/drive.webmanifest",
+    "public/drive.svg",
+    "public/icons/drive-192.png",
+    "public/icons/drive-512.png",
+    "store"
+  ],
+  "publishConfig": {
+    "access": "public"
   },
   "scripts": {
     "dev": "vp dev --port 4580",
     "build": "vp build && node scripts/check-build.mjs build",
     "build:test": "VITE_DRIVE_MOCK=1 vp build --outDir build-test && node scripts/check-build.mjs build-test --fake",
     "build:package": "vp build -c vite.package.config.ts",
+    "prepack": "npm run build:package",
     "typecheck": "tsc --noEmit && tsc --noEmit -p src/sw",
     "lint": "vp check --no-fmt",
     "test": "vp test run --project unit",
@@ -21,31 +56,29 @@
     "test:e2e": "npm run build && npm run build:test && playwright test",
     "test:e2e:storage": "npm run build:test && node scripts/e2e-storage.mjs"
   },
-  "dependencies": {
+  "devDependencies": {
     "@banou/fkn-3p-auth": "^0.1.1",
     "@banou/media-player": "^0.10.65",
     "@banou/ponyfill": "^0.0.17",
     "@emotion/react": "^11.14.0",
     "@fkn/lib": "^0.9.87",
-    "libav-wasm": "^0.8.17",
-    "libheif-js": "^1.23.5",
-    "lucide-react": "^0.536.0",
-    "preact": "^11.2.0",
-    "wouter": "^3.7.1"
-  },
-  "devDependencies": {
     "@playwright/test": "1.58.2",
     "@preact/preset-vite": "^2.10.2",
     "@types/node": "^25.9.5",
     "@types/react": "^19.0.0",
     "@types/react-dom": "^19.0.0",
     "happy-dom": "20.14.6",
+    "libav-wasm": "^0.8.17",
+    "libheif-js": "^1.23.5",
+    "lucide-react": "^0.536.0",
     "playwright": "1.58.2",
+    "preact": "^11.2.0",
     "typescript": "^7.0.2",
     "vite": "npm:@voidzero-dev/vite-plus-core@1.4.0",
     "vite-plugin-node-polyfills": "^0.28.0",
     "vite-plus": "1.4.0",
-    "vitest": "5.0.5"
+    "vitest": "5.0.5",
+    "wouter": "^3.7.1"
   },
   "overrides": {
     "vite": "npm:@voidzero-dev/vite-plus-core@1.4.0",

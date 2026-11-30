@@ -1,5 +1,19 @@
-# drive
+# Drive
 
-Encrypted cloud storage app planned for `drive.fkn.app`, built on FKN.
+End-to-end encrypted files and photos on FKN.
 
-Status: repository initialized, implementation not started.
+- Drive: https://drive.fkn.app
+- Photos: https://photos.fkn.app
+
+## Development
+
+```sh
+npm install
+npm run dev
+npm test
+npm run build
+```
+
+## License
+
+MIT
