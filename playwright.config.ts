@@ -21,7 +21,8 @@ const prodServer = {
   timeout: 30_000,
 }
 
-const detectChromePath = (): string | undefined => {
+/** The Chrome to drive: DRIVE_CHROME, then CHROME_PATH, then on NixOS the one on PATH; otherwise Playwright's own. */
+export const detectChromePath = (): string | undefined => {
   if (process.env.DRIVE_CHROME) return process.env.DRIVE_CHROME
   if (process.env.CHROME_PATH) return process.env.CHROME_PATH
   if (!existsSync('/etc/NIXOS')) return undefined

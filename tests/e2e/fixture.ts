@@ -80,6 +80,7 @@ export const within = <T>(promise: Promise<T>, label: string, ms = 15_000): Prom
 
 type Fake = {
   signOut: () => Promise<void>
+  switchAccount: (name: string) => Promise<void>
   setLocked: (locked: boolean) => Promise<void>
   setRetired: (path: string) => Promise<void>
   setQuotaLimit: (bytes: number) => Promise<void>

@@ -32,6 +32,26 @@ export const drawn = (page: Page) =>
   within(page.locator('[role="rowheader"], [role="gridcell"]').evaluateAll(elements =>
     elements.map(element => element.getAttribute('aria-label') ?? element.textContent ?? '')), 'drawn order')
 
+/** What a phone writes in a photo's EXIF: its make and model, the local time and offset it was taken at, and where (N, E). */
+export type Exif = { camera: [string, string], taken: string, offset: string, place?: [number, number] }
+
+const dms = (value: number): Array<[number, number]> => {
+  const degrees = Math.floor(value)
+  const minutes = Math.floor((value - degrees) * 60)
+  return [[degrees, 1], [minutes, 1], [Math.round(((value - degrees) * 60 - minutes) * 6_000), 100]]
+}
+
+/** `jpeg` with an APP1 EXIF block right after its start marker, as a phone writes it. */
+export const withExif = (jpeg: Buffer, { camera, taken, offset, place }: Exif) => {
+  const block = tiff(false, {
+    root: [asciiTag(0x010f, camera[0]), asciiTag(0x0110, camera[1])],
+    exif: [asciiTag(0x9003, taken), asciiTag(0x9011, offset)],
+    ...(place ? { gps: [asciiTag(1, 'N'), rationalTag(2, dms(place[0]), false), asciiTag(3, 'E'), rationalTag(4, dms(place[1]), false)] } : {}),
+  })
+  const length = block.length + 8
+  return Buffer.concat([jpeg.subarray(0, 2), Buffer.from([0xff, 0xe1, length >> 8, length & 0xff, 0x45, 0x78, 0x69, 0x66, 0, 0, ...block]), jpeg.subarray(2)])
+}
+
 /** A real JPEG drawn by the page, with EXIF saying it was taken on 2021-07-14 at 10:30 in +09:00 with a Pixel 8. */
 export const exifJpeg = async (page: Page): Promise<Buffer> => {
   const bytes = await within(page.evaluate(async () => {
@@ -41,14 +61,7 @@ export const exifJpeg = async (page: Page): Promise<Buffer> => {
     context.fillRect(0, 0, 64, 48)
     return Array.from(new Uint8Array(await (await canvas.convertToBlob({ type: 'image/jpeg' })).arrayBuffer()))
   }), 'draw a jpeg')
-  const block = tiff(false, {
-    root: [asciiTag(0x010f, 'Google'), asciiTag(0x0110, 'Pixel 8')],
-    exif: [asciiTag(0x9003, '2021:07:14 10:30:00'), asciiTag(0x9011, '+09:00')],
-    gps: [asciiTag(1, 'N'), rationalTag(2, [[35, 1], [40, 1], [5_236, 100]], false), asciiTag(3, 'E'), rationalTag(4, [[139, 1], [46, 1], [165, 100]], false)],
-  })
-  const length = block.length + 8
-  const app1 = [0xff, 0xe1, length >> 8, length & 0xff, 0x45, 0x78, 0x69, 0x66, 0, 0, ...block]
-  return Buffer.from([...bytes.slice(0, 2), ...app1, ...bytes.slice(2)])
+  return withExif(Buffer.from(bytes), { camera: ['Google', 'Pixel 8'], taken: '2021:07:14 10:30:00', offset: '+09:00', place: [35.681211, 139.767125] })
 }
 
 export const RED = { name: 'red.png', width: 40, when: new Date('2025-03-10T12:00:00Z'), day: 'Mar 10, 2025' }

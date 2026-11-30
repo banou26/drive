@@ -6,21 +6,15 @@ import { fileURLToPath } from 'node:url'
 
 import { describe, expect, test } from 'vite-plus/test'
 
-// The caps of fkn.app's package listing.
 const MAX_BYTES = 1_048_576
-const MAX_SIDE = 3_840
-
-const SIZES: Record<string, string> = {
-  'store/background.webp': '3840x1240',
-  'store/cover.webp': '600x900',
-  'store/files.webp': '2880x1800',
-  'store/photos.webp': '2880x1800',
-  'store/viewer.webp': '2880x1800',
-  'store/sharing.webp': '2880x1800',
-  'store/phone.webp': '1170x2532',
-}
 
 const root = (path: string) => fileURLToPath(new URL(`../${path}`, import.meta.url))
+
+type Listing = { fkn: { background: string, cover: string, screenshots: string[] } }
+const { background, cover, screenshots } = (JSON.parse(readFileSync(root('package.json'), 'utf8')) as Listing).fkn
+const named = [background, cover, ...screenshots]
+const sizeFor = (path: string) =>
+  path === background ? '3840x1240' : path === cover ? '600x900' : path.startsWith('store/phone') ? '1170x2532' : '2880x1800'
 
 /** The size of a still, lossy WebP in its simple form, from its VP8 frame header. */
 const webpSize = (path: string) => {
@@ -40,15 +34,14 @@ const pngSize = (path: string) => {
 }
 
 describe('store art', () => {
-  test('store/ holds exactly the background, the cover and the five screenshots', () => {
-    expect(readdirSync(root('store')).map(name => `store/${name}`).sort()).toEqual(Object.keys(SIZES).sort())
+  test('store/ holds exactly the images package.json names', () => {
+    expect(readdirSync(root('store')).map(name => `store/${name}`).sort()).toEqual([...named].sort())
   })
 
-  test.for(Object.entries(SIZES))('%s is a still lossy WebP of %s within the caps', ([path, size]) => {
+  test.for(named)('%s is a still lossy WebP at the size of its role, within 1 MiB', path => {
     const webp = webpSize(path)
-    expect(webp.size).toBe(size)
+    expect(webp.size).toBe(sizeFor(path))
     expect(webp.bytes).toBeLessThanOrEqual(MAX_BYTES)
-    for (const side of webp.size.split('x').map(Number)) expect(side).toBeLessThanOrEqual(MAX_SIDE)
   })
 })
 

@@ -16,6 +16,7 @@ import { pathToFileURL } from 'node:url'
 
 import { chromium } from 'playwright'
 
+import { detectChromePath } from '../playwright.config.ts'
 import { paintPhoto } from '../tests/e2e/paint-photo.ts'
 
 const ROOT = resolve(import.meta.dirname, '..')
@@ -35,12 +36,12 @@ const run = (command, args, env = {}) => {
   if (status !== 0) throw new Error(`${command} ${args.join(' ')} failed`)
 }
 
-const SCENES = ['alpine', 'lake', 'meadow', 'coast', 'forest', 'pier', 'snow', 'flower', 'city', 'autumn', 'night']
+const SCENES = ['alpine', 'lake', 'meadow', 'forest', 'flower']
 const SIZES = [[800, 600], [600, 800], [800, 450], [700, 700], [800, 533]]
 
 /** The photos the art lays out, as `paintPhoto` arguments: each scene once per round, the rounds shuffled alike every run. */
 const artPhotos = count => {
-  let state = 7
+  let state = 29
   const random = () => (state = (state * 16_807) % 2_147_483_647) / 2_147_483_647
   const photos = []
   while (photos.length < count) {
@@ -54,10 +55,7 @@ const artPhotos = count => {
   return photos.slice(0, count)
 }
 
-/**
- * The WebP in its simple form, RIFF, WEBP and the one 'VP8 ' chunk. Chromium wraps its frame in a VP8X header with the
- * canvas's sRGB ICC profile; the store wants the plain form, and sRGB is what a WebP without a profile means anyway.
- */
+/** Keeps only the 'VP8 ' chunk of Chromium's VP8X WebP: the plain form whose size tests/store-listing.test.ts reads. */
 const simpleWebp = bytes => {
   const chunks = new Map()
   for (let at = 12; at + 8 <= bytes.length;) {
@@ -73,8 +71,8 @@ const simpleWebp = bytes => {
 }
 
 /**
- * Encodes a PNG as the store wants it: a still, lossy WebP with a plain 'VP8 ' chunk, at most 1 MiB. Chromium encodes
- * it, so no WebP encoder needs installing; the canvas is opaque, so no alpha chunk is written.
+ * Encodes a PNG as a still, lossy WebP of at most 1 MiB, the store's cap. Chromium encodes it, so no WebP encoder needs
+ * installing; the canvas is opaque, so no alpha chunk is written.
  */
 const toWebp = async (page, png, path) => {
   for (const quality of [0.86, 0.78, 0.7, 0.6]) {
@@ -85,10 +83,7 @@ const toWebp = async (page, png, path) => {
       context.fillStyle = '#0f0f0f'
       context.fillRect(0, 0, bitmap.width, bitmap.height)
       context.drawImage(bitmap, 0, 0)
-      const webp = new Uint8Array(await (await canvas.convertToBlob({ type: 'image/webp', quality })).arrayBuffer())
-      let text = ''
-      for (let at = 0; at < webp.length; at += 0x8000) text += String.fromCharCode(...webp.subarray(at, at + 0x8000))
-      return btoa(text)
+      return new Uint8Array(await (await canvas.convertToBlob({ type: 'image/webp', quality })).arrayBuffer()).toBase64()
     }, [png.toString('base64'), quality]), 'base64'))
     if (bytes.length <= MAX_BYTES) {
       writeFileSync(path, bytes)
@@ -139,7 +134,7 @@ const shots = async encoder => {
   }
 }
 
-const browser = await chromium.launch({ headless: true, args: ['--mute-audio'], executablePath: process.env.DRIVE_CHROME || undefined })
+const browser = await chromium.launch({ headless: true, args: ['--mute-audio'], executablePath: detectChromePath() })
 try {
   mkdirSync(STORE, { recursive: true })
   const encoder = await browser.newPage()

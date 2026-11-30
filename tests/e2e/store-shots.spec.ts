@@ -2,15 +2,24 @@
 import type { Page } from '@playwright/test'
 import type { Scene } from './paint-photo'
 
-import { asciiTag, rationalTag, tiff } from '../media/bytes'
-import { barAction, diskFile, expect, newFolder, row, rowMenu, shell, test, upload, within } from './fixture'
+import { barAction, diskFile, expect, fake, newFolder, row, rowMenu, shell, test, upload, within } from './fixture'
 import { crumb, folderWith, linkDialog } from './link-helpers'
 import { paintPhoto } from './paint-photo'
-import { stored, tile } from './photo-helpers'
+import { stored, tile, withExif } from './photo-helpers'
 
 const OUT = process.env.DRIVE_STORE_SHOTS ?? ''
 
 test.skip(OUT === '', 'set DRIVE_STORE_SHOTS to a directory to take the store screenshots')
+test.use({ timezoneId: 'Europe/Zurich' })
+
+const NOW = '2026-11-20T15:42:00+01:00'
+
+// The clock starts on the day the first folder is made and only moves forward, to NOW before anything else is added.
+test.beforeEach(async ({ page }) => {
+  await page.clock.install({ time: '2026-11-10T10:05:00+01:00' })
+  await shell(page)
+  await fake(page, 'switchAccount', 'Maya')
+})
 
 const shoot = (page: Page, name: string) => page.screenshot({ path: `${OUT}/${name}.png`, animations: 'disabled', timeout: 20_000 })
 
@@ -24,49 +33,32 @@ const TALL: [number, number] = [1200, 1600]
 const SQUARE: [number, number] = [1400, 1400]
 
 const PHOTOS: Shot[] = [
-  { name: 'PXL_20261114_163210.jpg', scene: 'alpine', seed: 1, size: WIDE, taken: '2026:11:14 16:32:10', camera: PIXEL, place: [46.0207, 7.7491] },
-  { name: 'PXL_20261114_154402.jpg', scene: 'lake', seed: 2, size: LANDSCAPE, taken: '2026:11:14 15:44:02', camera: PIXEL, place: [46.0172, 7.7213] },
-  { name: 'PXL_20261114_140927.jpg', scene: 'snow', seed: 4, size: TALL, taken: '2026:11:14 14:09:27', camera: PIXEL },
-  { name: 'PXL_20261114_121530.jpg', scene: 'forest', seed: 3, size: LANDSCAPE, taken: '2026:11:14 12:15:30', camera: PIXEL },
-  { name: 'PXL_20261114_103318.jpg', scene: 'alpine', seed: 3, size: LANDSCAPE, taken: '2026:11:14 10:33:18', camera: PIXEL },
-  { name: 'PXL_20261114_091205.jpg', scene: 'lake', seed: 5, size: WIDE, taken: '2026:11:14 09:12:05', camera: PIXEL },
-  { name: 'PXL_20261114_084155.jpg', scene: 'forest', seed: 9, size: TALL, taken: '2026:11:14 08:41:55', camera: PIXEL },
-  { name: 'PXL_20261114_080210.jpg', scene: 'snow', seed: 8, size: WIDE, taken: '2026:11:14 08:02:10', camera: PIXEL },
-  { name: 'IMG_4821.jpg', scene: 'meadow', seed: 2, size: LANDSCAPE, taken: '2026:11:08 18:02:44', camera: IPHONE },
-  { name: 'IMG_4818.jpg', scene: 'flower', seed: 1, size: TALL, taken: '2026:11:08 17:40:12', camera: IPHONE },
-  { name: 'IMG_4815.jpg', scene: 'autumn', seed: 2, size: SQUARE, taken: '2026:11:08 16:21:09', camera: IPHONE },
-  { name: 'IMG_4812.jpg', scene: 'flower', seed: 6, size: LANDSCAPE, taken: '2026:11:08 15:55:31', camera: IPHONE },
-  { name: 'IMG_4809.jpg', scene: 'meadow', seed: 5, size: WIDE, taken: '2026:11:08 15:12:48', camera: IPHONE },
-  { name: 'PXL_20261024_190311.jpg', scene: 'pier', seed: 1, size: LANDSCAPE, taken: '2026:10:24 19:03:11', camera: PIXEL, place: [43.6959, 7.2716] },
-  { name: 'PXL_20261024_172540.jpg', scene: 'coast', seed: 2, size: WIDE, taken: '2026:10:24 17:25:40', camera: PIXEL },
-  { name: 'PXL_20261024_165012.jpg', scene: 'coast', seed: 5, size: TALL, taken: '2026:10:24 16:50:12', camera: PIXEL },
-  { name: 'PXL_20261024_143355.jpg', scene: 'facade', seed: 1, size: TALL, taken: '2026:10:24 14:33:55', camera: PIXEL },
-  { name: 'PXL_20261024_112047.jpg', scene: 'city', seed: 2, size: LANDSCAPE, taken: '2026:10:24 11:20:47', camera: PIXEL },
-  { name: 'PXL_20261023_224518.jpg', scene: 'night', seed: 1, size: LANDSCAPE, taken: '2026:10:23 22:45:18', camera: PIXEL },
-  { name: 'PXL_20261023_213002.jpg', scene: 'city', seed: 4, size: WIDE, taken: '2026:10:23 21:30:02', camera: PIXEL },
-  { name: 'PXL_20261023_181544.jpg', scene: 'pier', seed: 3, size: TALL, taken: '2026:10:23 18:15:44', camera: PIXEL },
-  { name: 'IMG_4702.jpg', scene: 'autumn', seed: 4, size: LANDSCAPE, taken: '2026:10:11 15:41:20', camera: IPHONE },
-  { name: 'IMG_4699.jpg', scene: 'forest', seed: 7, size: TALL, taken: '2026:10:11 14:02:36', camera: IPHONE },
-  { name: 'IMG_4697.jpg', scene: 'alpine', seed: 6, size: WIDE, taken: '2026:10:11 12:19:03', camera: IPHONE },
-  { name: 'IMG_4690.jpg', scene: 'meadow', seed: 8, size: LANDSCAPE, taken: '2026:10:11 10:50:57', camera: IPHONE },
+  { name: 'PXL_20261114_163210.jpg', scene: 'alpine', seed: 2, size: WIDE, taken: '2026:11:14 16:32:10', camera: PIXEL, place: [46.0207, 7.7491] },
+  { name: 'PXL_20261114_154402.jpg', scene: 'lake', seed: 3, size: LANDSCAPE, taken: '2026:11:14 15:44:02', camera: PIXEL, place: [46.0172, 7.7213] },
+  { name: 'PXL_20261114_140927.jpg', scene: 'forest', seed: 7, size: TALL, taken: '2026:11:14 14:09:27', camera: PIXEL },
+  { name: 'PXL_20261114_121530.jpg', scene: 'alpine', seed: 1, size: LANDSCAPE, taken: '2026:11:14 12:15:30', camera: PIXEL },
+  { name: 'PXL_20261114_103318.jpg', scene: 'lake', seed: 4, size: WIDE, taken: '2026:11:14 10:33:18', camera: PIXEL },
+  { name: 'PXL_20261114_091205.jpg', scene: 'meadow', seed: 7, size: SQUARE, taken: '2026:11:14 09:12:05', camera: PIXEL },
+  { name: 'PXL_20261114_084155.jpg', scene: 'forest', seed: 5, size: LANDSCAPE, taken: '2026:11:14 08:41:55', camera: PIXEL },
+  { name: 'PXL_20261114_080210.jpg', scene: 'alpine', seed: 8, size: TALL, taken: '2026:11:14 08:02:10', camera: PIXEL },
+  { name: 'IMG_4821.jpg', scene: 'flower', seed: 4, size: TALL, taken: '2026:11:08 18:02:44', camera: IPHONE },
+  { name: 'IMG_4818.jpg', scene: 'meadow', seed: 1, size: LANDSCAPE, taken: '2026:11:08 17:40:12', camera: IPHONE },
+  { name: 'IMG_4815.jpg', scene: 'flower', seed: 1, size: SQUARE, taken: '2026:11:08 16:21:09', camera: IPHONE },
+  { name: 'IMG_4812.jpg', scene: 'lake', seed: 12, size: WIDE, taken: '2026:11:08 15:55:31', camera: IPHONE },
+  { name: 'IMG_4809.jpg', scene: 'meadow', seed: 4, size: WIDE, taken: '2026:11:08 15:12:48', camera: IPHONE },
+  { name: 'PXL_20261024_190311.jpg', scene: 'lake', seed: 9, size: WIDE, taken: '2026:10:24 19:03:11', camera: PIXEL, place: [43.6959, 7.2716] },
+  { name: 'PXL_20261024_172540.jpg', scene: 'flower', seed: 3, size: LANDSCAPE, taken: '2026:10:24 17:25:40', camera: PIXEL },
+  { name: 'PXL_20261024_165012.jpg', scene: 'alpine', seed: 14, size: SQUARE, taken: '2026:10:24 16:50:12', camera: PIXEL },
+  { name: 'PXL_20261024_143355.jpg', scene: 'forest', seed: 11, size: WIDE, taken: '2026:10:24 14:33:55', camera: PIXEL },
+  { name: 'PXL_20261024_112047.jpg', scene: 'meadow', seed: 3, size: TALL, taken: '2026:10:24 11:20:47', camera: PIXEL },
+  { name: 'PXL_20261024_101502.jpg', scene: 'flower', seed: 2, size: TALL, taken: '2026:10:24 10:15:02', camera: PIXEL },
+  { name: 'PXL_20261023_224518.jpg', scene: 'alpine', seed: 13, size: LANDSCAPE, taken: '2026:10:23 22:45:18', camera: PIXEL },
+  { name: 'PXL_20261023_213002.jpg', scene: 'lake', seed: 5, size: SQUARE, taken: '2026:10:23 21:30:02', camera: PIXEL },
+  { name: 'PXL_20261023_181544.jpg', scene: 'meadow', seed: 6, size: LANDSCAPE, taken: '2026:10:23 18:15:44', camera: PIXEL },
+  { name: 'IMG_4702.jpg', scene: 'forest', seed: 13, size: SQUARE, taken: '2026:10:11 15:41:20', camera: IPHONE },
+  { name: 'IMG_4699.jpg', scene: 'flower', seed: 9, size: WIDE, taken: '2026:10:11 14:02:36', camera: IPHONE },
+  { name: 'IMG_4697.jpg', scene: 'alpine', seed: 16, size: TALL, taken: '2026:10:11 12:19:03', camera: IPHONE },
 ]
-
-const dms = (value: number): Array<[number, number]> => {
-  const degrees = Math.floor(value)
-  const minutes = Math.floor((value - degrees) * 60)
-  return [[degrees, 1], [minutes, 1], [Math.round(((value - degrees) * 60 - minutes) * 6_000), 100]]
-}
-
-/** The JPEG with an EXIF block saying when, with what and where it was taken, as a phone writes it. */
-const withExif = (jpeg: Buffer, shot: Shot) => {
-  const block = tiff(false, {
-    root: [asciiTag(0x010f, shot.camera[0]), asciiTag(0x0110, shot.camera[1])],
-    exif: [asciiTag(0x9003, shot.taken), asciiTag(0x9011, '+01:00')],
-    ...(shot.place ? { gps: [asciiTag(1, 'N'), rationalTag(2, dms(shot.place[0]), false), asciiTag(3, 'E'), rationalTag(4, dms(shot.place[1]), false)] } : {}),
-  })
-  const length = block.length + 8
-  return Buffer.concat([jpeg.subarray(0, 2), Buffer.from([0xff, 0xe1, length >> 8, length & 0xff, 0x45, 0x78, 0x69, 0x66, 0, 0, ...block]), jpeg.subarray(2)])
-}
 
 let painted: string[] | undefined
 
@@ -77,7 +69,7 @@ const paintAll = async (page: Page) => {
   const paths: string[] = []
   for (const shot of PHOTOS) {
     const jpeg = Buffer.from(await within(scratch.evaluate(paintPhoto, [shot.scene, ...shot.size, shot.seed] as [Scene, number, number, number]), shot.name, 30_000), 'base64')
-    paths.push(diskFile(shot.name, withExif(jpeg, shot), new Date(`${shot.taken.slice(0, 10).replace(/:/g, '-')}T12:00:00Z`)))
+    paths.push(diskFile(shot.name, withExif(jpeg, { ...shot, offset: '+01:00' }), new Date(`${shot.taken.slice(0, 10).replace(/:/g, '-')}T12:00:00Z`)))
   }
   await scratch.close()
   painted = paths
@@ -122,7 +114,11 @@ test.describe('desktop', () => {
   test('files, sharing, photos and viewer', async ({ page }) => {
     test.setTimeout(300_000)
     await shell(page)
-    for (const name of ['Documents', 'Projects', 'Receipts', 'Taxes 2025']) await newFolder(page, name)
+    for (const [name, day] of [['Taxes 2025', 10], ['Receipts', 13], ['Projects', 16], ['Documents', 19]] as const) {
+      await page.clock.setSystemTime(`2026-11-${day}T10:05:00+01:00`)
+      await newFolder(page, name)
+    }
+    await page.clock.setSystemTime(NOW)
     await folderWith(page, 'Lisbon trip', [
       ['Flights.pdf', Buffer.alloc(184_220, 1)],
       ['Hotel booking.pdf', Buffer.alloc(96_412, 2)],
@@ -184,6 +180,7 @@ test.describe('phone', () => {
 
   test('photos at phone width', async ({ page }) => {
     test.setTimeout(300_000)
+    await page.clock.setSystemTime(NOW)
     await shell(page, '/photos?site=photos')
     await uploadAll(page, await paintAll(page))
     await thumbnailsDrawn(page)
