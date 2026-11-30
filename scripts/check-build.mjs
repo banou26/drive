@@ -55,7 +55,7 @@ const FRAMES = fake
 check(directives.filter(directive => directive.startsWith('frame-src ')).join() === FRAMES, `the policy does not have exactly ${FRAMES}`)
 check(worker.includes('/__dl/') && worker.includes('/__media/'), 'sw.js does not carry the worker protocol')
 check(!/\bimport\s*[\s("'{*]|\bimportScripts\b/.test(worker), 'sw.js imports another file')
-for (const name of ['drive.webmanifest', 'photos.webmanifest', 'drive.svg', 'photos.svg']) check(existsSync(join(dir, name)), `${name} is missing`)
+for (const name of ['drive.webmanifest', 'photos.webmanifest', 'drive.svg', 'photos.svg', 'icons/drive-192.png', 'icons/drive-512.png', 'icons/photos-192.png', 'icons/photos-512.png']) check(existsSync(join(dir, name)), `${name} is missing`)
 check(!/rel="(?:manifest|icon)"/.test(html), 'index.html names a manifest or an icon, which follow the site')
 for (const name of ['libav-worker.js', 'libav.wasm', 'libav-jspi.wasm']) check(existsSync(join(dir, 'player', name)), `player/${name} is missing`)
 const entry = /<script type="module"[^>]*src="\/(assets\/index-[\w-]+\.js)"/.exec(html)?.[1]

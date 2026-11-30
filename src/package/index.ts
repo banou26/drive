@@ -101,5 +101,5 @@ document.title = 'Drive'
 document.head.insertAdjacentHTML('beforeend', `<style>${CSS}</style>`)
 document.body.insertAdjacentHTML(
   'beforeend',
-  `<main>${icon}<h1>Drive</h1><nav>${link('Open Drive', 'https://drive.fkn.app/')}${link('Open Photos', 'https://photos.fkn.app/')}</nav></main>`,
+  `<main>${icon.replace('<svg', '<svg aria-hidden="true"')}<h1>Drive</h1><nav>${link('Open Drive', 'https://drive.fkn.app/')}${link('Open Photos', 'https://photos.fkn.app/')}</nav></main>`,
 )

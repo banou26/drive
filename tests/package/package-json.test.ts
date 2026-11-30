@@ -18,26 +18,14 @@ test('the package is public, MIT, and names its repository and site', () => {
 test('fkn.app lists it as an app and runs the launcher a hand publish builds', () => {
   expect(pkg.keywords).toEqual(expect.arrayContaining(['fkn', 'fkn-type:app']))
   expect(pkg.main).toBe('dist/index.js')
-  expect(pkg.scripts.prepack).toBe('npm run build:package')
-  expect(pkg.files).toEqual([
-    'dist/index.js',
-    'fkn.json',
-    'public/drive.webmanifest',
-    'public/drive.svg',
-    'public/icons/drive-192.png',
-    'public/icons/drive-512.png',
-    'store',
-  ])
+  expect(pkg.scripts.prepack).toBe('npm run build:package && node scripts/check-package.mjs')
 })
 
-test('the store listing', () => {
-  expect(pkg.fkn).toEqual({
+test('releases are signed for the Drive app, which opens at drive.fkn.app', () => {
+  expect(pkg.fkn).toMatchObject({
     app: 'fkn:app:1rf2zo5zdc2lxnsepun2ybzgyuq4v3va2pyzaaak4eykpjgq4hluq',
     signed: true,
     url: 'https://drive.fkn.app/',
-    background: 'store/background.webp',
-    cover: 'store/cover.webp',
-    screenshots: ['store/files.webp', 'store/photos.webp', 'store/viewer.webp', 'store/sharing.webp', 'store/phone.webp'],
   })
 })
 

@@ -48,7 +48,7 @@
     "build": "vp build && node scripts/check-build.mjs build",
     "build:test": "VITE_DRIVE_MOCK=1 vp build --outDir build-test && node scripts/check-build.mjs build-test --fake",
     "build:package": "vp build -c vite.package.config.ts",
-    "prepack": "npm run build:package",
+    "prepack": "npm run build:package && node scripts/check-package.mjs",
     "typecheck": "tsc --noEmit && tsc --noEmit -p src/sw",
     "lint": "vp check --no-fmt",
     "test": "vp test run --project unit",

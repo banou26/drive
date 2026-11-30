@@ -11,7 +11,8 @@ const check = (ok, line) => {
 const read = path => (existsSync(join(root, path)) ? readFileSync(join(root, path), 'utf8') : '')
 const size = path => (existsSync(join(root, path)) ? statSync(join(root, path)).size : 0)
 
-const STORE = ['background', 'cover', 'files', 'photos', 'viewer', 'sharing', 'phone'].map(name => `store/${name}.webp`)
+const pkg = JSON.parse(read('package.json'))
+const art = [pkg.fkn?.background, pkg.fkn?.cover, ...(pkg.fkn?.screenshots ?? [])]
 const EXPECTED = [
   'LICENSE',
   'README.md',
@@ -22,10 +23,8 @@ const EXPECTED = [
   'public/drive.webmanifest',
   'public/icons/drive-192.png',
   'public/icons/drive-512.png',
-  ...STORE,
-].sort()
-
-const pkg = JSON.parse(read('package.json'))
+  ...art,
+]
 check(!('private' in pkg), 'package.json is private')
 check(pkg.name === '@banou/drive', `package.json name is ${pkg.name}`)
 check(/^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(-[\w.-]+)?$/.test(pkg.version ?? ''), `package.json version ${pkg.version} is not an exact semver`)
@@ -64,7 +63,6 @@ for (const icon of icons) {
   check(size(path) <= 256 * 1024, `${path} is over 256 KiB`)
 }
 
-const art = [pkg.fkn?.background, pkg.fkn?.cover, ...(pkg.fkn?.screenshots ?? [])]
 for (const path of art) {
   check(packed.includes(path), `fkn store image ${path} is not packed`)
   check(size(path) <= 1024 * 1024, `fkn store image ${path} is over 1 MiB`)
