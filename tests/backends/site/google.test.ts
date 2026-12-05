@@ -458,6 +458,16 @@ describe('reads', () => {
     expect(rig.fake.open()).toBe(2)
   })
 
+  test('FKN replacing its own frame closes the service\'s page and the reader\'s at once, and the next read attaches both', async () => {
+    const rig = await googleRig()
+    await rig.store.put('a.txt', new Blob(['abc']))
+    await text(rig.store.read('a.txt', 0, 3))
+    rig.fake.replace()
+    expect(await until(() => rig.fake.open() === 0)).toBe(true)
+    expect(await text(rig.store.read('a.txt', 0, 3))).toBe('abc')
+    expect([rig.fake.open(), rig.fake.counts.attaches]).toEqual([2, 4])
+  })
+
   test('the reader address of a reference is the download address, or the one Drive gave on its own file hosts only', () => {
     const { url } = GOOGLE_DRIVE.reader ?? { url: () => '' }
     expect(url({ id: 'a b', size: 1 })).toBe(`${USERCONTENT}/download?id=a%20b&export=download&authuser=0&confirm=t`)

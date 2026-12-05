@@ -24,7 +24,8 @@ export const createSeen = (seen = false): Seen => ({
 })
 
 /**
- * One service's page, attached on first use and closed after `idleMs` with nothing in flight. While the session is
+ * One service's page, attached on first use and closed after `idleMs` with nothing in flight, or at once when the
+ * platform ends it (FKN replacing its own frame), so the next use attaches a new one. While the session is
  * signed out every operation rejects `denied` at once and the frame is not touched, until `signIn` finds the person
  * signed in again. A session starts signed out on a device that never signed in, so only `signIn`, which follows a
  * click, ever attaches the page there and asks to run code on it.
@@ -77,6 +78,7 @@ export const createSiteSession = (options: SiteSessionOptions): SiteSession => {
   let status: SiteStatus = seen.get() ? 'unknown' : 'signed-out'
   let held: Promise<Held> | null = null
   let busy = 0
+  let generation = 0
   let cancelIdle = () => {}
 
   const setStatus = (next: SiteStatus) => {
@@ -89,6 +91,7 @@ export const createSiteSession = (options: SiteSessionOptions): SiteSession => {
   const drop = () => {
     const was = held
     held = null
+    generation++
     const close = ({ page, bridge }: Linked) => {
       bridge.close()
       page.close()
@@ -106,7 +109,7 @@ export const createSiteSession = (options: SiteSessionOptions): SiteSession => {
 
   const attachFrame = async (blank?: string) => {
     const iframe = options.mount()
-    return frames.attach({ iframe, domains: provider.domains, jar: config.jar, ...(blank ? { blank } : {}) }).catch((error: unknown) => {
+    return frames.attach({ iframe, domains: provider.domains, jar: config.jar, onClose: drop, ...(blank ? { blank } : {}) }).catch((error: unknown) => {
       iframe.remove()
       throw error
     })
@@ -184,11 +187,13 @@ export const createSiteSession = (options: SiteSessionOptions): SiteSession => {
   }
 
   const open = (): Promise<Held> => {
-    held ??= attach().catch((error: unknown) => {
-      held = null
+    if (held) return held
+    const attaching = attach().catch((error: unknown) => {
+      if (held === attaching) held = null
       throw error
     })
-    return held
+    held = attaching
+    return attaching
   }
 
   const begin = (probe: boolean) => {
@@ -197,9 +202,10 @@ export const createSiteSession = (options: SiteSessionOptions): SiteSession => {
     cancelIdle()
   }
 
-  const end = (error?: unknown) => {
+  // `at` is the generation the operation took its page in: a page dropped since then was replaced already.
+  const end = (error?: unknown, at = generation) => {
     if ((error as { code?: unknown } | undefined)?.code === 'signed-out') setStatus('signed-out')
-    if (isPageLost(error)) drop()
+    if (isPageLost(error) && at === generation) drop()
     if (--busy > 0) return
     cancelIdle()
     cancelIdle = schedule(drop, idleMs)
@@ -209,23 +215,25 @@ export const createSiteSession = (options: SiteSessionOptions): SiteSession => {
   const run = async <T>(work: (bridge: Bridge) => Promise<T>, probe = false): Promise<T> => {
     if (unserved) throw notServed()
     begin(probe)
+    const at = generation
     try {
       const result = await work((await open()).bridge)
       end()
       return result
     } catch (error) {
-      end(error)
+      end(error, at)
       throw error
     }
   }
 
   const read: Bridge['read'] = (path, start, stop, signal) => {
     let inner: ReadableStreamDefaultReader<Uint8Array> | null = null
+    let at = generation
     let done = false
     const finish = (error?: unknown) => {
       if (done) return
       done = true
-      end(error)
+      end(error, at)
     }
     return new ReadableStream<Uint8Array>({
       start: async () => {
@@ -234,7 +242,10 @@ export const createSiteSession = (options: SiteSessionOptions): SiteSession => {
       },
       pull: async controller => {
         try {
-          inner ??= streamOf(await open(), path, start, stop, signal).getReader()
+          if (!inner) {
+            at = generation
+            inner = streamOf(await open(), path, start, stop, signal).getReader()
+          }
           const next = await inner.read()
           if (next.done) {
             finish()

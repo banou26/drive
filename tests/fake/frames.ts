@@ -17,7 +17,7 @@ type PageEvent = { data: unknown, origin: string, ports: MessagePort[] }
 
 type Doc = { context: Context, listeners: Set<(event: PageEvent) => void>, ports: MessagePort[], url: URL }
 
-type Page = { page: AttachedPage, navigate: () => void, spurious: () => void, die: () => void, closed: () => boolean, origin: () => string }
+type Page = { page: AttachedPage, navigate: () => void, spurious: () => void, die: () => void, end: () => void, closed: () => boolean, origin: () => string }
 
 type Cookie = { name: string, value: string, domain: string, hostOnly: boolean, httpOnly: boolean }
 
@@ -330,7 +330,7 @@ export const createFakeFrames = (options: {
     throw platformError('unavailable', 'frame: too many redirects')
   }
 
-  const attach = (iframe: HTMLIFrameElement, native: boolean, blank: string | undefined): Page => {
+  const attach = (iframe: HTMLIFrameElement, native: boolean, blank: string | undefined, onClose: (() => void) | undefined): Page => {
     if (iframes.has(iframe)) throw platformError('unavailable', 'cloud.attachFrame: this iframe is already attached; use a fresh iframe')
     if (blank !== undefined && native) throw platformError('invalid', 'attachFrame: blank runs on the cloud render proxy, which has no browser cookies')
     iframes.add(iframe)
@@ -342,6 +342,7 @@ export const createFakeFrames = (options: {
     let doc = document({ listeners: messages }, new URL(blank ?? (options.origin ? `${options.origin}/` : 'about:blank')), kind)
     let closed = false
     let dead = false
+    let ended = false
     const live = () => {
       if (closed || dead) throw gone()
     }
@@ -364,7 +365,7 @@ export const createFakeFrames = (options: {
         return structuredClone(await rebuilt(structuredClone(arg) as A))
       },
       post: async (message, targetOrigin, transfer = []) => {
-        if (closed) throw gone()
+        if (closed || ended) throw gone()
         if (dead || new URL(targetOrigin).origin !== doc.url.origin) return
         const target = doc
         const ports = transfer.filter((each): each is MessagePort => each instanceof MessagePort)
@@ -403,7 +404,13 @@ export const createFakeFrames = (options: {
       dead = true
       for (const port of doc.ports) port.close()
     }
-    const made = { page, navigate: () => navigate(), spurious, die, closed: () => closed, origin: () => doc.url.origin }
+    const end = () => {
+      if (native || closed || ended) return
+      ended = true
+      die()
+      onClose?.()
+    }
+    const made = { page, navigate: () => navigate(), spurious, die, end, closed: () => closed, origin: () => doc.url.origin }
     pages.push(made)
     return made
   }
@@ -411,7 +418,7 @@ export const createFakeFrames = (options: {
   const frames: Platform['frames'] = {
     extension: () => options.extension ?? false,
     warm: () => {},
-    attach: async ({ iframe, jar: kind, blank }) => attach(iframe, kind === 'native', blank).page,
+    attach: async ({ iframe, jar: kind, blank, onClose }) => attach(iframe, kind === 'native', blank, onClose).page,
     // The window is watched every few milliseconds until the jar is signed in (`authed`) or a test closes it (`closed`).
     signIn: request => {
       counts.signIns.push(request)
@@ -452,6 +459,10 @@ export const createFakeFrames = (options: {
     spurious: (origin?: string) => latest(origin).spurious(),
     /** The latest page (of `origin`) stops delivering anything, and its calls reject, with no `document` event. */
     die: (origin?: string) => latest(origin).die(),
+    /** FKN replaces its own frame: every live cloud page stops, its calls reject, and its `onClose` is called. */
+    replace: () => {
+      for (const each of pages) each.end()
+    },
     signOut: () => {
       jar.signedIn = false
     },

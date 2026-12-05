@@ -159,8 +159,11 @@ export type Platform = {
     /**
      * `blank` starts the frame on an empty page presented at that url, with nothing loaded from the site: the page's
      * origin and cookies are the site's, at a fraction of the cost. The cloud only: `native` rejects it.
+     * `onClose` is called once when the platform ended the attachment itself, as FKN replacing its own frame does, after
+     * which every call on the page rejects. Passing it lets FKN do that while the page is up; without it FKN waits for
+     * this tab to reload. The cloud only: the extension never calls it.
      */
-    attach: (options: { iframe: HTMLIFrameElement, domains: string[], jar: FrameJar, blank?: string }) => Promise<AttachedPage>
+    attach: (options: { iframe: HTMLIFrameElement, domains: string[], jar: FrameJar, blank?: string, onClose?: () => void }) => Promise<AttachedPage>
     /**
      * Opens a window on the service's sign-in page, watches it until the person is signed in there or it ends, and
      * closes it. Called first thing in a click handler, with nothing awaited before it, or the browser refuses the

@@ -318,3 +318,12 @@ describe('once the library has loaded', () => {
     expect(lib.attachFrame).not.toHaveBeenCalled()
   })
 })
+
+test('an attach hands attachFrame its iframe, domains, jar, blank page and onClose, which lets FKN replace its frame', async () => {
+  const made = await warmed()
+  lib.attachFrame.mockResolvedValue(fakeWindow().frame)
+  const iframe = {} as HTMLIFrameElement
+  const onClose = () => {}
+  await made.frames.attach({ iframe, domains: REQUEST.domains, jar: 'persistent', blank: 'https://files.example.test/', onClose })
+  expect(lib.attachFrame.mock.calls[0]?.[0]).toEqual({ iframe, domains: REQUEST.domains, cookies: 'persistent', blank: { url: 'https://files.example.test/' }, onClose })
+})

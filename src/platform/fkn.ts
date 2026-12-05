@@ -128,9 +128,10 @@ export const createFknPlatform = (): Platform => ({
   frames: {
     extension: () => isExtensionExposed(),
     warm: () => void root().catch(() => {}),
-    attach: async ({ iframe, domains, jar, blank }) => {
+    attach: async ({ iframe, domains, jar, blank, onClose }) => {
       const { attachFrame } = await translate(root())
-      return pageOf(await translate(attachFrame({ iframe, domains, cookies: jar, ...(blank ? { blank: { url: blank } } : {}) })), iframe)
+      const options = { iframe, domains, cookies: jar, ...(blank ? { blank: { url: blank } } : {}), ...(onClose ? { onClose } : {}) }
+      return pageOf(await translate(attachFrame(options)), iframe)
     },
     signIn,
   },

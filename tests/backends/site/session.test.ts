@@ -171,6 +171,44 @@ describe('a lost attachment', () => {
     expect([rig.fake.counts.attaches, rig.fake.open()]).toEqual([2, 1])
   })
 
+  test('one FKN ended by replacing its own frame is closed at once, and the next use attaches a fresh page with no deadline', async () => {
+    const rig = siteRig()
+    await rig.store.put('a.txt', new Blob(['a']))
+    rig.fake.replace()
+    expect(await until(() => rig.fake.open() === 0)).toBe(true)
+    expect(await rig.store.size('a.txt')).toBe(1)
+    expect([rig.fake.counts.attaches, rig.fake.open(), rig.timers.live().map(timer => timer.ms)]).toEqual([2, 1, [IDLE]])
+  })
+
+  test('a read still on the ended page fails without dropping the fresh page attached since', async () => {
+    const rig = siteRig()
+    await rig.store.put('c.bin', new Blob([bytes(8 * MIB)]))
+    const reader = rig.store.read('c.bin', 0, 8 * MIB).getReader()
+    await reader.read()
+    rig.fake.replace()
+    expect(await rig.store.size('c.bin')).toBe(8 * MIB)
+    await expect((async () => {
+      for (;;) if ((await reader.read()).done) return
+    })()).rejects.toMatchObject({ code: 'unavailable' })
+    expect(await rig.store.size('c.bin')).toBe(8 * MIB)
+    expect([rig.fake.counts.attaches, rig.fake.open()]).toEqual([2, 1])
+  })
+
+  test('an attach that fails on the ended page leaves the fresh page held, so the idle timer still closes it', async () => {
+    const rig = siteRig()
+    rig.service.state.stall = request => new URL(request.url).pathname === '/api/me'
+    const first = rig.store.size('a.txt')
+    expect(await until(() => rig.service.state.stalled === 1)).toBe(true)
+    rig.fake.replace()
+    rig.service.state.stall = null
+    await rig.store.put('a.txt', new Blob(['a']))
+    expect((await settle(first, rig.timers, DEADLINE)).error).toMatchObject({ code: 'unavailable' })
+    expect(await rig.store.size('a.txt')).toBe(1)
+    expect([rig.fake.counts.attaches, rig.fake.open()]).toEqual([2, 1])
+    rig.timers.fire(IDLE)
+    expect(await until(() => rig.fake.open() === 0)).toBe(true)
+  })
+
   test('a service that never answers rejects unavailable after two deadlines, and the page is attached again after', async () => {
     const rig = siteRig()
     await rig.store.put('a.txt', new Blob(['a']))
