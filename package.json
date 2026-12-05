@@ -62,7 +62,7 @@
     "@banou/media-player": "^0.10.70",
     "@banou/ponyfill": "^0.0.18",
     "@emotion/react": "^11.14.0",
-    "@fkn/lib": "^0.9.87",
+    "@fkn/lib": "^0.9.94",
     "@playwright/test": "1.58.2",
     "@preact/preset-vite": "^2.10.2",
     "@types/node": "^25.9.5",
