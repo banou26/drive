@@ -59,7 +59,7 @@
   },
   "devDependencies": {
     "@banou/fkn-3p-auth": "^0.1.1",
-    "@banou/media-player": "^0.10.70",
+    "@banou/media-player": "^0.10.72",
     "@banou/ponyfill": "^0.0.18",
     "@emotion/react": "^11.14.0",
     "@fkn/lib": "^0.9.94",
