@@ -1,5 +1,7 @@
 import { css } from '@emotion/react'
 
+import { COVER } from '../theme'
+
 export const viewerStyle = css`
   width: 100vw;
   max-width: none;
@@ -14,7 +16,7 @@ export const viewerStyle = css`
 
   &[open] {
     display: grid;
-    grid-template-rows: 56px minmax(0, 1fr);
+    grid-template-rows: calc(56px + ${COVER}) minmax(0, 1fr);
   }
 `
 
@@ -44,7 +46,7 @@ export const headStyle = css`
   align-items: center;
   gap: 8px;
   min-width: 0;
-  padding: 0 8px;
+  padding: ${COVER} 8px 0;
   border-bottom: 1px solid var(--border);
 `
 

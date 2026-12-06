@@ -1,5 +1,7 @@
 import { css } from '@emotion/react'
 
+import { COVER } from '../theme'
+
 export const pageStyle = css`
   height: 100%;
   overflow-y: auto;
@@ -10,8 +12,8 @@ export const headStyle = css`
   flex: none;
   align-items: center;
   gap: 16px;
-  height: 56px;
-  padding: 0 20px;
+  height: calc(56px + ${COVER});
+  padding: ${COVER} 20px 0;
   border-bottom: 1px solid var(--border);
   font-size: 16px;
   font-weight: 600;

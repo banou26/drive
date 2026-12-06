@@ -6,6 +6,7 @@ import { useQuota } from '../context'
 import { railOf, screenOf, sectionAt } from '../sections'
 import { formatSize } from '../shared/format'
 import Meter from '../shared/meter'
+import { COVER } from '../theme'
 
 const style = css`
   display: flex;
@@ -27,8 +28,8 @@ const style = css`
 const nameStyle = css`
   display: flex;
   align-items: center;
-  height: 56px;
-  padding: 0 8px;
+  height: calc(56px + ${COVER});
+  padding: ${COVER} 8px 0;
   font-size: 16px;
   font-weight: 600;
 `

@@ -30,6 +30,13 @@ export const setThemePref = (pref: ThemePreference): void => {
   applyTheme(pref)
 }
 
+/**
+ * How far down the folded FKN bar reaches over the top centre of the page in Auto-hide, taking the clicks there.
+ * `@fkn/lib` sets it on `<html>`; it is 0 when the bar is docked, floating or absent. A bar at the top of the page
+ * grows by it and keeps its controls below it.
+ */
+export const COVER = 'var(--fkn-cover-height, 0px)'
+
 export const globalThemeCss = css`
   :root {
     color-scheme: light dark;

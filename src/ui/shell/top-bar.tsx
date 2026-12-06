@@ -5,6 +5,7 @@ import { useLocation } from 'wouter'
 import { inPhotos } from '../photos/in-photos'
 import Button from '../shared/button'
 import IconButton from '../shared/icon-button'
+import { COVER } from '../theme'
 import AccountMenu from './account-menu'
 import SearchField from './search-field'
 import { hideNarrow, NARROW, showNarrow } from './top-bar-style'
@@ -15,13 +16,13 @@ const style = css`
   flex: none;
   align-items: center;
   gap: 8px;
-  height: 56px;
-  padding: 0 16px;
+  height: calc(56px + ${COVER});
+  padding: ${COVER} 16px 0;
   border-bottom: 1px solid var(--border);
 
   ${NARROW} {
     gap: 4px;
-    padding: 0 8px;
+    padding-inline: 8px;
   }
 `
 
