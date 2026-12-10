@@ -2,13 +2,14 @@ import type { Id, Share } from '../../domain/types'
 import type { Ending } from './links'
 
 import { css } from '@emotion/react'
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 
 import { useLibrary, useSession } from '../context'
 import Button from '../shared/button'
 import Dialog, { dialogActions, dialogError, dialogField } from '../shared/dialog'
 import { linkSummary } from '../shared/format'
 import { endFailure, endingOf, endLink, linkState, makeFailure, makeKey, makeLink, stoppingText } from './links'
+import { sendToSocial } from './social-share'
 import { useRunning } from './stopping'
 
 const rowStyle = css`
@@ -46,7 +47,13 @@ const LinkDialog = ({ kind, target, onClose }: Props) => {
   const share = state && ('live' in state ? state.live : state.ending)
   const making = running.get(makeKey(kind, target))
   const [copied, setCopied] = useState(false)
+  const [socialSent, setSocialSent] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  const mounted = useRef(true)
+
+  useEffect(() => () => {
+    mounted.current = false
+  }, [])
 
   useEffect(() => {
     if (!copied) return
@@ -54,12 +61,27 @@ const LinkDialog = ({ kind, target, onClose }: Props) => {
     return () => clearTimeout(timer)
   }, [copied])
 
+  useEffect(() => {
+    if (!socialSent) return
+    const timer = setTimeout(() => setSocialSent(false), COPIED_MS)
+    return () => clearTimeout(timer)
+  }, [socialSent])
+
   const create = () => {
     setError(null)
     makeLink(session, kind, target).catch((failure: unknown) => setError(makeFailure(failure)))
   }
 
   const copy = (link: string) => navigator.clipboard.writeText(link).then(() => setCopied(true), () => {})
+
+  const sendSocial = (link: string) => {
+    setError(null)
+    sendToSocial(link, outcome => {
+      if (!mounted.current) return
+      if (outcome.error) setError(outcome.error)
+      else if (outcome.sent) setSocialSent(true)
+    })
+  }
 
   const stop = (id: Id) => {
     setError(null)
@@ -85,7 +107,14 @@ const LinkDialog = ({ kind, target, onClose }: Props) => {
           <Button kind="primary" disabled={making !== undefined} onClick={create}>
             {making === undefined ? 'Create link' : making ? `Preparing ${making.done} of ${making.total}` : 'Preparing'}
           </Button>
-        ) : <EndButton ending={endingOf(share, running)} onClick={() => stop(share.id)} />}
+        ) : (
+          <>
+            <EndButton ending={endingOf(share, running)} onClick={() => stop(share.id)} />
+            {state && 'live' in state
+              ? <Button kind="primary" onClick={() => sendSocial(session.shares.url(share))}>{socialSent ? 'Sent' : 'Send to Social'}</Button>
+              : null}
+          </>
+        )}
       </div>
     </Dialog>
   )

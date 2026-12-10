@@ -17,6 +17,7 @@ import { filesOf } from '../viewer/sequence'
 import { useViewer } from '../viewer/use-viewer'
 import { endFailure, endLink } from './links'
 import { linkOf } from './share-link'
+import { sendToSocial } from './social-share'
 import { stopFailure, stopSharing } from './stopping'
 
 const titleStyle = css`
@@ -59,6 +60,15 @@ const SharedPage = () => {
     if (link) run(navigator.clipboard.writeText(link))
   }
 
+  const shareSocial = (row: Row) => {
+    const link = row.link ? session.shares.url(row.link) : linkOf(view, row.node.id)
+    if (!link) return
+    setNotice(null)
+    sendToSocial(link, ({ error }) => {
+      if (error) setNotice(error)
+    })
+  }
+
   const stop = ({ node, link }: Row) =>
     (link ? run(endLink(session, link.id), endFailure) : run(stopSharing(session, node.id), stopFailure))
 
@@ -85,6 +95,7 @@ const SharedPage = () => {
         <Menu anchor={menu.anchor} label={menu.row.node.name} onClose={() => setMenu(null)}>
           <MenuItem onSelect={() => open(menu.row)}>Open</MenuItem>
           <MenuItem onSelect={() => copy(menu.row)}>Copy link</MenuItem>
+          {menu.row.link?.ending ? null : <MenuItem onSelect={() => shareSocial(menu.row)}>Send to Social</MenuItem>}
           {menu.row.link ? null : <MenuItem onSelect={() => run(session.download.file(menu.row.node.id))}>Download</MenuItem>}
           <MenuItem onSelect={() => stop(menu.row)}>Stop sharing</MenuItem>
         </Menu>
