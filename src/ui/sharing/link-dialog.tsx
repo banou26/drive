@@ -80,7 +80,7 @@ const LinkDialog = ({ kind, target, onClose }: Props) => {
       if (!mounted.current) return
       if (outcome.error) setError(outcome.error)
       else if (outcome.sent) setSocialSent(true)
-    })
+    }, session.shares.social)
   }
 
   const stop = (id: Id) => {

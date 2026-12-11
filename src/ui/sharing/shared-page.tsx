@@ -66,7 +66,7 @@ const SharedPage = () => {
     setNotice(null)
     sendToSocial(link, ({ error }) => {
       if (error) setNotice(error)
-    })
+    }, session.shares.social)
   }
 
   const stop = ({ node, link }: Row) =>

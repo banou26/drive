@@ -56,6 +56,13 @@ test('@banou/fkn-3p-auth is imported only by src/platform/fkn.ts, both its entri
   expect(auth.map(edge => edge.specifier).sort()).toEqual(['@banou/fkn-3p-auth', '@banou/fkn-3p-auth', '@banou/fkn-3p-auth/google'])
 })
 
+// It loads @fkn/lib, which connects to fkn.app on import: anywhere else, the test build would talk to the real FKN.
+test('@banou/social is imported only by src/platform/fkn.ts', () => {
+  const social = edges.filter(edge => /^@banou\/social(\/|$)/.test(edge.specifier))
+  expect(show(social.filter(edge => edge.file !== 'src/platform/fkn.ts'))).toEqual([])
+  expect(social.length).toBeGreaterThan(0)
+})
+
 test('src/domain imports only src/domain, src/crypto only src/crypto', () => {
   const closed = (dir: string) => edges.filter(edge => within(edge.file, dir) && !within(edge.target, dir))
   expect(show([...closed('src/domain'), ...closed('src/crypto')])).toEqual([])

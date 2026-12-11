@@ -4,6 +4,7 @@ import type { AttachedPage, Platform, SignInOutcome, SignInRequest, StoredBlob }
 
 import { openAuthWindow } from '@banou/fkn-3p-auth'
 import { createGoogleAuthAdapter } from '@banou/fkn-3p-auth/google'
+import { createShare } from '@banou/social'
 import * as account from '@fkn/lib/account'
 import { fetch as cloudFetch } from '@fkn/lib/cloud/fetch'
 import * as cloudFs from '@fkn/lib/cloud/fs'
@@ -14,6 +15,8 @@ import { classify } from './errors'
 import { errorCode, platformError } from './port'
 
 type Root = typeof import('@fkn/lib')
+
+const social = createShare()
 
 let loaded: Root | null = null
 let loading: Promise<Root> | null = null
@@ -134,5 +137,8 @@ export const createFknPlatform = (): Platform => ({
       return pageOf(await translate(attachFrame(options)), iframe)
     },
     signIn,
+  },
+  social: {
+    share: url => social.openShare({ url }),
   },
 })

@@ -74,6 +74,8 @@ export type Session = {
     create: (kind: Share['kind'], target: Id, onProgress?: Progress) => Promise<Id>
     end: (id: Id, onProgress?: Progress) => Promise<void>
     url: (share: Share) => string
+    /** Opens Social's share window on a link: first thing in a click handler, with nothing awaited before it. */
+    social: Platform['social']['share']
   }
   emptyTrash: () => Promise<void>
   close: () => void
@@ -281,6 +283,7 @@ export const createSession = (options: SessionOptions): Session => {
       create: (kind, target, onProgress) => oneAtATime(() => createShare({ ...parts, now }, { kind, target }, onProgress)),
       end: (id, onProgress) => oneAtATime(() => endShare(parts, id, onProgress)),
       url: share => shareUrl(options.origin, share.manifest.locator, share.manifest.key, share.name, share.kind),
+      social: platform.social.share,
     },
     emptyTrash: () => purge(parts, trashRoots(library.view()).map(node => node.id)),
     close: () => {

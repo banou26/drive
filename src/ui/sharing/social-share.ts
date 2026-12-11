@@ -1,22 +1,18 @@
-import type { ShareWindowResult } from '@banou/social'
-
-import { createShare } from '@banou/social'
-
-const share = createShare()
+import type { SocialShare } from '../../platform/port'
 
 /** Turns a refused or invalid `openShare` result into one short user-facing line, or `null` when it opened cleanly. */
-export const socialShareError = (result: ShareWindowResult): string | null => {
+export const socialShareError = (result: SocialShare): string | null => {
   if (result.ok) return null
   return result.reason === 'blocked'
     ? 'Allow popups to share on Social, or copy the link instead.'
     : 'Could not open Social right now.'
 }
 
-/** Synchronously opens `social.fkn.app/embed/share` for `url` inside a click gesture and reports whether a friend received it. */
+/** Calls `open` (`session.shares.social`) on `url` at once, inside the click, and reports whether a friend received it. */
 export const sendToSocial = (
   url: string,
   onOutcome: (outcome: { sent: boolean, error: string | null }) => void,
-  open: (link: string) => Promise<ShareWindowResult> = link => share.openShare({ url: link }),
+  open: (link: string) => Promise<SocialShare>,
 ): void => {
   void open(url).then(
     result => onOutcome({ sent: result.ok && result.sent, error: socialShareError(result) }),

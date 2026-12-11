@@ -17,8 +17,8 @@ type Pattern = { group?: string[], regex?: string, message: string }
 const restrictedImports = (patterns: Pattern[]): ['error', { patterns: Pattern[] }] => ['error', { patterns }]
 
 const LIB_ONLY_IN_FKN: Pattern = {
-  regex: '^(@fkn/lib|@banou/fkn-3p-auth)(/|$)',
-  message: 'Only src/platform/fkn.ts imports @fkn/lib and @banou/fkn-3p-auth.',
+  regex: '^(@fkn/lib|@banou/fkn-3p-auth|@banou/social)(/|$)',
+  message: 'Only src/platform/fkn.ts imports @fkn/lib and the packages built on it (@banou/fkn-3p-auth, @banou/social).',
 }
 const NO_TESTS: Pattern = { regex: '(^|/)tests/', message: 'Shipping code does not import from tests/.' }
 

@@ -112,11 +112,14 @@ export type SignInOutcome = 'authed' | 'closed' | 'blocked' | 'unsupported' | 'n
  */
 export type SignInRequest = { id: string, url: string, domains: string[], jar: FrameJar, signedIn: string, with?: 'google' }
 
+/** How a Social share window ended: `sent` once a friend received the link. Nothing opened when `ok` is false. */
+export type SocialShare = { ok: true, sent: boolean } | { ok: false, reason: 'blocked' | 'unavailable' | 'invalid' }
+
 /**
  * The whole of what Drive asks of FKN, one member per `@fkn/lib` call, with no behaviour of its own.
  * `files` is `cloud.fs`: path-addressed, sealed under the account key, last writer wins, no compare-and-set.
  * `objects` is `storage.*`: one sealed object per put, addressed by url, opened by key, readable with no account.
- * `relay` is `cloud.fetch`. `frames` is `attachFrame`.
+ * `relay` is `cloud.fetch`. `frames` is `attachFrame`. `social` is `@banou/social`, which runs on `@fkn/lib`.
  */
 export type Platform = {
   account: {
@@ -170,5 +173,12 @@ export type Platform = {
      * window. It never rejects, and it asks to run no code on the sign-in pages.
      */
     signIn: (request: SignInRequest) => Promise<SignInOutcome>
+  }
+  social: {
+    /**
+     * Opens Social's share window on `url` and waits for it to end. Called first thing in a click handler, with nothing
+     * awaited before it, or the browser refuses the window.
+     */
+    share: (url: string) => Promise<SocialShare>
   }
 }
