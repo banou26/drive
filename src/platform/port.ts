@@ -112,8 +112,11 @@ export type SignInOutcome = 'authed' | 'closed' | 'blocked' | 'unsupported' | 'n
  */
 export type SignInRequest = { id: string, url: string, domains: string[], jar: FrameJar, signedIn: string, with?: 'google' }
 
-/** How a Social share window ended: `sent` once a friend received the link. Nothing opened when `ok` is false. */
-export type SocialShare = { ok: true, sent: boolean } | { ok: false, reason: 'blocked' | 'unavailable' | 'invalid' }
+/**
+ * How a Social share window ended: `sent` once a friend received the link. Nothing opened when `ok` is false: `invalid`
+ * is a link that is not https, `blocked` a window the browser refused.
+ */
+export type SocialShare = { ok: true, sent: boolean } | { ok: false, reason: 'blocked' | 'invalid' }
 
 /**
  * The whole of what Drive asks of FKN, one member per `@fkn/lib` call, with no behaviour of its own.
@@ -176,9 +179,10 @@ export type Platform = {
   }
   social: {
     /**
-     * Opens Social's share window on `url` and waits for it to end. Called first thing in a click handler, with nothing
-     * awaited before it, or the browser refuses the window.
+     * Opens Social's share window on `url` (https, at most 2,048 characters) and waits for it to end; with `title` the
+     * message shows as one card. Called first thing in a click handler, with nothing awaited before it, or the browser
+     * refuses the window.
      */
-    share: (url: string) => Promise<SocialShare>
+    share: (url: string, title?: string) => Promise<SocialShare>
   }
 }

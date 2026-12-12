@@ -64,7 +64,7 @@ const SharedPage = () => {
     const link = row.link ? session.shares.url(row.link) : linkOf(view, row.node.id)
     if (!link) return
     setNotice(null)
-    sendToSocial(link, ({ error }) => {
+    sendToSocial(link, row.node.name, ({ error }) => {
       if (error) setNotice(error)
     }, session.shares.social)
   }

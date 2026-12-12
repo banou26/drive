@@ -56,7 +56,7 @@ const ShareDialog = ({ id, onClose }: { id: Id, onClose: () => void }) => {
   const sendSocial = () => {
     if (!link) return
     setError(null)
-    sendToSocial(link, outcome => {
+    sendToSocial(link, view.nodes.get(id)?.name ?? '', outcome => {
       if (!mounted.current) return
       if (outcome.error) setError(outcome.error)
       else if (outcome.sent) setSocialSent(true)

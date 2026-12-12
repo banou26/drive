@@ -74,9 +74,9 @@ const LinkDialog = ({ kind, target, onClose }: Props) => {
 
   const copy = (link: string) => navigator.clipboard.writeText(link).then(() => setCopied(true), () => {})
 
-  const sendSocial = (link: string) => {
+  const sendSocial = (link: string, title: string) => {
     setError(null)
-    sendToSocial(link, outcome => {
+    sendToSocial(link, title, outcome => {
       if (!mounted.current) return
       if (outcome.error) setError(outcome.error)
       else if (outcome.sent) setSocialSent(true)
@@ -111,7 +111,7 @@ const LinkDialog = ({ kind, target, onClose }: Props) => {
           <>
             <EndButton ending={endingOf(share, running)} onClick={() => stop(share.id)} />
             {state && 'live' in state
-              ? <Button kind="primary" onClick={() => sendSocial(session.shares.url(share))}>{socialSent ? 'Sent' : 'Send to Social'}</Button>
+              ? <Button kind="primary" onClick={() => sendSocial(session.shares.url(share), share.name)}>{socialSent ? 'Sent' : 'Send to Social'}</Button>
               : null}
           </>
         )}

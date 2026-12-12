@@ -18,7 +18,10 @@ const lib = vi.hoisted(() => ({
   isPermissionDenied: (error: unknown) => (error as { name?: string } | null)?.name === 'PermissionDeniedError',
 }))
 
+const socialLib = vi.hoisted(() => ({ share: vi.fn() }))
+
 vi.mock('@fkn/lib', () => lib)
+vi.mock('@banou/social', () => ({ social: socialLib }))
 vi.mock('@fkn/lib/account', () => ({}))
 vi.mock('@fkn/lib/cloud/fetch', () => ({ fetch: () => Promise.reject(new Error('unused')) }))
 vi.mock('@fkn/lib/cloud/fs', () => ({}))
@@ -109,6 +112,7 @@ const warmed = async () => {
 beforeEach(() => {
   vi.resetModules()
   lib.attachFrame.mockReset()
+  socialLib.share.mockReset()
   vi.useFakeTimers()
 })
 
@@ -326,4 +330,13 @@ test('an attach hands attachFrame its iframe, domains, jar, blank page and onClo
   const onClose = () => {}
   await made.frames.attach({ iframe, domains: REQUEST.domains, jar: 'persistent', blank: 'https://files.example.test/', onClose })
   expect(lib.attachFrame.mock.calls[0]?.[0]).toEqual({ iframe, domains: REQUEST.domains, cookies: 'persistent', blank: { url: 'https://files.example.test/' }, onClose })
+})
+
+test('a Social share hands social.share the url and the title, and no title when there is none', async () => {
+  const made = await platform()
+  socialLib.share.mockResolvedValue({ ok: true, sent: true })
+  const url = 'https://drive.fkn.app/s/550e8400-e29b-41d4-a716-446655440000#k'
+  expect(await made.social.share(url, 'Trip')).toEqual({ ok: true, sent: true })
+  await made.social.share(url)
+  expect(socialLib.share.mock.calls).toEqual([[{ url, title: 'Trip' }], [{ url }]])
 })
