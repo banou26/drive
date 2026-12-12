@@ -21,7 +21,7 @@ import ShareDialog from '../sharing/share-dialog'
 import { filesOf } from '../viewer/sequence'
 import { useViewer } from '../viewer/use-viewer'
 import Breadcrumb from './breadcrumb'
-import FileGrid from './file-grid'
+import FileGrid, { cardThumb } from './file-grid'
 import FileList from './file-list'
 import FilterLinks, { filterOf } from './filter'
 import { spinStyle } from './list-style'
@@ -422,6 +422,7 @@ const FilesPage = ({ folderId }: { folderId: Id | null }) => {
           rows={rows}
           location={mode === 'all' && providerFilter === null ? undefined : row => unifiedLocationOf(view, row)}
           updatingFor={row => updatingForRow(row, updating)}
+          thumbOf={row => cardThumb(view, row)}
           selection={selection}
           dispatch={dispatch}
           onOpen={commands.open}

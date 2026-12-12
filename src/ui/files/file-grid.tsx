@@ -1,5 +1,6 @@
-import type { DragEvent, KeyboardEvent, ReactNode } from 'react'
-import type { Id } from '../../domain/types'
+import type { DragEvent, KeyboardEvent, ReactNode, RefObject } from 'react'
+import type { Id, LibraryView } from '../../domain/types'
+import type { ThumbSource } from '../photos/use-thumb'
 import type { Anchor } from '../shared/menu'
 import type { Row as RowData } from './listing'
 import type { PickMode } from './row'
@@ -7,11 +8,12 @@ import type { Selection, SelectionAction } from './selection'
 import type { UpdatingFile } from './updating'
 
 import { css } from '@emotion/react'
-import { Ellipsis, File, FileImage, FileText, FileVideo, Folder, Images, Star } from 'lucide-react'
-import { useEffect, useRef, useState } from 'react'
+import { Ellipsis, File, FileImage, FileText, FileVideo, Film, Folder, Images, Star } from 'lucide-react'
+import { memo, useEffect, useRef, useState } from 'react'
 
 import { kindOf } from '../../domain/sniff'
 import { isFile } from '../../domain/types'
+import { sliceKey, useLibraryThumbs, useThumb } from '../photos/use-thumb'
 import { formatDate, formatSize } from '../shared/format'
 import IconButton from '../shared/icon-button'
 import { draggingStyle, dropStyle } from './list-style'
@@ -83,6 +85,44 @@ const iconBoxStyle = css`
   border-radius: 6px;
   background: var(--sunken);
   color: var(--muted);
+
+  /* Over a picture the card's buttons sit on a dark wash, so they read on any picture. */
+  &:has(img) .reveal button, &:has(img) .reveal button:hover:not(:disabled) {
+    background: rgba(0, 0, 0, 0.45);
+    color: var(--on-photo);
+  }
+
+  &:has(img) .reveal button:hover:not(:disabled) {
+    background: rgba(0, 0, 0, 0.6);
+  }
+`
+
+const pictureStyle = css`
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+  border-radius: inherit;
+
+  img {
+    display: block;
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    -webkit-touch-callout: none;
+    pointer-events: none;
+  }
+`
+
+const videoMarkStyle = css`
+  position: absolute;
+  bottom: 6px;
+  left: 6px;
+  display: flex;
+  color: var(--on-photo);
+  filter: drop-shadow(0 1px 2px rgba(0, 0, 0, 0.6));
 `
 
 const topLeftStyle = css`
@@ -148,6 +188,74 @@ const iconFor = (row: RowData) => {
   return File
 }
 
+/** The picture a file's card shows in place of its icon once loaded: `key` names it for `useThumb`. */
+export type CardThumb = { key: string, video: boolean }
+
+/** The card picture of a library file whose content has one; folders, links and files from a crawl have none. */
+export const cardThumb = (view: LibraryView, row: RowData): CardThumb | undefined => {
+  if (!isFile(row.node)) return undefined
+  const content = view.contents.get(row.node.contentId)
+  if (!content?.thumbs) return undefined
+  return { key: sliceKey(content.thumbs.grid), video: content.media?.kind === 'video' }
+}
+
+/** Tells `change` true once `element` comes near the grid's view, and false once it is far from it again. */
+type Watch = (element: Element, change: (near: boolean) => void) => () => void
+
+// A card loads within NEAR of the view and lets go beyond FAR, so a long scroll keeps only a few screens of pictures.
+const NEAR = '400px 0px'
+const FAR = '300% 0px'
+
+/** One pair of observers for a grid, rooted at its scroller: an observer rooted elsewhere ignores the scroller's margin. */
+const createWatch = (root: Element): Watch => {
+  const listeners = new Map<Element, (near: boolean) => void>()
+  let observers: [IntersectionObserver, IntersectionObserver] | null = null
+  const tell = (near: boolean) => (entries: IntersectionObserverEntry[]) => {
+    for (const entry of entries) if (entry.isIntersecting === near) listeners.get(entry.target)?.(near)
+  }
+  return (element, change) => {
+    observers ??= [
+      new IntersectionObserver(tell(true), { root, rootMargin: NEAR }),
+      new IntersectionObserver(tell(false), { root, rootMargin: FAR }),
+    ]
+    listeners.set(element, change)
+    for (const observer of observers) observer.observe(element)
+    return () => {
+      listeners.delete(element)
+      for (const observer of observers ?? []) observer.unobserve(element)
+    }
+  }
+}
+
+const watches = new WeakMap<Element, Watch>()
+
+/** Whether the card `ref` holds is near its grid's view (`NEAR`), until it is far from it (`FAR`). */
+const useNear = (ref: RefObject<Element | null>): boolean => {
+  const [near, setNear] = useState(() => typeof IntersectionObserver === 'undefined')
+  useEffect(() => {
+    const element = ref.current
+    const root = element?.closest('[role="grid"]')
+    if (!element || !root || typeof IntersectionObserver === 'undefined') return
+    let watch = watches.get(root)
+    if (!watch) watches.set(root, watch = createWatch(root))
+    return watch(element, setNear)
+  }, [ref])
+  return near
+}
+
+// An image's or a video's icon, as only those have pictures, stays until the picture has loaded, and when it cannot.
+const CardPicture = memo(({ thumb, source }: { thumb: CardThumb, source: ThumbSource }) => {
+  const ref = useRef<HTMLSpanElement>(null)
+  const url = useThumb(useNear(ref) ? thumb.key : undefined, source)
+  const Icon = thumb.video ? FileVideo : FileImage
+  return (
+    <span ref={ref} css={pictureStyle}>
+      {url ? <img src={url} alt="" draggable={false} /> : <Icon size={34} aria-hidden />}
+      {url && thumb.video ? <span css={videoMarkStyle}><Film size={16} aria-hidden /></span> : null}
+    </span>
+  )
+})
+
 type Target = Id | null | undefined
 
 type Props = {
@@ -155,6 +263,8 @@ type Props = {
   rows: readonly RowData[]
   location?: (row: RowData) => string
   updatingFor?: (row: RowData) => UpdatingFile | undefined
+  /** The picture a file's card shows in place of its icon (`cardThumb`). */
+  thumbOf?: (row: RowData) => CardThumb | undefined
   selection: Selection
   dispatch: (action: SelectionAction) => void
   onOpen?: (row: RowData) => void
@@ -168,7 +278,8 @@ type Props = {
 
 /** Responsive grid layout for unified Files view, showing provider tags over each item icon. */
 const FileGrid = (props: Props) => {
-  const { label, rows, location, updatingFor, selection, dispatch, onOpen, onMenu, onStar, onDrop, empty } = props
+  const { label, rows, location, updatingFor, thumbOf, selection, dispatch, onOpen, onMenu, onStar, onDrop, empty } = props
+  const thumbs = useLibraryThumbs()
   const ref = useRef<HTMLDivElement>(null)
   const gridRef = useRef<HTMLDivElement>(null)
   const wasDraggingRef = useRef(false)
@@ -293,6 +404,7 @@ const FileGrid = (props: Props) => {
             const active = node.id === selection.active
             const loc = location?.(row)
             const updating = updatingFor?.(row)
+            const thumb = thumbOf?.(row)
             const detail = [
               size === null ? 'Folder' : formatSize(size),
               loc || formatDate(date, now),
@@ -318,7 +430,7 @@ const FileGrid = (props: Props) => {
                 }}
               >
                 <div css={iconBoxStyle}>
-                  <Icon size={34} aria-hidden />
+                  {thumb ? <CardPicture thumb={thumb} source={thumbs} /> : <Icon size={34} aria-hidden />}
                   {onStar && !row.crawled ? (
                     <span
                       className="reveal"
