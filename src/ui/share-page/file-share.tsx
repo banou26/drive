@@ -14,7 +14,7 @@ import Button from '../shared/button'
 import { formatSize } from '../shared/format'
 import Preview from '../viewer/preview'
 import AboutLinks from './about-links'
-import { headStyle, pageStyle } from './frame'
+import { headStyle, pageClipStyle, pageStyle } from './frame'
 
 const columnStyle = css`
   display: flex;
@@ -59,6 +59,15 @@ const previewStyle = css`
   border: 1px solid var(--border);
   border-radius: 8px;
   background: var(--surface);
+
+  &:has(> [data-player]) {
+    overflow: visible;
+    background: transparent;
+
+    .media-player-frame {
+      border-radius: 7px;
+    }
+  }
 `
 
 type State = 'loading' | 'invalid' | 'gone' | 'failed' | ByteSource
@@ -96,36 +105,38 @@ const FileShare = ({ objects, link, media }: { objects: Platform['objects'], lin
 
   return (
     <div css={pageStyle}>
-      <header css={headStyle}>
-        <a href="/">{SITE_NAME[site]}</a>
-      </header>
-      <main css={columnStyle}>
-        {typeof state === 'string' ? (
-          state === 'loading' ? null : <p>{LINES[state]}</p>
-        ) : (
-          <>
-            <div css={titleStyle}>
-              <h1>{name}</h1>
-              <span css={sizeStyle}>{formatSize(state.size)}</span>
-            </div>
-            <div css={previewStyle}>
-              <Preview
-                name={name}
-                size={state.size}
-                source={state}
-                media={media}
-                onDownload={() => save(state)}
-                onError={error => {
-                  const failure = failureOf(error)
-                  if (failure !== 'failed') setState(failure)
-                }}
-              />
-            </div>
-            <Button kind="primary" onClick={() => save(state)}>Download</Button>
-          </>
-        )}
-        <AboutLinks report={link && typeof state !== 'string' ? { href: reportMailto(link.locator), label: 'Report this file' } : null} />
-      </main>
+      <div css={pageClipStyle}>
+        <header css={headStyle}>
+          <a href="/">{SITE_NAME[site]}</a>
+        </header>
+        <main css={columnStyle}>
+          {typeof state === 'string' ? (
+            state === 'loading' ? null : <p>{LINES[state]}</p>
+          ) : (
+            <>
+              <div css={titleStyle}>
+                <h1>{name}</h1>
+                <span css={sizeStyle}>{formatSize(state.size)}</span>
+              </div>
+              <div css={previewStyle}>
+                <Preview
+                  name={name}
+                  size={state.size}
+                  source={state}
+                  media={media}
+                  onDownload={() => save(state)}
+                  onError={error => {
+                    const failure = failureOf(error)
+                    if (failure !== 'failed') setState(failure)
+                  }}
+                />
+              </div>
+              <Button kind="primary" onClick={() => save(state)}>Download</Button>
+            </>
+          )}
+          <AboutLinks report={link && typeof state !== 'string' ? { href: reportMailto(link.locator), label: 'Report this file' } : null} />
+        </main>
+      </div>
     </div>
   )
 }

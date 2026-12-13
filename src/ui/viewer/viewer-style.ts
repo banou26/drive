@@ -11,6 +11,8 @@ export const viewerStyle = css`
   padding: 0;
   border: 0;
   border-radius: 0;
+  overflow: clip;
+  isolation: isolate;
   background: var(--bg);
   color: var(--text);
 

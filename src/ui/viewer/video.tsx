@@ -6,13 +6,12 @@ import MediaPlayer, { usePlayer } from '@banou/media-player'
 import { css } from '@emotion/react'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 
+import { getAmbientMode, setAmbientMode } from './ambient-mode'
 import { playerAssets } from './player-assets'
 
 const style = css`
   width: 100%;
   height: 100%;
-  overflow: hidden;
-  background: #000;
 `
 
 const ASSETS = playerAssets()
@@ -74,6 +73,11 @@ type Props = { source: ByteSource, seek?: SeekFrames, onFail: () => void }
 
 const Video = ({ source, seek, onFail }: Props) => {
   const thumbnails = useStoredThumbnails(seek)
+  const [ambient, setAmbient] = useState(getAmbientMode)
+  const onAmbientChange = useCallback((enabled: boolean) => {
+    setAmbient(enabled)
+    setAmbientMode(enabled)
+  }, [])
   const read = useCallback(
     (offset: number, size: number) => new Response(source.read(offset, Math.min(source.size, offset + size))).arrayBuffer(),
     [source],
@@ -88,6 +92,8 @@ const Video = ({ source, seek, onFail }: Props) => {
         size={source.size}
         autoplay
         shortcuts="player"
+        ambientMode={ambient}
+        onAmbientModeChange={onAmbientChange}
         {...(thumbnails ? { thumbnails } : { thumbnailsEnabled: false })}
         onPlaybackError={onFail}
       >

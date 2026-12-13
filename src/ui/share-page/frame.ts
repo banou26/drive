@@ -7,6 +7,12 @@ export const pageStyle = css`
   overflow-y: auto;
 `
 
+export const pageClipStyle = css`
+  min-height: 100%;
+  overflow-x: clip;
+  isolation: isolate;
+`
+
 export const headStyle = css`
   display: flex;
   flex: none;

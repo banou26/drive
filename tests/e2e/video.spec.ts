@@ -1,9 +1,70 @@
 // A video plays in the media player, which is fetched only once a video is opened and runs under the built policy.
-import { diskFile, expect, row, shell, test, upload, uploadRow } from './fixture'
-import { CLIP, PLAYER } from './video-helpers'
+import type { Locator, Page } from '@playwright/test'
+
+import { diskFile, expect, row, rowMenu, shell, test, upload, uploadRow } from './fixture'
+import { tile } from './photo-helpers'
+import { CLIP, libavWorkers, PLAYER } from './video-helpers'
 
 // Uploading a video loads libav to make its pictures, but never the player itself.
 const PLAYER_CHUNK = /^\/assets\/video-(?!frames-)[\w-]+\.js$/
+
+const canvasPainted = (canvas: Locator) =>
+  canvas.evaluate((element: HTMLCanvasElement) => {
+    if (!element.width || !element.height) return false
+    const data = element.getContext('2d')?.getImageData(0, 0, element.width, element.height).data
+    return data ? data.some(value => value !== 0) : false
+  }).catch(() => false)
+
+const ambientSwitch = async (player: Locator) => {
+  await player.hover()
+  await player.getByRole('button', { name: 'Settings' }).click()
+  return player.getByRole('switch', { name: 'Ambient mode' })
+}
+
+const expectGlowOutsidePlayer = async (player: Locator, dialog: Locator) => {
+  await expect(player.locator('video')).toHaveCount(1)
+  await expect(player.locator('[data-ambient-glow][data-active="true"]')).toHaveCount(1)
+  await expect(player.locator('[data-ambient-bars][data-active="true"]')).toHaveCount(1)
+  await expect.poll(() => canvasPainted(player.locator('[data-ambient-glow] canvas')), { timeout: 10_000 }).toBe(true)
+  await expect.poll(() => canvasPainted(player.locator('[data-ambient-bars] canvas')), { timeout: 10_000 }).toBe(true)
+
+  const layout = await player.evaluate((root: HTMLElement) => {
+    const glow = root.querySelector('[data-ambient-glow]')?.getBoundingClientRect()
+    const box = root.getBoundingClientRect()
+    const inner = root.firstElementChild as HTMLElement | null
+    return {
+      overflow: getComputedStyle(root).overflow,
+      innerOverflow: inner ? getComputedStyle(inner).overflow : null,
+      glowLeft: glow?.left ?? 0,
+      glowRight: glow?.right ?? 0,
+      glowTop: glow?.top ?? 0,
+      boxLeft: box.left,
+      boxRight: box.right,
+      boxTop: box.top,
+    }
+  })
+  expect(layout.overflow).toBe('visible')
+  expect(layout.innerOverflow).toBe('visible')
+  expect(layout.glowLeft).toBeLessThan(layout.boxLeft)
+  expect(layout.glowRight).toBeGreaterThan(layout.boxRight)
+  expect(layout.glowTop).toBeLessThan(layout.boxTop)
+
+  const scroll = await dialog.evaluate((element: HTMLElement) => {
+    element.scrollTo(50, 50)
+    return {
+      overflow: getComputedStyle(element).overflow,
+      left: element.scrollLeft,
+      top: element.scrollTop,
+    }
+  })
+  expect(scroll).toEqual({ overflow: 'clip', left: 0, top: 0 })
+}
+
+const waitPlay = async (scope: Locator | Page) => {
+  const video = scope.locator('[data-player] video')
+  await expect.poll(() => video.evaluate((element: HTMLVideoElement) => element.currentTime), { timeout: 20_000 }).toBeGreaterThan(0.2)
+  return video
+}
 
 test('a video plays in the player, fetched only when the video opens, and a direct link autoplays it muted', async ({ page, context }) => {
   const requested: string[] = []
@@ -31,4 +92,82 @@ test('a video plays in the player, fetched only when the video opens, and a dire
   const played = other.waitForEvent('console', { predicate: message => message.text().startsWith('playing'), timeout: 20_000 })
   await other.goto(page.url(), { timeout: 15_000 })
   expect((await played).text()).toBe('playing muted=true')
+})
+
+test('shared ambient mode renders outer glow and matte bars with a single worker, honors reduced motion, and persists', async ({ page, context }) => {
+  const workers = libavWorkers(page)
+  await shell(page)
+  await upload(page, [diskFile('clip.mkv', CLIP)])
+  await expect(uploadRow(page, 'clip.mkv')).toContainText('Done', { timeout: 20_000 })
+  await page.getByRole('region', { name: 'Uploads' }).getByRole('button', { name: 'Close' }).click()
+
+  const beforeOpen = workers.count()
+  await row(page, 'clip.mkv').dblclick()
+  const dialog = page.getByRole('dialog', { name: 'clip.mkv' })
+  await waitPlay(dialog)
+  const player = dialog.locator('[data-player]')
+  const playbackWorkers = workers.count() - beforeOpen
+  expect(playbackWorkers).toBe(1)
+
+  // Default state stays off until toggled on.
+  await expect(player.locator('[data-ambient-glow]')).toHaveCount(0)
+  await expect(player.locator('[data-ambient-bars]')).toHaveCount(0)
+
+  const toggle = await ambientSwitch(player)
+  await expect(toggle).toHaveAttribute('aria-checked', 'false')
+  await toggle.click()
+  await expect(toggle).toHaveAttribute('aria-checked', 'true')
+  expect(await page.evaluate(() => localStorage.getItem('drive:ambient-mode'))).toBe('1')
+
+  await expectGlowOutsidePlayer(player, dialog)
+  expect(workers.count() - beforeOpen).toBe(playbackWorkers)
+
+  await page.emulateMedia({ reducedMotion: 'reduce' })
+  await expect(player.locator('[data-ambient-glow]')).toHaveAttribute('data-active', 'false')
+  await expect(player.locator('[data-ambient-bars]')).toHaveAttribute('data-active', 'false')
+  await page.emulateMedia({ reducedMotion: 'no-preference' })
+  await expectGlowOutsidePlayer(player, dialog)
+
+  await page.keyboard.press('Escape')
+  await expect(page.getByRole('dialog')).toHaveCount(0)
+
+  // Public single-file share page reuses the persisted setting without adding horizontal page overflow.
+  await rowMenu(page, 'clip.mkv', 'Share')
+  const shareDialog = page.getByRole('dialog', { name: 'Share' })
+  await shareDialog.getByRole('button', { name: 'Create link' }).click()
+  const link = await shareDialog.getByRole('textbox', { name: 'Link' }).inputValue()
+  await page.keyboard.press('Escape')
+
+  const sharePage = await context.newPage()
+  await sharePage.setViewportSize({ width: 390, height: 800 })
+  await sharePage.goto(link, { timeout: 15_000 })
+  await waitPlay(sharePage)
+  const sharePlayer = sharePage.locator('[data-player]')
+  await expect(sharePlayer.locator('[data-ambient-glow][data-active="true"]')).toHaveCount(1)
+  await expect(sharePlayer.locator('[data-ambient-bars][data-active="true"]')).toHaveCount(1)
+  expect(await sharePlayer.evaluate(element => getComputedStyle(element.parentElement as HTMLElement).overflow)).toBe('visible')
+  const shareScrollOk = await sharePage.evaluate(() => {
+    const scrollBox = document.querySelector('#drive-root > div')
+    return Boolean(scrollBox && scrollBox.scrollWidth <= scrollBox.clientWidth && document.documentElement.scrollWidth <= window.innerWidth)
+  })
+  expect(shareScrollOk).toBe(true)
+  await sharePage.close()
+
+  // Photos dark viewer also preserves the setting and keeps glow unclipped inside the dark dialog.
+  await shell(page, '/photos')
+  await upload(page, [diskFile('clip.mkv', CLIP)])
+  await expect(uploadRow(page, 'clip.mkv')).toContainText('Done', { timeout: 20_000 })
+  await tile(page, 'clip.mkv').click()
+  const photosDialog = page.getByRole('dialog', { name: 'clip.mkv' })
+  await waitPlay(photosDialog)
+  const photosPlayer = photosDialog.locator('[data-player]')
+  await expectGlowOutsidePlayer(photosPlayer, photosDialog)
+
+  const photosToggle = await ambientSwitch(photosPlayer)
+  await expect(photosToggle).toHaveAttribute('aria-checked', 'true')
+  await photosToggle.click()
+  await expect(photosToggle).toHaveAttribute('aria-checked', 'false')
+  expect(await page.evaluate(() => localStorage.getItem('drive:ambient-mode'))).toBeNull()
+  await expect(photosPlayer.locator('[data-ambient-glow]')).toHaveAttribute('data-active', 'false')
+  await expect(photosPlayer.locator('[data-ambient-bars]')).toHaveAttribute('data-active', 'false')
 })
