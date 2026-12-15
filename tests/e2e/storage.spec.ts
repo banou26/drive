@@ -46,7 +46,7 @@ test('the Add dialog refuses an http endpoint, hides its secret, and offers no f
   for (const label of ['Endpoint', 'Region', 'Bucket', 'Access key ID', 'Secret access key', 'Folder (optional)']) {
     await expect(field(label)).toHaveAttribute('autocomplete', 'off')
     await expect(field(label)).toHaveAttribute('spellcheck', 'false')
-    await expect(field(label)).toHaveAttribute('autocapitalize', 'off')
+    await expect(field(label)).toHaveAttribute('autocapitalize', /^(off|none)$/)
   }
   await expect(field('Secret access key')).toHaveAttribute('type', 'password')
   await dialog.getByRole('button', { name: 'Save' }).click()
@@ -54,4 +54,40 @@ test('the Add dialog refuses an http endpoint, hides its secret, and offers no f
   await expect(field('Endpoint')).toHaveAttribute('aria-invalid', 'true')
   await field('Encrypt files').uncheck()
   await expect(dialog).toContainText('File contents, names and folders will be readable on this storage.')
+})
+
+test('on a phone the storage warning and encryption setting stay clear of Save', async ({ page }) => {
+  await storage(page)
+  await page.setViewportSize({ width: 390, height: 800 })
+  await page.getByRole('button', { name: 'Add storage' }).click()
+  const dialog = page.getByRole('dialog', { name: 'Add storage' })
+  const encryption = dialog.getByLabel('Encrypt files')
+  await expect(encryption).toBeChecked()
+  await encryption.uncheck()
+  const warning = dialog.getByText('File contents, names and folders will be readable on this storage.')
+  await expect(warning).toBeVisible()
+  for (const width of [390, 320]) {
+    await page.setViewportSize({ width, height: 800 })
+    const box = await warning.boundingBox()
+    const save = await dialog.getByRole('button', { name: 'Save' }).boundingBox()
+    expect(box).not.toBeNull()
+    expect((box?.y ?? 0) + (box?.height ?? 0)).toBeLessThan(save?.y ?? 0)
+    expect(await warning.evaluate(el => {
+      const rect = el.getBoundingClientRect()
+      return [rect.top + 2, rect.bottom - 2].every(y => el.contains(document.elementFromPoint(rect.left + 8, y)))
+    })).toBe(true)
+    await expect(encryption).toBeInViewport({ ratio: 1 })
+    await dialog.getByLabel('Secret access key').focus()
+    for (const label of ['Folder (optional)', 'Path-style addresses']) {
+      await page.keyboard.press('Tab')
+      const field = dialog.getByLabel(label, { exact: true })
+      await expect(field).toBeFocused()
+      await expect.poll(() => field.evaluate(element => {
+        const rect = element.getBoundingClientRect()
+        return document.elementFromPoint(rect.x + 4, rect.y + rect.height / 2) === element
+      }), { message: label, timeout: 2_000 }).toBe(true)
+    }
+  }
+  await encryption.check()
+  await expect(warning).toHaveCount(0)
 })

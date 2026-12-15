@@ -44,19 +44,6 @@ export const dialogActions = css`
   }
 `
 
-// Keeps a long dialog's result line and buttons at its bottom edge, over the dialog's own 20px padding.
-export const dialogFoot = css`
-  position: sticky;
-  bottom: -20px;
-  margin: 8px -20px -20px;
-  padding: 4px 20px 20px;
-  background: var(--elevated);
-
-  & > div {
-    margin-top: 12px;
-  }
-`
-
 export const dialogField = css`
   width: 100%;
   height: 42px;
@@ -76,10 +63,10 @@ export const dialogError = css`
 
 const FOCUSABLE = 'button:not(:disabled), input:not(:disabled), select:not(:disabled), a[href], [tabindex]:not([tabindex="-1"])'
 
-type Props = { title: string, onClose: () => void, onOpen?: (dialog: HTMLDialogElement) => void, children: ReactNode }
+type Props = { title: string, className?: string, onClose: () => void, onOpen?: (dialog: HTMLDialogElement) => void, children: ReactNode }
 
 /** A modal over the native `<dialog>`: Escape closes it, Tab stays inside, and focus goes back to the opener. */
-const Dialog = ({ title, onClose, onOpen, children }: Props) => {
+const Dialog = ({ title, className, onClose, onOpen, children }: Props) => {
   const ref = useRef<HTMLDialogElement>(null)
   const titleId = useId()
   const closing = useRef(false)
@@ -115,6 +102,7 @@ const Dialog = ({ title, onClose, onOpen, children }: Props) => {
   return createPortal(
     <dialog
       ref={ref}
+      className={className}
       css={style}
       aria-labelledby={titleId}
       onKeyDown={trap}

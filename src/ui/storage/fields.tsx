@@ -8,6 +8,11 @@ import { dialogError, dialogField } from '../shared/dialog'
 export const fieldsStyle = css`
   display: grid;
   gap: 12px;
+  min-height: 110px;
+  margin: -4px -12px 0;
+  padding: 4px 12px 16px;
+  overflow-y: auto;
+  scroll-padding-block: 20px;
 `
 
 const labelStyle = css`

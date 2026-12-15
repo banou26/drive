@@ -3,15 +3,40 @@ import type { FormField, SignIn, StorageForm } from './form'
 
 import { showDirectoryPicker } from '@banou/ponyfill'
 import { css } from '@emotion/react'
-import { useState } from 'react'
+import { useLayoutEffect, useRef, useState } from 'react'
 
 import { useSession } from '../context'
 import Button from '../shared/button'
-import Dialog, { dialogActions, dialogError, dialogFoot } from '../shared/dialog'
+import Dialog, { dialogActions, dialogError } from '../shared/dialog'
 import { messageOf } from '../shared/message'
 import { testLine } from './describe'
 import { Check, fieldsStyle, noteStyle, ProblemLine, SelectField, TextField } from './fields'
 import { checkForm, emptyForm, formOf } from './form'
+
+const frameStyle = css`
+  &[open] {
+    display: flex;
+    flex-direction: column;
+  }
+
+  h2 { flex: none; }
+
+  form {
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
+  }
+`
+
+const footerStyle = css`
+  flex: none;
+  margin: 0 -20px -20px;
+  padding: 12px 20px 20px;
+  border-top: 1px solid var(--border);
+
+  & > p { margin: 8px 0 0; }
+  & > div { margin-top: 12px; }
+`
 
 const folderStyle = css`
   display: flex;
@@ -58,6 +83,13 @@ const StorageDialog = ({ entry, onClose }: Props) => {
   const [problem, setProblem] = useState<Problem | null>(null)
   const [line, setLine] = useState<{ text: string, ok: boolean } | null>(null)
   const [busy, setBusy] = useState(false)
+  const fields = useRef<HTMLDivElement>(null)
+  useLayoutEffect(() => {
+    if (!problem) return
+    const invalid = fields.current?.querySelector<HTMLElement>('[aria-invalid="true"]')
+    invalid?.focus()
+    fields.current?.querySelector('[role="alert"]')?.scrollIntoView({ block: 'nearest' })
+  }, [problem])
 
   const set = (change: Partial<StorageForm>) => {
     setForm(current => ({ ...current, ...change }))
@@ -140,56 +172,57 @@ const StorageDialog = ({ entry, onClose }: Props) => {
   const site = form.kind === 'site'
 
   return (
-    <Dialog title={entry ? 'Edit storage' : 'Add storage'} onClose={onClose}>
+    <Dialog css={frameStyle} title={entry ? 'Edit storage' : 'Add storage'} onClose={onClose}>
       <form
-        css={fieldsStyle}
         onSubmit={event => {
           event.preventDefault()
           void save()
         }}
       >
-        <SelectField label="Kind" value={kind} options={kinds} disabled={entry !== null} onChange={setKind} />
-        {field('name', 'Name', { verbatim: false })}
-        {form.kind === 's3' ? (
-          <>
-            {field('endpoint', 'Endpoint', { placeholder: 'https://' })}
-            {field('region', 'Region')}
-            {field('bucket', 'Bucket')}
-            {field('accessKeyId', 'Access key ID')}
-            {field('secretAccessKey', 'Secret access key', { type: 'password' })}
-            {field('prefix', 'Folder (optional)')}
-            <Check label="Path-style addresses" checked={form.pathStyle} onChange={pathStyle => set({ pathStyle })} />
-          </>
-        ) : null}
-        {form.kind === 'webdav' ? (
-          <>
-            {field('url', 'Address', { placeholder: 'https://' })}
-            <SelectField label="Sign-in" value={form.signIn} options={SIGN_INS} onChange={signIn => set({ signIn })} />
-            {form.signIn === 'password' ? field('username', 'Username') : null}
-            {form.signIn === 'password' ? field('password', 'Password', { type: 'password' }) : null}
-            {form.signIn === 'token' ? field('token', 'Token', { type: 'password' }) : null}
-          </>
-        ) : null}
-        {form.kind === 'local' ? (
-          <div>
-            <div css={folderStyle}>
-              <Button onClick={() => void choose()}>Choose folder</Button>
-              {folder ? <span>{folder.name}</span> : null}
+        <div ref={fields} css={fieldsStyle}>
+          <SelectField label="Kind" value={kind} options={kinds} disabled={entry !== null} onChange={setKind} />
+          {field('name', 'Name', { verbatim: false })}
+          {form.kind === 's3' ? (
+            <>
+              {field('endpoint', 'Endpoint', { placeholder: 'https://' })}
+              {field('region', 'Region')}
+              {field('bucket', 'Bucket')}
+              {field('accessKeyId', 'Access key ID')}
+              {field('secretAccessKey', 'Secret access key', { type: 'password' })}
+              {field('prefix', 'Folder (optional)')}
+              <Check label="Path-style addresses" checked={form.pathStyle} onChange={pathStyle => set({ pathStyle })} />
+            </>
+          ) : null}
+          {form.kind === 'webdav' ? (
+            <>
+              {field('url', 'Address', { placeholder: 'https://' })}
+              <SelectField label="Sign-in" value={form.signIn} options={SIGN_INS} onChange={signIn => set({ signIn })} />
+              {form.signIn === 'password' ? field('username', 'Username') : null}
+              {form.signIn === 'password' ? field('password', 'Password', { type: 'password' }) : null}
+              {form.signIn === 'token' ? field('token', 'Token', { type: 'password' }) : null}
+            </>
+          ) : null}
+          {form.kind === 'local' ? (
+            <div>
+              <div css={folderStyle}>
+                <Button onClick={() => void choose()}>Choose folder</Button>
+                {folder ? <span>{folder.name}</span> : null}
+              </div>
+              <ProblemLine field="folder" problem={problem} />
             </div>
-            <ProblemLine field="folder" problem={problem} />
-          </div>
-        ) : null}
-        {site && !entry ? (
-          <>
-            {field('folder', 'Folder', { verbatim: false })}
-            {session.storage.extension() && nativeOf(form.provider) ? (
-              <Check label="Use my browser's own session" checked={form.native} onChange={native => set({ native })} />
-            ) : null}
-          </>
-        ) : null}
-        <Check label="Encrypt files" checked={form.encrypted} disabled={entry !== null} onChange={encrypted => set({ encrypted })} />
-        {form.encrypted ? null : <p css={noteStyle}>File contents, names and folders will be readable on this storage.</p>}
-        <div css={dialogFoot}>
+          ) : null}
+          {site && !entry ? (
+            <>
+              {field('folder', 'Folder', { verbatim: false })}
+              {session.storage.extension() && nativeOf(form.provider) ? (
+                <Check label="Use my browser's own session" checked={form.native} onChange={native => set({ native })} />
+              ) : null}
+            </>
+          ) : null}
+        </div>
+        <div css={footerStyle}>
+          <Check label="Encrypt files" checked={form.encrypted} disabled={entry !== null} onChange={encrypted => set({ encrypted })} />
+          {form.encrypted ? null : <p css={noteStyle} aria-live="polite">File contents, names and folders will be readable on this storage.</p>}
           {line ? <p role="status" css={line.ok ? noteStyle : dialogError}>{line.text}</p> : null}
           <div css={dialogActions}>
             {site ? null : <Button disabled={busy} onClick={() => void tested()}>Test</Button>}
