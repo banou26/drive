@@ -20,7 +20,9 @@ self.addEventListener('activate', event => {
 
 self.addEventListener('message', event => {
   const source = event.source
-  streams.handle(event.data as ToWorker, event.ports[0], source && 'id' in source ? source.id : undefined)
+  const message = event.data as ToWorker
+  if (message?.type === 'claim') event.waitUntil(self.clients.claim())
+  else streams.handle(message, event.ports[0], source && 'id' in source ? source.id : undefined)
 })
 
 self.addEventListener('fetch', event => {

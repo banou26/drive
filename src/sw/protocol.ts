@@ -11,6 +11,7 @@ export const MEDIA_PREFIX = '/__media/'
  *   open    registers `token`. `dl` answers one request as an attachment named `name`, then forgets the token.
  *           `media` answers any number of ranged requests inline as `mime`, until `close` or the page goes away.
  *   close   forgets `token` and cancels its requests.
+ *   claim   connects an uncontrolled page to an already installed worker.
  *   ping    keeps the worker alive while a token is open.
  * Worker to page (on the port):
  *   ready   the token is registered; the page may now use its url.
@@ -25,7 +26,7 @@ export type Open =
   | { type: 'open', token: string, route: 'dl', name: string, size: number | null }
   | { type: 'open', token: string, route: 'media', mime: InlineType, size: number }
 
-export type ToWorker = Open | { type: 'close', token: string } | { type: 'ping' }
+export type ToWorker = Open | { type: 'close', token: string } | { type: 'ping' } | { type: 'claim' }
 
 export type FromWorker =
   | { type: 'ready' }

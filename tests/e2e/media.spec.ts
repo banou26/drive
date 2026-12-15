@@ -118,3 +118,16 @@ test('the url answers 403 to a navigation and 404 to another page', async ({ pag
   const expected = (line: string) => /^console: Failed to load resource: the server responded with a status of 40[34]/.test(line)
   problems.splice(0, problems.length, ...problems.filter(line => !expected(line)))
 })
+
+test('a reload with an installed worker still opens encrypted image bytes', async ({ page }) => {
+  await shell(page)
+  await upload(page, [diskFile('preview.png', PNG)])
+  await expect(uploadRow(page, 'preview.png')).toContainText('Done')
+  await page.reload()
+  await row(page, 'preview.png').dblclick()
+  const viewer = page.getByRole('dialog', { name: 'preview.png' })
+  const image = viewer.getByRole('img', { name: 'preview.png' })
+  await expect(image).toBeVisible()
+  await expect(image).toHaveJSProperty('naturalWidth', 1)
+  expect(await page.evaluate(() => navigator.serviceWorker.controller?.state)).toBe('activated')
+})

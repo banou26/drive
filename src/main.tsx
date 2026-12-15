@@ -1,3 +1,5 @@
+import type { ToWorker } from './sw/protocol'
+
 import { Global } from '@emotion/react'
 import { createRoot } from 'react-dom/client'
 
@@ -26,7 +28,11 @@ window.addEventListener('vite:preloadError', () => {
 })
 
 if ('serviceWorker' in navigator) {
-  navigator.serviceWorker.register('/sw.js', { updateViaCache: 'none' }).catch(() => {})
+  const workers = navigator.serviceWorker
+  workers.register('/sw.js', { updateViaCache: 'none' }).then(registration => {
+    // A reload can leave the page uncontrolled even though the worker is active. Activation won't run again.
+    if (!workers.controller) registration.active?.postMessage({ type: 'claim' } satisfies ToWorker)
+  }).catch(() => {})
 }
 
 applyTheme(getThemePref())
