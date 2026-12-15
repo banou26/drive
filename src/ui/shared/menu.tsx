@@ -50,7 +50,9 @@ type Props = { anchor: Anchor, label: string, onClose: () => void, children: Rea
 /** A `role="menu"` popup: arrow keys move, Escape or a click outside closes it, and focus returns to the opener. */
 const Menu = ({ anchor, label, onClose, children }: Props) => {
   const ref = useRef<HTMLDivElement>(null)
-  const opener = useRef(document.activeElement instanceof HTMLElement ? document.activeElement : null)
+  const opener = useRef(anchor instanceof HTMLButtonElement
+    ? anchor
+    : document.activeElement instanceof HTMLElement ? document.activeElement : null)
   const [position, setPosition] = useState<{ left: number, top: number } | null>(null)
 
   const close = () => {

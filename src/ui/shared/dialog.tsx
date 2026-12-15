@@ -103,18 +103,13 @@ const Dialog = ({ title, onClose, onOpen, children }: Props) => {
   }, [])
 
   const trap = (event: KeyboardEvent<HTMLDialogElement>) => {
-    if (event.key !== 'Tab' || !ref.current) return
-    const focusable = [...ref.current.querySelectorAll<HTMLElement>(FOCUSABLE)]
-    const first = focusable[0]
-    const last = focusable.at(-1)
-    if (!first || !last) return
-    if (event.shiftKey && document.activeElement === first) {
-      event.preventDefault()
-      last.focus()
-    } else if (!event.shiftKey && document.activeElement === last) {
-      event.preventDefault()
-      first.focus()
-    }
+    if (event.key !== 'Tab' || !ref.current || event.altKey || event.ctrlKey || event.metaKey) return
+    const controls = [...ref.current.querySelectorAll<HTMLElement>(FOCUSABLE)]
+      .filter(element => element.tabIndex >= 0 && element.getClientRects().length > 0)
+    const at = controls.indexOf(document.activeElement as HTMLElement)
+    const next = event.shiftKey ? (at <= 0 ? controls.length - 1 : at - 1) : (at + 1) % controls.length
+    event.preventDefault()
+    controls[next]?.focus()
   }
 
   return createPortal(
