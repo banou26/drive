@@ -16,7 +16,7 @@ import { messageOf } from '../shared/message'
 
 const titleStyle = css`
   margin: 0;
-  font-size: 14px;
+  font-size: 22px;
   font-weight: 500;
 `
 
@@ -58,6 +58,7 @@ const TrashPage = () => {
     <>
       {chosen.length > 0 ? (
         <SelectionBar
+          extra={css`margin-block: 6px;`}
           count={chosen.length}
           onClear={() => dispatch({ type: 'clear' })}
           actions={[

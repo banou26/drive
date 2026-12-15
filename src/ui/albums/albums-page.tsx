@@ -18,13 +18,13 @@ const headStyle = css`
   flex: none;
   align-items: center;
   gap: 8px;
-  height: 56px;
+  height: 60px;
   padding: 0 16px;
 
   h1 {
     margin: 0 auto 0 0;
-    font-size: 18px;
-    font-weight: 600;
+    font-size: 22px;
+    font-weight: 500;
   }
 `
 

@@ -66,4 +66,7 @@ test('Photos at phone width: the grid stays put, Actions lists every label in fu
   await page.getByRole('menuitem', { name: 'Move to trash' }).click()
   await expect(tile(page, 'photo-00001.png')).toHaveCount(0)
   await expect(tile(page, 'photo-00002.png')).toHaveCount(0)
+  await page.getByRole('button', { name: 'Undo' }).click()
+  await expect(tile(page, 'photo-00001.png')).toBeVisible()
+  await expect(tile(page, 'photo-00002.png')).toBeVisible()
 })

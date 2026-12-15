@@ -12,11 +12,13 @@ type Props = {
   /** How much of `initial` starts selected. */
   selected: number
   onSave: (name: string) => Promise<unknown>
+  /** Wait for the command result when the caller needs the assigned folder ID. */
+  waitForSave?: boolean
   onClose: () => void
 }
 
 /** One name field, checked with `validName` before `onSave` runs. */
-const NameDialog = ({ title, submit, initial, selected, onSave, onClose }: Props) => {
+const NameDialog = ({ title, submit, initial, selected, onSave, waitForSave, onClose }: Props) => {
   const input = useRef<HTMLInputElement>(null)
   const [name, setName] = useState(initial)
   const [error, setError] = useState<string | null>(null)
@@ -26,7 +28,8 @@ const NameDialog = ({ title, submit, initial, selected, onSave, onClose }: Props
     if (validName(name) === null) return setError('That name cannot be used.')
     setBusy(true)
     try {
-      await applied(onSave(name))
+      const work = onSave(name)
+      await (waitForSave ? work : applied(work))
       onClose()
     } catch (failure) {
       setError(messageOf(failure))
@@ -64,7 +67,7 @@ const NameDialog = ({ title, submit, initial, selected, onSave, onClose }: Props
         {error ? <p id="name-error" role="alert" css={dialogError}>{error}</p> : null}
         <div css={dialogActions}>
           <Button onClick={onClose}>Cancel</Button>
-          <Button kind="primary" type="submit" disabled={busy}>{submit}</Button>
+          <Button kind="primary" type="submit" disabled={busy || !name.trim()}>{submit}</Button>
         </div>
       </form>
     </Dialog>

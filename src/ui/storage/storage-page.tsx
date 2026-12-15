@@ -17,14 +17,14 @@ const style = css`
   flex-direction: column;
   gap: 16px;
   width: 100%;
-  max-width: 560px;
-  padding: 24px 16px;
+  max-width: 760px;
+  padding: 16px 20px 24px;
   overflow-y: auto;
 
   h1 {
     margin: 0;
-    font-size: 18px;
-    font-weight: 600;
+    font-size: 22px;
+    font-weight: 500;
   }
 `
 
@@ -44,7 +44,7 @@ const rowsStyle = css`
 
 const listStyle = css`
   display: grid;
-  grid-template-columns: max-content 1fr;
+  grid-template-columns: max-content minmax(0, 1fr);
   align-items: center;
   margin: 8px 0 0;
   border-top: 1px solid var(--border);
@@ -59,12 +59,13 @@ const listStyle = css`
   }
 
   dt {
-    padding-right: 32px;
+    padding-right: clamp(16px, 4vw, 36px);
     color: var(--muted);
   }
 
   dd {
-    gap: 16px;
+    flex-wrap: wrap;
+    gap: 6px 16px;
     font-variant-numeric: tabular-nums;
   }
 `
@@ -123,7 +124,7 @@ const StoragePage = () => {
       <dl css={listStyle}>
         <dt>Files</dt>
         <dd>{usage.files}</dd>
-        <dt>Their size</dt>
+        <dt>File size</dt>
         <dd>{formatSize(usage.size)}</dd>
         <dt>In trash</dt>
         <dd>

@@ -6,13 +6,14 @@ import { useState } from 'react'
 import AddToAlbumDialog from '../albums/add-to-album-dialog'
 import { useSession } from '../context'
 import SelectionBar from '../files/selection-bar'
+import { useTrash } from '../files/use-trash'
 import ShareDialog from '../sharing/share-dialog'
 
-export const BAR_HEIGHT = 44
+export const BAR_HEIGHT = 54
 
 export const barStyle = css`
   height: ${BAR_HEIGHT}px;
-  padding: 0 8px 0 16px;
+  padding: 0 16px;
 `
 
 type Props = {
@@ -26,6 +27,7 @@ type Props = {
 /** What can be done with the selected photos. */
 const PhotoBar = ({ chosen, onClear, run, album }: Props) => {
   const session = useSession()
+  const trash = useTrash()
   const [open, setOpen] = useState<'album' | 'share' | null>(null)
   const ids = chosen.map(node => node.id)
   const favorite = chosen.length > 0 && chosen.every(node => node.starred)
@@ -49,7 +51,7 @@ const PhotoBar = ({ chosen, onClear, run, album }: Props) => {
           { label: favorite ? 'Unfavorite' : 'Favorite', run: () => run(session.actions.star(ids, !favorite)) },
           { label: 'Download', run: () => run(session.download.selection(ids)) },
           ...(album === undefined && single ? [{ label: 'Share', run: () => setOpen('share') }] : []),
-          { label: 'Move to trash', run: () => thenClear(session.actions.trash(ids)) },
+          { label: 'Move to trash', run: () => thenClear(trash(ids)) },
         ]}
       />
       {open === 'album' ? <AddToAlbumDialog ids={ids} onClose={() => setOpen(null)} onAdded={onClear} /> : null}

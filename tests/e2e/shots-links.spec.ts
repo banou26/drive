@@ -47,7 +47,10 @@ for (const theme of ['light', 'dark'] as const) {
         ['tea house.png', png(800, 800, [60, 110, 80])],
       ])
       await page.getByRole('region', { name: 'Uploads' }).getByRole('button', { name: 'Close' }).click()
-      await crumb(page, 'Files').click()
+      if (width === 390) {
+        await page.getByRole('button', { name: 'Parent folders' }).click()
+        await page.getByRole('menuitem', { name: 'Files', exact: true }).click()
+      } else await crumb(page, 'Files').click()
       await rowMenu(page, 'Kyoto trip', 'Share')
       await expect(linkDialog(page).getByRole('button', { name: 'Create link' })).toBeVisible()
       await shoot(page, `link-dialog-new-${tag}`)
@@ -99,6 +102,7 @@ for (const theme of ['light', 'dark'] as const) {
       if (width === 390) {
         const bar = page.getByRole('toolbar', { name: 'Selection' })
         await go(page, 'Files')
+        await row(page, 'Photos').dblclick()
         await grid(page).getByText('photo-00001.png', { exact: true }).click()
         await grid(page).getByText('photo-00002.png', { exact: true }).click({ modifiers: ['ControlOrMeta'] })
         await bar.getByRole('button', { name: 'Actions' }).click()

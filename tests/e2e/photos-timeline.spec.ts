@@ -73,7 +73,7 @@ test('a plain load is Drive', async ({ page }) => {
   expect(await page.locator('link[rel="manifest"]').getAttribute('href')).toBe('/drive.webmanifest')
   expect(await page.locator('link[rel="icon"]').getAttribute('href')).toBe('/drive.svg')
   const labels = await page.getByRole('navigation', { name: 'Sections' }).getByRole('link').allTextContents()
-  expect(labels.slice(0, 3)).toEqual(['Files', 'Photos', 'Albums'])
+  expect(labels.slice(0, 5)).toEqual(['Files', 'Recent', 'Starred', 'Photos', 'Albums'])
 })
 
 test('the keyboard moves through the grid, picks with Space, opens with Enter and clears with Escape', async ({ page }) => {

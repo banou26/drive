@@ -3,7 +3,7 @@ import type { BackendEntry } from '../../domain/types'
 
 import { showDirectoryPicker } from '@banou/ponyfill'
 import { css } from '@emotion/react'
-import { Ellipsis } from 'lucide-react'
+import { EllipsisVertical } from 'lucide-react'
 import { useState, useSyncExternalStore } from 'react'
 
 import { FKN_BACKEND } from '../../domain/types'
@@ -22,15 +22,16 @@ const rowStyle = css`
   display: flex;
   align-items: flex-start;
   gap: 8px;
-  padding: 12px 0;
+  padding: 18px 0;
   border-bottom: 1px solid var(--border);
 `
 
 const mainStyle = css`
   display: grid;
   flex: 1;
-  gap: 4px;
+  gap: 8px;
   min-width: 0;
+  overflow-wrap: anywhere;
   font-size: 14px;
 `
 
@@ -41,6 +42,7 @@ const nameStyle = css`
   column-gap: 8px;
 
   strong {
+    font-size: 16px;
     font-weight: 500;
   }
 
@@ -160,7 +162,7 @@ const StorageRow = ({ entry, status, onEdit, onStatus }: Props) => {
         ) : null}
         {note ? <div css={lineStyle} role="status">{note}</div> : null}
       </div>
-      <IconButton icon={Ellipsis} label="More" aria-haspopup="menu" onClick={event => setAnchor(event.currentTarget)} />
+      <IconButton icon={EllipsisVertical} label="More" aria-haspopup="menu" onClick={event => setAnchor(event.currentTarget)} />
       {anchor ? (
         <Menu anchor={anchor} label={lines.name} onClose={() => setAnchor(null)}>
           {primary ? null : <MenuItem onSelect={() => run(storage.setPrimary(id))}>Make default</MenuItem>}

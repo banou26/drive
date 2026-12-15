@@ -9,10 +9,10 @@ import { MenuClose } from './menu'
 const style = css`
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 12px;
   width: 100%;
-  height: 32px;
-  padding: 0 10px;
+  height: 36px;
+  padding: 0 12px;
   border: 0;
   border-radius: 6px;
   background: transparent;
@@ -20,6 +20,15 @@ const style = css`
   text-align: left;
   white-space: nowrap;
   cursor: pointer;
+
+  @media (pointer: coarse) {
+    height: 44px;
+  }
+
+  > svg {
+    flex: none;
+    color: var(--muted);
+  }
 
   &:hover, &:focus {
     background: var(--hover-wash);
@@ -43,6 +52,7 @@ const style = css`
 
 const markStyle = css`
   display: inline-flex;
+  flex: none;
   width: 16px;
 `
 

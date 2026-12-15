@@ -5,20 +5,20 @@ import { createPortal } from 'react-dom'
 import Rail from './rail'
 
 const style = css`
-  width: 232px;
+  width: 284px;
   max-width: calc(100vw - 48px);
   height: 100%;
   max-height: 100%;
   margin: 0;
   padding: 0;
   border: 0;
-  border-right: 1px solid var(--border);
+  border-radius: 0 20px 20px 0;
   background: var(--bg);
   color: var(--text);
   box-shadow: var(--shadow);
 
   &::backdrop {
-    background: color-mix(in srgb, var(--bg) 60%, transparent);
+    background: rgba(14, 22, 36, 0.38);
   }
 `
 

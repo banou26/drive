@@ -3,21 +3,37 @@ import type { Id } from '../../domain/types'
 import type { TreeRow } from './move-tree'
 
 import { css } from '@emotion/react'
-import { ChevronDown, ChevronRight, Folder } from 'lucide-react'
+import { ChevronDown, ChevronRight, Folder, FolderPlus } from 'lucide-react'
 import { useLayoutEffect, useMemo, useState } from 'react'
 
 import { parentOf } from '../../domain/tree'
-import { useLibrary, useSession } from '../context'
+import { useLibrary } from '../context'
 import Button from '../shared/button'
 import Dialog, { dialogActions, dialogError } from '../shared/dialog'
 import { applied, messageOf } from '../shared/message'
 import { useVirtual } from '../shared/use-virtual'
 import { pathTo, treeRows } from './move-tree'
+import NewFolderDialog from './new-folder-dialog'
+import { useMove } from './use-move'
 
-const OPTION_HEIGHT = 32
+const OPTION_HEIGHT = 40
+
+const createStyle = css`
+  && {
+    margin-right: auto;
+    padding-inline: 8px;
+    color: var(--accent);
+  }
+
+  svg { flex: none; }
+
+  @media (max-width: 375px) {
+    span { display: none; }
+  }
+`
 
 const scrollStyle = css`
-  max-height: 320px;
+  max-height: min(320px, 42dvh);
   overflow-y: auto;
   border: 1px solid var(--border);
   border-radius: 6px;
@@ -71,7 +87,7 @@ const optionStyle = css`
   align-items: center;
   gap: 8px;
   min-width: 0;
-  height: 28px;
+  height: 36px;
   padding: 0 8px;
   border-radius: 6px;
   font-size: 14px;
@@ -101,7 +117,7 @@ const optionStyle = css`
 const optionId = (row: TreeRow) => `move-${row.id ?? 'root'}`
 
 const MoveDialog = ({ ids, onClose }: { ids: readonly Id[], onClose: () => void }) => {
-  const { actions } = useSession()
+  const moveItems = useMove()
   const { view } = useLibrary()
   const parents = new Set(ids.map(id => parentOf(view, id)))
   const here = parents.size === 1 ? [...parents][0] : undefined
@@ -154,7 +170,7 @@ const MoveDialog = ({ ids, onClose }: { ids: readonly Id[], onClose: () => void 
   const move = async () => {
     if (target === undefined) return
     try {
-      await applied(actions.move(ids, target))
+      await applied(moveItems(ids, target))
       onClose()
     } catch (failure) {
       setError(messageOf(failure))
@@ -162,6 +178,13 @@ const MoveDialog = ({ ids, onClose }: { ids: readonly Id[], onClose: () => void 
   }
 
   const current = rows[cursor]
+  const [creating, setCreating] = useState(false)
+  const parent = target === undefined ? here ?? null : target
+  const created = (id: Id) => {
+    setExpanded(pathTo(view, parent))
+    setTarget(id)
+    setCursor(id)
+  }
 
   return (
     <Dialog title="Move to" onClose={onClose}>
@@ -211,9 +234,20 @@ const MoveDialog = ({ ids, onClose }: { ids: readonly Id[], onClose: () => void 
       </div>
       {error ? <p role="alert" css={dialogError}>{error}</p> : null}
       <div css={dialogActions}>
+        <Button
+          kind="quiet"
+          aria-label="New folder"
+          title={`New folder in ${parent ? view.nodes.get(parent)?.name : 'Files'}`}
+          css={createStyle}
+          onClick={() => setCreating(true)}
+        >
+          <FolderPlus size={19} aria-hidden />
+          <span>New folder</span>
+        </Button>
         <Button onClick={onClose}>Cancel</Button>
         <Button kind="primary" disabled={target === undefined} onClick={() => void move()}>Move</Button>
       </div>
+      {creating ? <NewFolderDialog parentId={parent} onCreated={created} onClose={() => setCreating(false)} /> : null}
     </Dialog>
   )
 }

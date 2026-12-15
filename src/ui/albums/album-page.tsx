@@ -6,9 +6,10 @@ import { useMemo, useState } from 'react'
 import { Link } from 'wouter'
 
 import { albumItems } from '../../domain/photos'
-import { useLibrary, useSession } from '../context'
+import { useLibrary } from '../context'
 import { toolbarStyle } from '../files/toolbar'
 import { useSelection } from '../files/use-selection'
+import { useTrash } from '../files/use-trash'
 import { aspectOf } from '../photos/layout'
 import PhotoBar, { barStyle } from '../photos/photo-bar'
 import PhotoGrid from '../photos/photo-grid'
@@ -58,7 +59,7 @@ const titleStyle = css`
 
 const AlbumPage = ({ album }: { album: Album }) => {
   const [sharing, setSharing] = useState(false)
-  const session = useSession()
+  const trash = useTrash()
   const { view } = useLibrary()
   const viewer = useViewer()
   const nodes = useMemo(() => albumItems(view, album.id).filter(node => view.contents.has(node.contentId)), [view, album.id])
@@ -107,7 +108,7 @@ const AlbumPage = ({ album }: { album: Album }) => {
         }}
         onDelete={() => {
           clear()
-          run(session.actions.trash(chosen.map(node => node.id)))
+          run(trash(chosen.map(node => node.id)))
         }}
         empty="This album is empty"
       />

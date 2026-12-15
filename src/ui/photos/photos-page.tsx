@@ -11,6 +11,7 @@ import FilterLinks from '../files/filter'
 import { dropped, pickFiles } from '../files/pick'
 import { toolbarStyle } from '../files/toolbar'
 import { useSelection } from '../files/use-selection'
+import { useTrash } from '../files/use-trash'
 import Button from '../shared/button'
 import { messageOf } from '../shared/message'
 import { useViewer } from '../viewer/use-viewer'
@@ -38,6 +39,7 @@ const FILTERS: FilterLink[] = [
 /** Every photo and video under root `Photos`, newest first, by the day it was taken. */
 const PhotosPage = () => {
   const session = useSession()
+  const trash = useTrash()
   const { view } = useLibrary()
   const viewer = useViewer()
   const params = new URLSearchParams(useSearch())
@@ -74,6 +76,7 @@ const PhotosPage = () => {
     <>
       {chosen.length > 0 ? <PhotoBar chosen={chosen} onClear={clear} run={run} /> : (
         <div css={[toolbarStyle, barStyle]}>
+          <h1 css={{ margin: 0, fontSize: 22, fontWeight: 500 }}>Photos</h1>
           <FilterLinks current={query !== '' ? null : favorites ? 'favorites' : 'all'} links={FILTERS} />
         </div>
       )}
@@ -92,7 +95,7 @@ const PhotosPage = () => {
         }}
         onDelete={() => {
           clear()
-          run(session.actions.trash(chosen.map(node => node.id)))
+          run(trash(chosen.map(node => node.id)))
         }}
         onDrop={transfer => upload(dropped(transfer))}
         empty={query !== '' || favorites ? 'Nothing found' : (

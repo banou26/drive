@@ -22,7 +22,7 @@ import { stopFailure, stopSharing } from './stopping'
 
 const titleStyle = css`
   margin: 0;
-  font-size: 14px;
+  font-size: 22px;
   font-weight: 500;
 `
 

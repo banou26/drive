@@ -12,12 +12,22 @@ export const MenuClose = createContext<() => void>(() => {})
 const style = css`
   position: fixed;
   z-index: 20;
-  min-width: 180px;
-  padding: 4px;
+  min-width: min(208px, calc(100vw - 16px));
+  max-width: calc(100vw - 16px);
+  max-height: calc(100dvh - 16px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 6px;
   border: 1px solid var(--border);
-  border-radius: 8px;
+  border-radius: 12px;
   background: var(--elevated);
   box-shadow: var(--shadow);
+
+  hr {
+    border: 0;
+    border-top: 1px solid var(--border);
+    margin: 5px 6px;
+  }
 `
 
 const GAP = 4
@@ -32,7 +42,8 @@ const place = (anchor: Anchor, width: number, height: number) => {
   return { left: Math.max(EDGE, Math.min(left, innerWidth - width - EDGE)), top: Math.max(EDGE, top) }
 }
 
-const itemsOf = (menu: HTMLElement | null) => [...(menu?.querySelectorAll<HTMLElement>(':scope > [role^="menuitem"]') ?? [])]
+const itemsOf = (menu: HTMLElement | null) => [...(menu?.querySelectorAll<HTMLElement>('[role^="menuitem"]:not(:disabled)') ?? [])]
+  .filter(item => item.closest('[role="menu"]') === menu)
 
 type Props = { anchor: Anchor, label: string, onClose: () => void, children: ReactNode }
 
@@ -64,9 +75,18 @@ const Menu = ({ anchor, label, onClose, children }: Props) => {
     if (placed) itemsOf(ref.current)[0]?.focus()
   }, [placed])
 
-  useEffect(() => {
+  // A menu can open a dialog in the same click. Stop listening before the dialog can receive Escape.
+  useLayoutEffect(() => {
+    const trigger = anchor instanceof HTMLElement && anchor.matches('[aria-haspopup="menu"]') ? anchor : null
+    const toggle = (event: Event) => {
+      event.preventDefault()
+      event.stopPropagation()
+      latest.current()
+    }
     const outside = (event: PointerEvent) => {
-      if (!ref.current?.contains(event.target as Node)) latest.current()
+      const target = event.target as Node
+      if (trigger?.contains(target)) return
+      if (!ref.current?.contains(target)) latest.current()
     }
     const escape = (event: globalThis.KeyboardEvent) => {
       if (event.key !== 'Escape') return
@@ -75,15 +95,17 @@ const Menu = ({ anchor, label, onClose, children }: Props) => {
       latest.current()
     }
     const away = () => latest.current()
+    trigger?.addEventListener('click', toggle, true)
     document.addEventListener('pointerdown', outside, true)
     document.addEventListener('keydown', escape)
     window.addEventListener('resize', away)
     return () => {
+      trigger?.removeEventListener('click', toggle, true)
       document.removeEventListener('pointerdown', outside, true)
       document.removeEventListener('keydown', escape)
       window.removeEventListener('resize', away)
     }
-  }, [])
+  }, [anchor])
 
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
     const items = itemsOf(ref.current)

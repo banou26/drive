@@ -22,7 +22,8 @@ test('locked storage shows Unlock, which opens the files', async ({ page }) => {
 
 test('a sync that fails after the files were shown keeps them on screen with one line', async ({ page }) => {
   await shell(page)
-  await page.getByRole('button', { name: 'New folder' }).click()
+  await page.getByRole('button', { name: 'New', exact: true }).click()
+  await page.getByRole('menuitem', { name: 'New folder' }).click()
   await page.getByRole('textbox').fill('Kept')
   await page.getByRole('button', { name: 'Create' }).click()
   await expect(grid(page).getByText('Kept')).toBeVisible()
@@ -66,6 +67,6 @@ test('a plain load names the product Drive', async ({ page }) => {
   await boot(page)
   const rail = page.getByRole('navigation', { name: 'Sections' })
   await expect(rail.getByText('Drive', { exact: true })).toBeVisible()
-  await expect(rail.getByRole('link')).toHaveText(['Files', 'Photos', 'Albums', 'Shared', 'Trash', 'Storage', /of/, 'Privacy'])
+  await expect(rail.getByRole('link')).toHaveText(['Files', 'Recent', 'Starred', 'Photos', 'Albums', 'Shared', 'Trash', 'Storage', /of/, 'Privacy'])
   await expect(page).toHaveTitle('Files - Drive')
 })

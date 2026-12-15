@@ -3,7 +3,10 @@ import type { Anchor } from '../shared/menu'
 import type { Row } from './listing'
 
 import { css } from '@emotion/react'
-import { Check, ChevronRight, Loader2 } from 'lucide-react'
+import {
+  Check, ChevronRight, Download, FolderInput, FolderOpen, HardDrive, Info, Link2, Loader2,
+  Pencil, Send, Share2, SquareArrowOutUpRight, Star, StarOff, Trash2,
+} from 'lucide-react'
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 
 import { adoptedNodeOf } from '../../domain/crawl'
@@ -11,16 +14,22 @@ import { allProviders, contentProviders } from '../../domain/providers'
 import { exposure } from '../../domain/share-manifest'
 import { FKN_BACKEND, isFile } from '../../domain/types'
 import { useLibrary, useProviderUpdates, useReconcileActive, useSession } from '../context'
+import { useFeedback } from '../shared/feedback'
 import Menu from '../shared/menu'
 import MenuItem from '../shared/menu-item'
 import { messageOf } from '../shared/message'
+import { linkState } from '../sharing/links'
+import { linkOf } from '../sharing/share-link'
+import { sendToSocial } from '../sharing/social-share'
 import { spinStyle } from './list-style'
 
 export type RowCommands = {
   open: (row: Row) => void
   download: (rows: readonly Row[]) => void
   rename: (row: Row) => void
-  share: (row: Row) => void
+  share: (row: Row, social?: boolean) => void
+  locate: (row: Row) => void
+  details: (row: Row) => void
   move: (rows: readonly Row[]) => void
   star: (rows: readonly Row[], starred: boolean) => void
   trash: (rows: readonly Row[]) => void
@@ -29,11 +38,16 @@ export type RowCommands = {
 const subTriggerStyle = css`
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  gap: 8px;
+  gap: 12px;
+
+  > svg:last-child { margin-left: auto; }
   width: 100%;
-  height: 32px;
-  padding: 0 10px;
+  height: 36px;
+  padding: 0 12px;
+
+  @media (pointer: coarse) {
+    height: 44px;
+  }
   border: 0;
   border-radius: 6px;
   background: transparent;
@@ -57,7 +71,9 @@ const submenuStyle = css`
   position: fixed;
   z-index: 21;
   min-width: 220px;
-  max-width: 300px;
+  max-width: min(300px, calc(100vw - 16px));
+  max-height: calc(100dvh - 16px);
+  overflow-y: auto;
   padding: 4px;
   border: 1px solid var(--border);
   border-radius: 8px;
@@ -70,8 +86,12 @@ const checkRowStyle = css`
   align-items: center;
   gap: 8px;
   width: 100%;
-  height: 32px;
-  padding: 0 10px;
+  height: 36px;
+  padding: 0 12px;
+
+  @media (pointer: coarse) {
+    height: 44px;
+  }
   border: 0;
   border-radius: 6px;
   background: transparent;
@@ -278,10 +298,11 @@ const ProviderChecklist = ({
   )
 }
 
-type Props = { row: Row, anchor: Anchor, commands: RowCommands, onError?: (text: string) => void, onClose: () => void }
+type Props = { row: Row, anchor: Anchor, commands: RowCommands, current?: boolean, onError?: (text: string) => void, onClose: () => void }
 
-const RowMenu = ({ row, anchor, commands, onError, onClose }: Props) => {
+const RowMenu = ({ row, anchor, commands, current, onError, onClose }: Props) => {
   const session = useSession()
+  const notify = useFeedback()
   const { view } = useLibrary()
   const providerUpdates = useProviderUpdates()
   const reconcileActive = useReconcileActive()
@@ -298,7 +319,23 @@ const RowMenu = ({ row, anchor, commands, onError, onClose }: Props) => {
   }, [])
 
   const crawled = row.crawled
-  const showProviders = crawled ? !crawled.folder : isFile(row.node)
+  const showProviders = view.backends.size > 0 && (crawled ? !crawled.folder : isFile(row.node))
+  const folderLink = !crawled && !isFile(row.node) ? linkState(view, 'folder', row.node.id) : null
+  const link = folderLink && 'live' in folderLink ? session.shares.url(folderLink.live) : linkOf(view, row.node.id)
+  const send = () => {
+    if (!link) return commands.share(row, true)
+    sendToSocial(link, row.node.name, outcome => {
+      if (outcome.error) notify({ text: outcome.error, error: true })
+      else if (outcome.sent) notify({ text: 'Sent to Social' })
+    }, session.shares.social)
+  }
+  const copy = () => {
+    if (!link || !navigator.clipboard) return commands.share(row)
+    void navigator.clipboard.writeText(link).then(
+      () => notify({ text: 'Link copied' }),
+      () => commands.share(row),
+    )
+  }
   const activeFileId = !crawled && isFile(row.node)
     ? row.node.id
     : crawled && !crawled.folder
@@ -343,8 +380,25 @@ const RowMenu = ({ row, anchor, commands, onError, onClose }: Props) => {
 
   return (
     <Menu anchor={anchor} label={row.node.name} onClose={onClose}>
-      <MenuItem onSelect={() => commands.open(row)}>Open</MenuItem>
-      {!crawled?.folder ? <MenuItem onSelect={() => commands.download([row])}>Download</MenuItem> : null}
+      {current ? null : <MenuItem onSelect={() => commands.open(row)}><SquareArrowOutUpRight size={17} aria-hidden />Open</MenuItem>}
+      {!crawled?.folder ? <MenuItem onSelect={() => commands.download([row])}><Download size={17} aria-hidden />Download</MenuItem> : null}
+      {!crawled ? (
+        <>
+          <MenuItem onSelect={() => commands.rename(row)}><Pencil size={17} aria-hidden />Rename</MenuItem>
+          <hr />
+          <MenuItem onSelect={() => commands.share(row)}><Share2 size={17} aria-hidden />Share</MenuItem>
+          {link ? <MenuItem onSelect={copy}><Link2 size={17} aria-hidden />Copy link</MenuItem> : null}
+          {!folderLink || 'live' in folderLink ? (
+            <MenuItem onSelect={send}><Send size={17} aria-hidden />Send to Social</MenuItem>
+          ) : null}
+          <hr />
+          <MenuItem onSelect={() => commands.move([row])}><FolderInput size={17} aria-hidden />Move</MenuItem>
+          <MenuItem onSelect={() => commands.star([row], !row.node.starred)}>
+            {row.node.starred ? <StarOff size={17} aria-hidden /> : <Star size={17} aria-hidden />}
+            {row.node.starred ? 'Unstar' : 'Star'}
+          </MenuItem>
+        </>
+      ) : null}
       {showProviders ? (
         <button
           ref={triggerRef}
@@ -364,17 +418,17 @@ const RowMenu = ({ row, anchor, commands, onError, onClose }: Props) => {
             }
           }}
         >
+          <HardDrive size={17} aria-hidden />
           <span>Providers</span>
           <ChevronRight size={14} aria-hidden />
         </button>
       ) : null}
+      <MenuItem onSelect={() => commands.locate(row)}><FolderOpen size={17} aria-hidden />Show in folder</MenuItem>
+      {current ? null : <MenuItem onSelect={() => commands.details(row)}><Info size={17} aria-hidden />Details</MenuItem>}
       {!crawled ? (
         <>
-          <MenuItem onSelect={() => commands.share(row)}>Share</MenuItem>
-          <MenuItem onSelect={() => commands.rename(row)}>Rename</MenuItem>
-          <MenuItem onSelect={() => commands.move([row])}>Move</MenuItem>
-          <MenuItem onSelect={() => commands.star([row], !row.node.starred)}>{row.node.starred ? 'Unstar' : 'Star'}</MenuItem>
-          <MenuItem onSelect={() => commands.trash([row])}>Move to trash</MenuItem>
+          <hr />
+          <MenuItem onSelect={() => commands.trash([row])}><Trash2 size={17} aria-hidden />Move to trash</MenuItem>
         </>
       ) : null}
       {showProviders && providersMenu ? (

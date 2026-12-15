@@ -4,6 +4,8 @@ import { Link } from 'wouter'
 
 import { site, SITE_NAME } from '../../site'
 import Button from '../shared/button'
+import FolderArt from '../shared/folder-art'
+import { COVER } from '../theme'
 
 const style = css`
   display: flex;
@@ -12,20 +14,30 @@ const style = css`
   justify-content: center;
   gap: 16px;
   max-width: 360px;
+  text-align: center;
   min-height: 100%;
   margin: 0 auto;
-  padding: 24px 16px;
-  text-align: center;
+  padding: max(24px, ${COVER}) 16px 24px;
+
+  > button {
+    height: 44px;
+    min-width: 164px;
+    padding-inline: 24px;
+    border-radius: 24px;
+    font-size: 15px;
+  }
 
   h1 {
     margin: 0;
-    font-size: 22px;
-    font-weight: 600;
+    font-size: 32px;
+    font-weight: 500;
+    letter-spacing: -0.8px;
   }
 
   p {
     margin: 0;
     font-size: 15px;
+    color: var(--muted);
   }
 `
 
@@ -66,7 +78,12 @@ const StatusScreen = ({ title, line, action, privacy, delayed }: Props) => {
   if (!shown) return null
   return (
     <main css={style}>
-      {title ? <h1>{title}</h1> : null}
+      {title ? (
+        <>
+          <FolderArt width={204} />
+          <h1>{title}</h1>
+        </>
+      ) : <img src={`/${site}.svg`} width={42} height={42} alt="" />}
       {line ? <p>{line}</p> : null}
       {action ? <Button kind="primary" onClick={() => void action.run()}>{action.label}</Button> : null}
       {privacy ? <Link href="/privacy" css={linkStyle}>Privacy</Link> : null}

@@ -1,44 +1,45 @@
 import { css } from '@emotion/react'
-import { ArrowUpFromLine, FolderPlus, Menu as MenuIcon } from 'lucide-react'
-import { useLocation } from 'wouter'
+import { ArrowUpFromLine, Menu as MenuIcon } from 'lucide-react'
 
-import { inPhotos } from '../photos/in-photos'
 import Button from '../shared/button'
 import IconButton from '../shared/icon-button'
 import { COVER } from '../theme'
 import AccountMenu from './account-menu'
 import SearchField from './search-field'
-import { hideNarrow, NARROW, showNarrow } from './top-bar-style'
+import Shortcuts from './shortcuts'
+import { NARROW, showNarrow } from './top-bar-style'
 import UploadMenu from './upload-menu'
 
 const style = css`
   display: flex;
   flex: none;
   align-items: center;
-  gap: 8px;
+  gap: 12px;
   height: calc(56px + ${COVER});
-  padding: ${COVER} 16px 0;
-  border-bottom: 1px solid var(--border);
+  margin: 6px 0;
+  padding: ${COVER} 8px 0 0;
 
   ${NARROW} {
-    gap: 4px;
-    padding-inline: 8px;
+    gap: 6px;
+    margin: 4px 0;
+    padding-inline: 6px 10px;
   }
 `
 
 const actionsStyle = css`
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 10px;
   margin-left: auto;
+  font-variant-numeric: tabular-nums;
 
   ${NARROW} {
-    gap: 4px;
-  }
-`
+    gap: 6px;
 
-const countStyle = css`
-  font-variant-numeric: tabular-nums;
+    button[aria-label^='Uploads'] {
+      padding: 0 3px;
+    }
+  }
 `
 
 type Props = {
@@ -49,32 +50,24 @@ type Props = {
   unfinished: number | null
 }
 
-const TopBar = ({ onMenu, onNewFolder, onUploads, unfinished }: Props) => {
-  const [location] = useLocation()
-  return (
+const TopBar = ({ onMenu, onNewFolder, onUploads, unfinished }: Props) => (
   <header css={style}>
     <span css={showNarrow}>
-      <IconButton icon={MenuIcon} label="Menu" onClick={onMenu} />
+      <IconButton icon={MenuIcon} size={21} label="Menu" onClick={onMenu} />
     </span>
     <SearchField />
     <div css={actionsStyle}>
-      <UploadMenu />
-      {inPhotos(location) ? null : (
-        <Button aria-label="New folder" onClick={onNewFolder}>
-          <FolderPlus size={16} aria-hidden />
-          <span css={hideNarrow}>New folder</span>
-        </Button>
-      )}
       {unfinished === null ? null : (
-        <Button kind="quiet" aria-label={unfinished > 0 ? `Uploads, ${unfinished} unfinished` : 'Uploads'} onClick={onUploads}>
-          <ArrowUpFromLine size={16} aria-hidden />
-          {unfinished > 0 ? <span css={countStyle}>{unfinished}</span> : null}
+        <Button kind="quiet" title="Uploads" aria-label={unfinished > 0 ? `Uploads, ${unfinished} unfinished` : 'Uploads'} onClick={onUploads}>
+          <ArrowUpFromLine size={18} aria-hidden />
+          {unfinished > 0 ? <span>{unfinished}</span> : null}
         </Button>
       )}
+      <span css={showNarrow}><UploadMenu onNewFolder={onNewFolder} /></span>
+      <Shortcuts />
       <AccountMenu />
     </div>
   </header>
-  )
-}
+)
 
 export default TopBar

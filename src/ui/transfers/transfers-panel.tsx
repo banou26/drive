@@ -9,16 +9,13 @@ import { useVirtual } from '../shared/use-virtual'
 import TransferRow, { JOB_HEIGHT } from './transfer-row'
 
 const style = css`
-  position: fixed;
-  right: 16px;
-  bottom: 16px;
-  z-index: 10;
+  margin-left: auto;
   display: flex;
   flex-direction: column;
   width: min(360px, calc(100vw - 32px));
-  max-height: 50vh;
+  max-height: 50dvh;
   border: 1px solid var(--border);
-  border-radius: 8px;
+  border-radius: 16px;
   background: var(--elevated);
   box-shadow: var(--shadow);
 `

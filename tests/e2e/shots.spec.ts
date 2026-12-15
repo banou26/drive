@@ -24,6 +24,7 @@ for (const theme of ['light', 'dark'] as const) {
       await page.setViewportSize({ width, height })
       await page.emulateMedia({ colorScheme: theme })
       await shell(page)
+      await shoot(page, `empty-${tag}`)
       for (const name of ['Documents', 'Photos 2026', 'Taxes']) await newFolder(page, name)
       const files = [
         diskFile('Quarterly report.pdf', Buffer.alloc(2_400_000, 1)),
@@ -39,6 +40,17 @@ for (const theme of ['light', 'dark'] as const) {
       await rowMenu(page, 'budget-2026.xlsx', 'Star')
       await page.getByRole('region', { name: 'Uploads' }).getByRole('button', { name: 'Close' }).click()
 
+      await page.getByRole('button', { name: 'Clear selection' }).click()
+      await page.mouse.move(0, 0)
+      await shoot(page, `files-${tag}`)
+      await page.getByRole('button', { name: 'Grid view' }).click()
+      await shoot(page, `cards-${tag}`)
+      await page.getByRole('button', { name: 'List view' }).click()
+      await row(page, 'Quarterly report.pdf').click()
+      await page.getByRole('button', { name: 'Details', exact: true }).click()
+      await shoot(page, `details-${tag}`)
+      if (width === 390) await page.keyboard.press('Escape')
+      else await page.getByRole('button', { name: 'Close details' }).click()
       await row(page, 'Photos 2026').click()
       await row(page, 'notes.txt').click({ modifiers: ['ControlOrMeta'] })
       await shoot(page, `files-selection-${tag}`)

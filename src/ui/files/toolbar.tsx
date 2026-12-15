@@ -7,8 +7,13 @@ export const toolbarStyle = css`
   flex: none;
   align-items: center;
   gap: 8px;
-  height: 52px;
-  padding: 0 16px;
+  height: 60px;
+  padding: 4px 20px 0;
+
+  @media (max-width: 719px) {
+    gap: 4px;
+    padding-inline: 12px;
+  }
 `
 
 /** The row above a list: where it is on the left, and the list's own controls on the right. */

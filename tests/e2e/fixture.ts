@@ -129,8 +129,8 @@ export const diskFile = (name: string, content: string | Buffer, mtime = new Dat
 
 export const upload = async (page: Page, paths: string[]) => {
   const chooser = page.waitForEvent('filechooser', { timeout: 10_000 })
-  await page.getByRole('button', { name: 'Upload', exact: true }).click()
-  await page.getByRole('menuitem', { name: 'Files' }).click()
+  await page.getByRole('button', { name: /^(New|Upload)$/ }).click()
+  await page.getByRole('menuitem', { name: 'File upload' }).click()
   await (await chooser).setFiles(paths, { timeout: 10_000 })
 }
 
@@ -142,7 +142,8 @@ export const row = (page: Page, name: string) =>
 export const uploadRow = (page: Page, name: string) => page.getByRole('region', { name: 'Uploads' }).getByRole('listitem', { name })
 
 export const newFolder = async (page: Page, name: string) => {
-  await page.getByRole('button', { name: 'New folder' }).click()
+  await page.getByRole('button', { name: 'New', exact: true }).click()
+  await page.getByRole('menuitem', { name: 'New folder' }).click()
   const dialog = page.getByRole('dialog', { name: 'New folder' })
   await dialog.getByRole('textbox', { name: 'Name' }).fill(name)
   await dialog.getByRole('button', { name: 'Create' }).click()

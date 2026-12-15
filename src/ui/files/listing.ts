@@ -19,6 +19,7 @@ export type Row = {
   date: number
   size: number | null
   link?: Share
+  media?: 'image' | 'video'
   providers?: readonly ProviderInfo[]
   crawled?: CrawledRow
 }
@@ -43,11 +44,15 @@ export const compareRows = (sort: Sort) => (a: Row, b: Row): number => {
   return keyOf(sort, a, b) * (sort.dir === 'asc' ? 1 : -1) || byName(a, b)
 }
 
-const rowOf = (view: LibraryView, node: Node, date?: number): Row => ({
-  node,
-  date: date ?? (isFile(node) ? node.modifiedAt : node.createdAt),
-  size: isFile(node) ? view.contents.get(node.contentId)?.size ?? null : null,
-})
+const rowOf = (view: LibraryView, node: Node, date?: number): Row => {
+  const content = isFile(node) ? view.contents.get(node.contentId) : undefined
+  return {
+    node,
+    date: date ?? (isFile(node) ? node.modifiedAt : node.createdAt),
+    size: content?.size ?? null,
+    media: content?.media?.kind,
+  }
+}
 
 const memo = new WeakMap<LibraryView, Map<string, unknown>>()
 

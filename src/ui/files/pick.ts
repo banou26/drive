@@ -70,8 +70,9 @@ export const dropped = (transfer: DataTransfer): Promise<Picked[]> => {
     return async (): Promise<Picked[]> => {
       const native = await handle
       if (native) return walkHandle(native, [])
-      if (entry) return walkEntry(entry, [])
-      return file ? [{ file, path: [] }] : []
+      // An in-memory File need not have a readable filesystem path. Only folders need a walk.
+      if (file && !entry?.isDirectory) return [{ file, path: [] }]
+      return entry ? walkEntry(entry, []) : []
     }
   })
   return Promise.all(reads.map(read => read())).then(lists => lists.flat())

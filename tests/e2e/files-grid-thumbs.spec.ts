@@ -1,5 +1,5 @@
-// In grid view a file whose content has a thumbnail shows it in place of its icon. The grid draws every row, so a
-// picture far below the view must load only once the grid scrolls near it.
+// In grid view a file whose content has a thumbnail shows it in place of its icon. The grid draws only
+// nearby rows and releases a picture when it scrolls out of that window.
 import type { Page } from '@playwright/test'
 
 import { diskFile, expect, fake, shell, test, upload, uploadRow } from './fixture'
@@ -47,11 +47,16 @@ test('a picture loads a little before the grid scrolls to it, and one far behind
   expect(ahead).not.toBeNull()
   await expect.poll(() => pictureWidth(page, ahead ?? ''), { timeout: 20_000 }).toBeGreaterThan(0)
   const last = card(page, 'photo-00120.png')
-  await expect(last).toBeAttached()
-  await expect(last.locator('img')).toHaveCount(0)
+  await expect(last).toHaveCount(0)
 
-  await last.scrollIntoViewIfNeeded()
+  await page.getByRole('grid').evaluate(grid => {
+    grid.scrollTop = grid.scrollHeight
+  })
   await expect.poll(() => pictureWidth(page, 'photo-00120.png'), { timeout: 20_000 }).toBeGreaterThan(0)
   await expect(card(page, 'photo-00001.png').locator('img')).toHaveCount(0, { timeout: 20_000 })
-  await expect(card(page, 'photo-00001.png').locator('svg.lucide-file-image')).toBeAttached()
+  await expect(card(page, 'photo-00001.png')).toHaveCount(0)
+  await page.getByRole('grid').evaluate(grid => {
+    grid.scrollTop = 0
+  })
+  await expect.poll(() => pictureWidth(page, 'photo-00001.png'), { timeout: 20_000 }).toBeGreaterThan(0)
 })

@@ -108,7 +108,8 @@ test('virtualized list view keeps off-screen top rows selected when scrolling mi
   await page.mouse.move(dragX, b2.y + b2.height - 4, { steps: 5 })
   await expect(row(page, 'file-00002.txt')).toHaveAttribute('aria-selected', 'true')
 
-  await page.mouse.wheel(0, 1200)
+  // Keep the release row clear of the edge auto-scroll zone at any row height.
+  await page.mouse.wheel(0, 30 * b2.height)
   await expect.poll(() => grid(page).evaluate(element => element.scrollTop)).toBeGreaterThan(800)
   await expect(row(page, 'file-00035.txt')).toBeVisible()
   const b35 = await boxOf(row(page, 'file-00035.txt'))
@@ -194,9 +195,10 @@ test('upward drag keeps scroll position, sets active to topmost hit, and Escape 
   await fake(page, 'seed', 60)
   await shell(page)
 
-  await grid(page).evaluate(element => {
-    element.scrollTop = 1000
-  })
+  const rowHeight = (await boxOf(row(page, 'file-00001.txt'))).height
+  await grid(page).evaluate((element, height) => {
+    element.scrollTop = 29 * height
+  }, rowHeight)
   await expect.poll(() => grid(page).evaluate(element => element.scrollTop)).toBeGreaterThanOrEqual(800)
   await expect(row(page, 'file-00035.txt')).toBeVisible()
 
@@ -208,8 +210,8 @@ test('upward drag keeps scroll position, sets active to topmost hit, and Escape 
   await page.mouse.move(dragX, b35.y - 8, { steps: 4 })
   await expect(grid(page).locator('[data-marquee]')).toBeVisible()
 
-  await page.mouse.wheel(0, -600)
-  await expect.poll(() => grid(page).evaluate(element => element.scrollTop)).toBeLessThanOrEqual(500)
+  await page.mouse.wheel(0, -15 * rowHeight)
+  await expect.poll(() => grid(page).evaluate(element => element.scrollTop)).toBeLessThanOrEqual(15 * rowHeight)
   await expect(row(page, 'file-00020.txt')).toBeVisible()
   await expect(row(page, 'file-00035.txt')).toHaveCount(0)
 

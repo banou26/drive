@@ -4,7 +4,7 @@ const track = css`
   height: 4px;
   overflow: hidden;
   border-radius: 2px;
-  background: var(--control);
+  background: var(--border-strong);
 `
 
 const fill = css`

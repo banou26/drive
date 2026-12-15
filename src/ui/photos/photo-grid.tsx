@@ -5,11 +5,12 @@ import type { GridItem } from './tile'
 import type { ThumbSource } from './use-thumb'
 
 import { css } from '@emotion/react'
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 
 import { dropStyle } from '../files/list-style'
 import { carriesFiles } from '../files/pick'
 import { emptySelection } from '../files/selection'
+import { useViewport } from '../shared/use-virtual'
 import DayHeader from './day-header'
 import { itemAbove, layout, rowOfItem, rowsIn } from './layout'
 import Scrubber from './scrubber'
@@ -68,8 +69,7 @@ type Props = {
 
 /** Justified rows of photos under day headers, drawn only near the viewport, as one focusable grid. */
 const PhotoGrid = ({ label, items, groups, thumbs, selection = emptySelection, dispatch, onOpen, onDelete, onDrop, scrubber, empty }: Props) => {
-  const ref = useRef<HTMLDivElement>(null)
-  const [frame, setFrame] = useState({ top: 0, height: 0, width: 0 })
+  const { ref, frame } = useViewport()
   const [cursor, setCursor] = useState<number | null>(null)
   const [dropping, setDropping] = useState(false)
   const { rows, height } = useMemo(() => layout(groups, frame.width), [groups, frame.width])
@@ -87,20 +87,6 @@ const PhotoGrid = ({ label, items, groups, thumbs, selection = emptySelection, d
   const selecting = selection.selected.size > 0
   const active = cursor !== null && cursor < items.length ? cursor : null
 
-  useLayoutEffect(() => {
-    const element = ref.current
-    if (!element) return
-    const update = () => setFrame({ top: element.scrollTop, height: element.clientHeight, width: element.clientWidth })
-    update()
-    element.addEventListener('scroll', update, { passive: true })
-    const observer = new ResizeObserver(update)
-    observer.observe(element)
-    return () => {
-      element.removeEventListener('scroll', update)
-      observer.disconnect()
-    }
-  }, [])
-
   const shownRows = useRef(rows)
   useEffect(() => {
     shownRows.current = rows
@@ -113,7 +99,7 @@ const PhotoGrid = ({ label, items, groups, thumbs, selection = emptySelection, d
     if (!element || !row) return
     if (row.top < element.scrollTop) element.scrollTop = row.top
     else if (row.top + row.height > element.scrollTop + element.clientHeight) element.scrollTop = row.top + row.height - element.clientHeight
-  }, [active])
+  }, [active, ref])
 
   const latest = useRef({ ids, selecting, dispatch, onOpen })
   useEffect(() => {
@@ -131,7 +117,7 @@ const PhotoGrid = ({ label, items, groups, thumbs, selection = emptySelection, d
     else if (how === 'range') send({ type: 'extend', id, ids: shown })
     else if (how === 'toggle' || on) send({ type: 'toggle', id })
     else open(index)
-  }, [])
+  }, [ref])
 
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
     const { key } = event

@@ -6,6 +6,7 @@ import NewFolderDialog from '../files/new-folder-dialog'
 import { useOpenFolder } from '../files/use-open-folder'
 import Routes from '../routes'
 import Button from '../shared/button'
+import Feedback from '../shared/feedback'
 import TransfersPanel from '../transfers/transfers-panel'
 import Viewer from '../viewer/viewer'
 import Drawer from './drawer'
@@ -15,7 +16,7 @@ import { NARROW } from './top-bar-style'
 
 const style = css`
   display: grid;
-  grid-template-columns: 232px minmax(0, 1fr);
+  grid-template-columns: clamp(212px, 18vw, 264px) minmax(0, 1fr);
   height: 100%;
 
   ${NARROW} {
@@ -25,7 +26,6 @@ const style = css`
 
 const railStyle = css`
   min-height: 0;
-  border-right: 1px solid var(--border);
 
   ${NARROW} {
     display: none;
@@ -37,7 +37,11 @@ const mainStyle = css`
   flex-direction: column;
   min-width: 0;
   min-height: 0;
-  background: var(--surface);
+  padding: 0 16px 16px 0;
+
+  ${NARROW} {
+    padding: 0;
+  }
 `
 
 const problemStyle = css`
@@ -61,6 +65,13 @@ const contentStyle = css`
   flex: 1;
   flex-direction: column;
   min-height: 0;
+  overflow: clip;
+  border-radius: 18px;
+  background: var(--surface);
+
+  ${NARROW} {
+    border-radius: 16px 16px 0 0;
+  }
 `
 
 const FINISHED: ReadonlySet<string> = new Set(['done', 'cancelled'])
@@ -91,32 +102,33 @@ const Shell = () => {
   }, [jobs.length])
 
   return (
-    <div css={style}>
-      <aside css={railStyle}>
-        <Rail />
-      </aside>
-      <div css={mainStyle}>
-        <TopBar
-          onMenu={() => setDrawer(true)}
-          onNewFolder={() => setNewFolder(true)}
-          onUploads={() => setPanel(!panel)}
-          unfinished={jobs.length === 0 ? null : jobs.filter(job => !FINISHED.has(job.phase)).length}
-        />
-        {line === null ? null : (
-          <div role="status" css={[problemStyle, line.full && fullStyle]}>
-            <span>{line.text}</span>
-            {line.action ? <Button kind="quiet" onClick={() => void line.action?.run().catch(() => {})}>{line.action.label}</Button> : null}
-          </div>
-        )}
-        <main css={contentStyle}>
-          <Routes />
-        </main>
+    <Feedback transfers={panel && jobs.length > 0 ? <TransfersPanel onHide={() => setPanel(false)} /> : null}>
+      <div css={style}>
+        <aside css={railStyle}>
+          <Rail onNewFolder={() => setNewFolder(true)} />
+        </aside>
+        <div css={mainStyle}>
+          <TopBar
+            onMenu={() => setDrawer(true)}
+            onNewFolder={() => setNewFolder(true)}
+            onUploads={() => setPanel(!panel)}
+            unfinished={jobs.length === 0 ? null : jobs.filter(job => !FINISHED.has(job.phase)).length}
+          />
+          {line === null ? null : (
+            <div role="status" css={[problemStyle, line.full && fullStyle]}>
+              <span>{line.text}</span>
+              {line.action ? <Button kind="quiet" onClick={() => void line.action?.run().catch(() => {})}>{line.action.label}</Button> : null}
+            </div>
+          )}
+          <main css={contentStyle}>
+            <Routes />
+          </main>
+        </div>
+        {drawer ? <Drawer onClose={() => setDrawer(false)} /> : null}
+        <Viewer />
+        {newFolder ? <NewFolderDialog parentId={folderId} onClose={() => setNewFolder(false)} /> : null}
       </div>
-      {panel && jobs.length > 0 ? <TransfersPanel onHide={() => setPanel(false)} /> : null}
-      {drawer ? <Drawer onClose={() => setDrawer(false)} /> : null}
-      <Viewer />
-      {newFolder ? <NewFolderDialog parentId={folderId} onClose={() => setNewFolder(false)} /> : null}
-    </div>
+    </Feedback>
   )
 }
 

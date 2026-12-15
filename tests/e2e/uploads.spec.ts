@@ -46,8 +46,8 @@ test.describe('with the platform picker', () => {
       chooser = true
     })
     await fake(page, 'hold', 'objects.put')
-    await page.getByRole('button', { name: 'Upload', exact: true }).click()
-    await page.getByRole('menuitem', { name: 'Files' }).click()
+    await page.getByRole('button', { name: 'New', exact: true }).click()
+    await page.getByRole('menuitem', { name: 'File upload' }).click()
     await expect(uploadRow(page, 'handle.txt')).toContainText('0%')
 
     await page.reload()

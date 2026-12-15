@@ -3,7 +3,9 @@ import type { Id } from '../../domain/types'
 import { useSession } from '../context'
 import NameDialog from './name-dialog'
 
-const NewFolderDialog = ({ parentId, onClose }: { parentId: Id | null, onClose: () => void }) => {
+type Props = { parentId: Id | null, onClose: () => void, onCreated?: (id: Id) => void }
+
+const NewFolderDialog = ({ parentId, onClose, onCreated }: Props) => {
   const { actions } = useSession()
   return (
     <NameDialog
@@ -11,7 +13,8 @@ const NewFolderDialog = ({ parentId, onClose }: { parentId: Id | null, onClose: 
       submit="Create"
       initial=""
       selected={0}
-      onSave={name => actions.createFolder(parentId, name)}
+      waitForSave={!!onCreated}
+      onSave={name => actions.createFolder(parentId, name).then(onCreated)}
       onClose={onClose}
     />
   )

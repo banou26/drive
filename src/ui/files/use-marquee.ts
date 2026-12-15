@@ -7,7 +7,7 @@ import { useEffect, useRef, useState } from 'react'
 
 import { DRAG_THRESHOLD, edgeVelocity, marqueeEndpoints, mergeMarquee, rectOf } from './marquee'
 
-const INTERACTIVE = 'button, a, input, textarea, select, [role="columnheader"], [role="menu"], [role="menuitem"], [role="menuitemcheckbox"]'
+const INTERACTIVE = '[draggable="true"], button, a, input, textarea, select, [role="columnheader"], [role="menu"], [role="menuitem"], [role="menuitemcheckbox"]'
 
 const sameIds = (a: readonly Id[] | null, b: readonly Id[]): boolean => {
   if (a === null || a.length !== b.length) return false
@@ -31,6 +31,7 @@ export const useMarquee = ({ containerRef, ids, selection, dispatch, headerHeigh
   const [rect, setRect] = useState<Rect | null>(null)
   const latestRef = useRef({ ids, dispatch, headerHeight, hitTest })
   const suppressClickRef = useRef(false)
+  const touch = useRef(false)
   const clickTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   const clearReleaseRef = useRef<(() => void) | null>(null)
   const stopDragRef = useRef<(() => void) | null>(null)
@@ -77,7 +78,8 @@ export const useMarquee = ({ containerRef, ids, selection, dispatch, headerHeigh
   }, [])
 
   const onPointerDown = (event: ReactPointerEvent<HTMLElement>) => {
-    if (event.button !== 0 || event.pointerType === 'touch') return
+    touch.current = event.pointerType === 'touch'
+    if (event.button !== 0 || touch.current) return
     const container = containerRef.current
     if (!container || ids.length === 0) return
     const target = event.target as HTMLElement | null
@@ -249,5 +251,5 @@ export const useMarquee = ({ containerRef, ids, selection, dispatch, headerHeigh
     event.stopPropagation()
   }
 
-  return { rect, dragging: rect !== null, onPointerDown, onClickCapture }
+  return { rect, dragging: rect !== null, onPointerDown, onClickCapture, touch }
 }

@@ -13,8 +13,9 @@ const base = css`
   height: 32px;
   padding: 0 12px;
   border: 1px solid transparent;
-  border-radius: 6px;
+  border-radius: 9px;
   font-size: 14px;
+  font-weight: 500;
   white-space: nowrap;
   cursor: pointer;
   transition: background 120ms;
@@ -27,7 +28,6 @@ const base = css`
 
 const kinds = {
   default: css`
-    border-color: var(--border-strong);
     background: var(--control);
 
     &:hover:not(:disabled) {
