@@ -80,6 +80,6 @@ export const marqueeBoxStyle = css`
   z-index: 2;
   border: 1px solid var(--accent);
   border-radius: 3px;
-  background: var(--accent-wash);
+  background: var(--marquee-wash);
   pointer-events: none;
 `

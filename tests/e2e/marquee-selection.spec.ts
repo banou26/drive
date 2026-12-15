@@ -262,3 +262,49 @@ test('upward drag keeps scroll position, sets active to topmost hit, and Escape 
   await expect(row(page, 'file-00002.txt')).toHaveAttribute('aria-selected', 'true')
   await expect(row(page, 'file-00001.txt')).toHaveAttribute('aria-selected', 'false')
 })
+
+const alphaOf = (color: string) => {
+  const slash = color.match(/\/\s*([\d.]+)\s*\)/)
+  if (slash) return Number(slash[1])
+  const rgba = color.match(/rgba\([^,]+,[^,]+,[^,]+,\s*([\d.]+)\s*\)/)
+  if (rgba) return Number(rgba[1])
+  if (color.startsWith('rgb(')) return 1
+  return Number.NaN
+}
+
+test('drag selection overlay stays translucent over rows in light and dark themes', async ({ page }) => {
+  await shell(page)
+  await fake(page, 'seed', 4)
+  await shell(page)
+
+  const b2 = await boxOf(row(page, 'file-00002.txt'))
+  const b4 = await boxOf(row(page, 'file-00004.txt'))
+  const dragX = b2.x + b2.width * 0.45
+  const overlay = grid(page).locator('[data-marquee]')
+
+  for (const theme of ['light', 'dark'] as const) {
+    await page.emulateMedia({ colorScheme: theme })
+    await page.mouse.move(dragX, b2.y + 8)
+    await page.mouse.down()
+    await page.mouse.move(dragX, b4.y + b4.height - 6, { steps: 8 })
+    await expect(overlay).toBeVisible()
+
+    const styles = await overlay.evaluate(el => {
+      const s = getComputedStyle(el)
+      return {
+        backgroundColor: s.backgroundColor,
+        opacity: s.opacity,
+        pointerEvents: s.pointerEvents,
+      }
+    })
+    const alpha = alphaOf(styles.backgroundColor)
+    expect(alpha).toBeGreaterThan(0)
+    expect(alpha).toBeLessThanOrEqual(0.3)
+    expect(Number(styles.opacity)).toBe(1)
+    expect(styles.pointerEvents).toBe('none')
+
+    await page.mouse.up()
+    await expect(overlay).toHaveCount(0)
+    await page.keyboard.press('Escape')
+  }
+})

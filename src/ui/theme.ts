@@ -54,6 +54,7 @@ const dark = css`
   --accent-hover: #bdd4ff;
   --accent-ink: #092f63;
   --accent-wash: #273f61;
+  --marquee-wash: rgba(168, 199, 255, 0.16);
   --selected: #234878;
   --focus: #a8c7ff;
   --ok: #6ddd9d;
@@ -83,6 +84,7 @@ export const globalThemeCss = css`
     --accent-hover: #0f4da9;
     --accent-ink: #fff;
     --accent-wash: #e0edff;
+    --marquee-wash: rgba(21, 89, 191, 0.14);
     --selected: #d2e5ff;
     --focus: #246adc;
     --ok: #14753f;
