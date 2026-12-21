@@ -31,7 +31,8 @@ export const signInOnedrive = async (page: Page, name = ONEDRIVE_NAME, label = '
   await row.getByRole('button', { name: label, exact: true }).click()
   const opened = await popup
   const closed = opened.waitForEvent('close', { timeout: 15_000 })
-  await opened.waitForLoadState('domcontentloaded')
+  // A new window can count as loaded before it has an address.
+  await opened.waitForURL(/^https:/, { waitUntil: 'domcontentloaded' })
   const button = opened.getByRole('button', { name: 'Sign in' })
   if (new URL(opened.url()).host === 'login.live.com' && await button.isVisible().catch(() => false)) await button.click()
   await closed
