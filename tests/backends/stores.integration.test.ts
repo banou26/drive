@@ -1,6 +1,6 @@
 // Every store promises the same thing to the external backend, and a store that only passes against a stub has
 // never met a real server's quirks, so the contract runs against real S3 and WebDAV servers. `npm run test:integration`
-// starts them and passes their addresses in DRIVE_S3, DRIVE_DAV and DRIVE_MINIO.
+// starts them and passes their addresses in DRIVE_S3, DRIVE_DAV and DRIVE_SEAWEED.
 import type { S3Config, WebDavConfig } from '../../src/domain/types'
 
 import { afterEach, beforeAll, describe, expect, test } from 'vite-plus/test'
@@ -41,10 +41,10 @@ describe('S3 on rclone, path style', () => {
   rawContract(async () => s3Stores(s3Config('DRIVE_S3')))
 })
 
-describe('S3 on MinIO, path style', () => {
+describe('S3 on SeaweedFS, path style', () => {
   rawContract(async () => {
-    await createBucket(s3Config('DRIVE_MINIO'))
-    return s3Stores(s3Config('DRIVE_MINIO'))
+    await createBucket(s3Config('DRIVE_SEAWEED'))
+    return s3Stores(s3Config('DRIVE_SEAWEED'))
   })
 })
 
@@ -62,11 +62,11 @@ const raceOn = (path: string, other: () => Promise<void>) => {
 
 const text = async (stream: ReadableStream<Uint8Array>) => new TextDecoder().decode(await readAll(stream))
 
-// After MinIO answers 412 early it may close the connection, and Node's fetch can reuse that socket once.
+// A server that answers 412 early may close the connection, and Node's fetch can reuse that socket once.
 const afterRefusal = async <T>(look: () => Promise<T>): Promise<T> => look().catch(look)
 
-describe('S3 on MinIO, which honours If-None-Match on PutObject and CompleteMultipartUpload', () => {
-  const config = () => s3Config('DRIVE_MINIO', `${run}/race`)
+describe('S3 on SeaweedFS, which honours If-None-Match on PutObject and CompleteMultipartUpload', () => {
+  const config = () => s3Config('DRIVE_SEAWEED', `${run}/race`)
 
   beforeAll(async () => createBucket(config()))
 

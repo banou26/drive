@@ -1,10 +1,11 @@
-// The real storage servers the integration and storage browser runs start on free localhost ports: MinIO in Docker,
+// The real storage servers the integration and storage browser runs start on free localhost ports: SeaweedFS in Docker,
 // rclone's S3 and WebDAV servers, and a proxy that adds CORS to a server that has none. Each start answers a stop.
 import { execFileSync, spawn } from 'node:child_process'
 import { createServer as createHttpServer, request } from 'node:http'
 import { createServer } from 'node:net'
 
-const MINIO_IMAGE = 'quay.io/minio/minio:RELEASE.2025-09-07T16-13-09Z.hotfix.7aa24e772'
+// Pinned by digest, because the defaults of `mini` change between releases.
+const SEAWEED_IMAGE = 'chrislusf/seaweedfs:4.47@sha256:ce9e796f1fe6f06968f4c04bdaf8f678dad9c8acdfef3d244133d71bfa6bf882'
 
 export const freePort = () =>
   new Promise((resolve, reject) => {
@@ -39,8 +40,8 @@ export const startRclone = async (kind, args, dir) => {
   return { port, ready: () => listening(port), stop: () => server.kill() }
 }
 
-/** MinIO with `user` and `password` as its root credentials. */
-export const startMinio = async (name, user, password) => {
+/** SeaweedFS's S3 server, with `user` and `password` as its keys. */
+export const startSeaweed = async (name, user, password) => {
   const port = await freePort()
   const stop = () => {
     try {
@@ -48,10 +49,12 @@ export const startMinio = async (name, user, password) => {
     } catch {}
   }
   execFileSync('docker', [
-    'run', '-d', '--rm', '--name', name, '-p', `127.0.0.1:${port}:9000`,
-    '-e', `MINIO_ROOT_USER=${user}`, '-e', `MINIO_ROOT_PASSWORD=${password}`, MINIO_IMAGE, 'server', '/data',
-  ], { stdio: 'ignore' })
-  return { port, ready: () => listening(port, '/minio/health/live'), stop }
+    'run', '-d', '--rm', '--name', name, '-p', `127.0.0.1:${port}:8333`,
+    '-e', `AWS_ACCESS_KEY_ID=${user}`, '-e', `AWS_SECRET_ACCESS_KEY=${password}`, SEAWEED_IMAGE,
+    'mini', '-dir=/data', '-admin.ui=false', '-webdav=false', '-s3.port.iceberg=0', '-s3.port.lance=0',
+    '-master.telemetry=false', '-s3.autoCreateBucket=false',
+  ], { stdio: ['ignore', 'ignore', 'inherit'] })
+  return { port, ready: () => listening(port, '/healthz'), stop }
 }
 
 /** Runs `command` with `env` added, and answers its exit code. */

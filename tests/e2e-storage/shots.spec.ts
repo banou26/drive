@@ -4,7 +4,7 @@ import type { Page } from '@playwright/test'
 
 import { expect, shell, test, within } from '../e2e/fixture'
 import { addSite, control, signIn, SITE } from '../e2e/site-helpers'
-import { createBucket, field, fillS3, go, minio, runTag, save, storageRow, uploaded } from './rig'
+import { createBucket, field, fillS3, go, seaweed, runTag, save, storageRow, uploaded } from './rig'
 
 const OUT = process.env.DRIVE_SHOTS ?? ''
 
@@ -17,7 +17,7 @@ const shoot = (page: Page, name: string) => page.screenshot({ path: `${OUT}/${na
 /** Lets the first `count` copies through to the bucket and holds every later one, so a mirror stays part way. */
 const holdCopiesAfter = async (page: Page, count: number) => {
   let seen = 0
-  await page.route(`${minio().endpoint}/**`, route => {
+  await page.route(`${seaweed().endpoint}/**`, route => {
     const copy = route.request().method() === 'PUT' && route.request().url().includes('/objects/')
     if (copy && ++seen > count) return
     return route.continue()

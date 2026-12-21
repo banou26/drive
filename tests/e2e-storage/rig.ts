@@ -18,8 +18,8 @@ const required = (name: string) => {
 
 export const BUCKET = 'drive-e2e'
 
-export const minio = () => {
-  const server = required('DRIVE_MINIO')
+export const seaweed = () => {
+  const server = required('DRIVE_SEAWEED')
   return { endpoint: server.endpoint!, accessKeyId: server.accessKeyId!, secretAccessKey: server.secretAccessKey! }
 }
 
@@ -29,7 +29,7 @@ export const dav = () => {
 }
 
 const s3Config = (prefix: string): S3Config & { encrypted: boolean } =>
-  ({ kind: 's3', name: 'look', region: 'us-east-1', bucket: BUCKET, prefix, pathStyle: true, encrypted: true, ...minio() })
+  ({ kind: 's3', name: 'look', region: 'us-east-1', bucket: BUCKET, prefix, pathStyle: true, encrypted: true, ...seaweed() })
 
 export const createBucket = async () => {
   const signed = await signRequest(s3Config(''), { method: 'PUT', key: '', payload: EMPTY_SHA256, now: Date.now() })
@@ -73,9 +73,9 @@ export const field = (page: Page, label: string) => page.getByRole('dialog').get
 
 export type S3Fields = { name: string, prefix: string, secret?: string, encrypted?: boolean }
 
-/** Opens the Add dialog and fills it for the MinIO bucket under `prefix`. */
+/** Opens the Add dialog and fills it for the SeaweedFS bucket under `prefix`. */
 export const fillS3 = async (page: Page, { name, prefix, secret, encrypted = true }: S3Fields) => {
-  const server = minio()
+  const server = seaweed()
   await page.getByRole('button', { name: 'Add storage' }).click()
   await expect(page.getByRole('dialog', { name: 'Add storage' })).toBeVisible()
   await field(page, 'Name').fill(name)

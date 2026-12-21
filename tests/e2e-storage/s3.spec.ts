@@ -1,5 +1,5 @@
 // Storage a person adds is reached by their browser under the built policy, so these journeys run the test build
-// against a real S3 server (MinIO) and look inside the bucket from node with the app's own store.
+// against a real S3 server (SeaweedFS) and look inside the bucket from node with the app's own store.
 import { expect, fake, newFolder, row, rowMenu, shell, test } from '../e2e/fixture'
 import { png } from '../e2e/make-media'
 import { addS3, bucket, createBucket, field, fillS3, go, nextPass, opensImage, paths, runTag, save, storageMenu, storageRow, stored, text, uploaded } from './rig'
@@ -15,14 +15,14 @@ test('an encrypted S3 storage made the default takes an upload, and the file ope
   const prefix = `encrypted-${runTag()}`
   await shell(page)
   await go(page, 'Storage')
-  await fillS3(page, { name: 'MinIO', prefix })
+  await fillS3(page, { name: 'SeaweedFS', prefix })
   await expect(field(page, 'Secret access key')).toHaveAttribute('type', 'password')
   const dialog = page.getByRole('dialog', { name: 'Add storage' })
   await dialog.getByRole('button', { name: 'Test' }).click()
   await expect(dialog.getByRole('status')).toHaveText('Connected.', { timeout: 15_000 })
   await save(page)
-  await storageMenu(page, 'MinIO', 'Make default')
-  await expect(storageRow(page, 'MinIO')).toContainText('S3 · Default · Encrypted')
+  await storageMenu(page, 'SeaweedFS', 'Make default')
+  await expect(storageRow(page, 'SeaweedFS')).toContainText('S3 · Default · Encrypted')
 
   await go(page, 'Files')
   await uploaded(page, 'red.png', png(4, 3, [200, 0, 0]))
