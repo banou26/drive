@@ -55,13 +55,13 @@ const byteAt = (offset: number) => (offset * 7) & 255
 const patterned = (size: number) => Uint8Array.from({ length: size }, (_, index) => byteAt(index))
 
 describe('a site backend from the registry', () => {
-  test('encrypted, the service holds only objects/<hex> names, and a ranged read fetches only what it covers', async () => {
+  test('encrypted, the service holds only objects/<storage id>-<hex> names, and a ranged read fetches only what it covers', async () => {
     const { service, registry } = setup()
     const backend = registry.for(viewWith(site('s1', true))).get('s1')!
     const key = newKey()
     const plain = patterned(3 * 1_048_576)
     const { replica } = await backend.put(new Blob([plain]), { key, place: { path: 'Photos/a.bin', tag: 't1' } })
-    expect(replica.locator).toMatch(/^objects\/[0-9a-f]{32}$/)
+    expect(replica.locator).toMatch(/^objects\/s1-[0-9a-f]{32}$/)
     expect(service.files()).toEqual([`Drive/${replica.locator}`])
     expect(new TextDecoder().decode(service.bytes(`Drive/${replica.locator}`)!.subarray(0, 4))).toBe('DKC1')
     service.state.served = 0

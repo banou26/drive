@@ -3,6 +3,7 @@ import type { StoredJob } from '../../src/transfer/journal'
 
 import { describe, expect, test } from 'vite-plus/test'
 
+import { createExternalBackend } from '../../src/backends/external'
 import { createFknBackend } from '../../src/backends/fkn'
 import { FKN_BACKEND } from '../../src/domain/types'
 import { collect } from '../../src/transfer/collect'
@@ -107,5 +108,17 @@ describe('collect on added storage', () => {
     expect(w.storeOf(sealed).objects.has(orphan.replica.locator)).toBe(false)
     expect(pathsOf(w.storeOf(sealed))).toHaveLength(1)
     expect(pathsOf(w.storeOf(plain))).toEqual(before)
+  })
+
+  test('never removes what another library keeps in the same folder, nor an object that does not say whose it is', async () => {
+    const w = storageWorld()
+    const d = await w.device()
+    const mine = await d.storage.add(dav('Box', true))
+    const theirs = await createExternalBackend({ ...dav('Box', true), id: 'theirs' }, w.storeOf(mine).store).put(new Blob(['theirs']))
+    const unsigned = `objects/${'0'.repeat(32)}`
+    w.storeOf(mine).objects.set(unsigned, { bytes: new Uint8Array([1]), modified: 0 })
+    await d.backends().get(mine)!.put(new Blob(['orphan']))
+    expect(await collect({ ...d.parts, journal: createMemoryJobStore() }, Date.now() + WEEK + 60_000)).toBe(1)
+    expect(pathsOf(w.storeOf(mine))).toEqual([unsigned, theirs.replica.locator].sort())
   })
 })

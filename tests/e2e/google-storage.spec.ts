@@ -96,7 +96,7 @@ test('an encrypted file and a readable one in a folder reach Google Drive and co
   const secret = randomBytes(3 * MIB)
   await uploaded(page, 'secret.bin', secret)
   expect(google.files()).toHaveLength(1)
-  expect(google.files()[0]).toMatch(/^FKN Drive\/objects\/[0-9a-f]{32}$/)
+  expect(google.files()[0]).toMatch(/^FKN Drive\/objects\/[0-9a-f-]{36}-[0-9a-f]{32}$/)
   expect(await digest(page, 'secret.bin')).toBe(sha(secret))
 
   await readable(page)

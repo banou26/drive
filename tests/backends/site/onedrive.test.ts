@@ -563,7 +563,7 @@ describe('answers OneDrive does not read', () => {
 describe('root-anchored crawl', () => {
   test('lists, reads, and removes third-party files outside the Drive folder while keeping Backend.list scoped to objects/', async () => {
     const rig = await onedriveRig()
-    await rig.store.put('objects/managed', new Blob(['managed']))
+    await rig.store.put('objects/od1-managed', new Blob(['managed']))
     rig.onedrive.seed('Taxes/2025.txt', new TextEncoder().encode('onedrive-notes'))
     rig.onedrive.seed('external.txt', new TextEncoder().encode('ext'))
 
@@ -571,18 +571,18 @@ describe('root-anchored crawl', () => {
       { id: 'od1', kind: 'site', name: 'OneDrive', provider: 'onedrive', jar: 'persistent', folder: FOLDER, encrypted: true, mirror: false },
       rig.store,
     )
-    expect((await backend.list()).map(item => item.locator)).toEqual(['objects/managed'])
+    expect((await backend.list()).map(item => item.locator)).toEqual(['objects/od1-managed'])
 
     const crawl = backend.crawl
     expect(crawl).toBeDefined()
     if (!crawl) return
     const crawled = (await crawl.list()).map(item => item.path).sort()
-    expect(crawled).toEqual([`${FOLDER}/objects/managed`, 'Taxes/2025.txt', 'external.txt'])
+    expect(crawled).toEqual([`${FOLDER}/objects/od1-managed`, 'Taxes/2025.txt', 'external.txt'])
 
     const source = await crawl.open('Taxes/2025.txt', 14)
     expect(await text(source.read(0, 14))).toBe('onedrive-notes')
 
     await crawl.remove('Taxes/2025.txt')
-    expect(rig.onedrive.files()).toEqual([`${FOLDER}/objects/managed`, 'external.txt'])
+    expect(rig.onedrive.files()).toEqual([`${FOLDER}/objects/od1-managed`, 'external.txt'])
   })
 })

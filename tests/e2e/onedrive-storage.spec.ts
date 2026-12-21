@@ -96,7 +96,7 @@ test('an encrypted file and a readable one in a folder reach OneDrive and come b
   const secret = randomBytes(3 * MIB)
   await uploaded(page, 'secret.bin', secret)
   expect(onedrive.files()).toHaveLength(1)
-  expect(onedrive.files()[0]).toMatch(/^FKN Drive\/objects\/[0-9a-f]{32}$/)
+  expect(onedrive.files()[0]).toMatch(/^FKN Drive\/objects\/[0-9a-f-]{36}-[0-9a-f]{32}$/)
   expect(await digest(page, 'secret.bin')).toBe(sha(secret))
 
   await readable(page)

@@ -97,7 +97,7 @@ test('shows uploaded and separately crawled files in grid view and manages repli
   await expect(fknCheck).toBeEnabled()
   await expect(gridCard(page, 'uploaded.txt').locator('[data-provider-tag="fkn"]')).toBeVisible()
   await expect(gridCard(page, 'uploaded.txt').locator('[data-provider-tag="memory"]')).toBeVisible()
-  expect((await serviceState(page)).files.some(path => /^FKN Drive\/objects\/[0-9a-f]{32}$/.test(path))).toBe(true)
+  expect((await serviceState(page)).files.some(path => /^FKN Drive\/objects\/[0-9a-f-]{36}-[0-9a-f]{32}$/.test(path))).toBe(true)
 
   await fknCheck.click()
   await expect(fknCheck).toHaveAttribute('aria-checked', 'false', { timeout: 15_000 })

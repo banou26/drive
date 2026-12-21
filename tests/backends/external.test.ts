@@ -38,7 +38,7 @@ describe('an encrypted backend', () => {
     const stored = await backend.put(new Blob([plain]), { key })
     expect(stored.key).toBe(key)
     expect(stored.replica).toMatchObject({ backendId: 'ext1', encrypted: true, storedSize: cipherSize(10_000, CHUNK) })
-    expect(stored.replica.locator).toMatch(/^objects\/[0-9a-f]{32}$/)
+    expect(stored.replica.locator).toMatch(/^objects\/ext1-[0-9a-f]{32}$/)
     expect(objects.get(stored.replica.locator)?.bytes.subarray(0, 4)).toEqual(new TextEncoder().encode('DKC1'))
     const source = await backend.open(stored.replica, key)
     expect(source.size).toBe(10_000)

@@ -63,9 +63,10 @@ const rawReadable = (raw: RawStore, locator: string, start: number, end: number,
 const randomName = () => Array.from(crypto.getRandomValues(new Uint8Array(16)), byte => byte.toString(16).padStart(2, '0')).join('')
 
 /**
- * A backend over storage the person added. Encrypted, it keeps DKC1 objects under `objects/<random>` and checks every
- * chunk it reads. Readable, it keeps each file at its path in the tree, or at the tagged path when that is taken, and
- * never lists anything for collection, because the folder may hold the person's other files.
+ * A backend over storage the person added. Encrypted, it keeps DKC1 objects at `objects/<its id>-<random>`, lists only
+ * those for collection, because another library may keep its own in the same folder, and checks every chunk it reads.
+ * Readable, it keeps each file at its path in the tree, or at the tagged path when that is taken, and never lists
+ * anything for collection, because the folder may hold the person's other files.
  */
 export const createExternalBackend = (entry: BackendEntry, raw: RawStore, options: { chunkSize?: number } = {}): Backend => {
   const stored = (locator: string, storedSize: number, encrypted: boolean): Replica =>
@@ -81,10 +82,11 @@ export const createExternalBackend = (entry: BackendEntry, raw: RawStore, option
   }
 
   if (entry.encrypted) {
+    const own = `${OBJECTS}/${entry.id}-`
     return {
       id: entry.id,
       put: async (data, { key = newKey(), signal, onProgress } = {}) => {
-        const locator = `${OBJECTS}/${randomName()}`
+        const locator = `${own}${randomName()}`
         const sealed = encrypt(data, key, { chunkSize: options.chunkSize, signal })
         const progress = (loaded: number) => onProgress?.(Math.min(data.size, Math.floor(loaded * data.size / sealed.size)))
         await guard(raw.put(locator, sealed, { createOnly: true, signal, onProgress: progress }))
@@ -99,7 +101,9 @@ export const createExternalBackend = (entry: BackendEntry, raw: RawStore, option
       },
       remove,
       list: async () =>
-        (await guard(raw.list(OBJECTS))).map(object => ({ locator: object.path, created: object.modified, ready: true })),
+        (await guard(raw.list(OBJECTS)))
+          .filter(object => object.path.startsWith(own))
+          .map(object => ({ locator: object.path, created: object.modified, ready: true })),
       crawl,
     }
   }

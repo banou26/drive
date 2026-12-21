@@ -80,7 +80,7 @@ test('a 20 MiB file goes to the service in three writes, as one object that does
   await expect(uploadRow(page, 'quarterly-archive.bin')).toContainText('Done', { timeout: 60_000 })
   const state = await serviceState(page)
   expect(state.files).toHaveLength(1)
-  expect(state.files[0]).toMatch(/^FKN Drive\/objects\/[0-9a-f]{32}$/)
+  expect(state.files[0]).toMatch(/^FKN Drive\/objects\/[0-9a-f-]{36}-[0-9a-f]{32}$/)
   expect(state.files.some(path => path.includes('quarterly'))).toBe(false)
   expect(state.writes).toBe(3)
 })
