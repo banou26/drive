@@ -43,3 +43,6 @@ export const formatDate = (at: number, now: number, options: DateOptions = {}): 
 /** "340 items · Nov 27, 2026": how many files a link lists and the day it was made. */
 export const linkSummary = (count: number, madeAt: number, options: DateOptions = {}): string =>
   `${itemsText(count)} · ${formatter({ year: 'numeric', month: 'short', day: 'numeric' }, options).format(madeAt)}`
+
+/** What the share window says of a live link that tells where photos were taken. */
+export const PLACES_INCLUDED = 'Includes places'

@@ -1,9 +1,10 @@
 import type { Backend } from '../backends/port'
 import type { Draft } from '../domain/ops'
-import type { Id, LibraryView } from '../domain/types'
+import type { FileNode, Id, LibraryView } from '../domain/types'
 import type { Library } from '../library/library'
 
 import { packsInUse } from '../domain/photos'
+import { fknCopy, linkName, originalOf } from '../domain/share-manifest'
 import { expiredTrash, isTrashed, subtreeOf } from '../domain/tree'
 import { FKN_BACKEND, isFile } from '../domain/types'
 import { platformError } from '../platform/port'
@@ -13,6 +14,20 @@ import { isLeaving, leave, leaveCopy, referencedContents } from './policy'
 export type Parts = { library: Library, backends: () => ReadonlyMap<string, Backend>, seed?: string, now?: () => number }
 
 const isAdded = (view: LibraryView, backendId: string) => backendId === FKN_BACKEND || view.backends.has(backendId)
+
+/**
+ * The link of a deleted file as one that is ending, so that `finishEnding` takes the copy it opened out of its reach: a
+ * file of the same bytes that stays goes on using that copy.
+ */
+const endedLink = ({ id: target, name, contentId, sharedAt }: FileNode, manifest: { locator: string, key: string }): Draft[] => {
+  const id = crypto.randomUUID()
+  return [
+    { e: 'share', id, g: 'info', v: {
+      kind: 'folder', target, name: linkName(name), madeAt: sharedAt ?? 0, count: 1, manifest, pack: null, exposed: [[contentId, manifest.locator]],
+    } },
+    { e: 'share', id, g: 'ending', v: true },
+  ]
+}
 
 /**
  * Deletes the nodes of `ids` and everything under them for good, and marks every content and every pack of small
@@ -29,8 +44,14 @@ export const purge = async ({ library }: Parts, ids: readonly Id[]): Promise<voi
     const node = view.nodes.get(id)
     return { e: node && isFile(node) ? 'file' : 'folder', id, g: 'dead', v: true }
   })
+  for (const id of subtree) {
+    const node = view.nodes.get(id)
+    if (!node || !isFile(node) || node.sharedAt === null || node.bareCopy || !files.has(node.contentId)) continue
+    const copy = fknCopy(view, node.contentId)
+    if (copy) drafts.push(...endedLink(node, copy))
+  }
   for (const content of view.contents.values()) {
-    if (files.has(content.id) || packs.has(content.id)) continue
+    if (files.has(content.id) || packs.has(content.id) || originalOf(content.id) !== null) continue
     const stored = content.replicas.some(({ backendId }) => isAdded(view, backendId))
     if (!stored) drafts.push({ e: 'content', id: content.id, g: 'dead', v: true })
     else if (!isLeaving(content)) drafts.push(leave(content.id))

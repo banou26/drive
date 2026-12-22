@@ -2,12 +2,11 @@
 // copy the settings never asked FKN to keep.
 import { afterEach, describe, expect, test, vi } from 'vite-plus/test'
 
-import { createActions } from '../../src/app/actions'
 import { createProviders } from '../../src/app/providers'
 import { parseShare } from '../../src/domain/share-codec'
 import { FKN_BACKEND, isFile } from '../../src/domain/types'
 import { platformError } from '../../src/platform/port'
-import { prepareShare, stopSharing } from '../../src/transfer/reshare'
+import { shareFile, stopSharing } from '../../src/transfer/reshare'
 import { linkOf } from '../../src/ui/sharing/share-link'
 import { createFakePlatform } from '../fake/platform'
 import { ACCOUNT } from '../library/helpers'
@@ -24,10 +23,7 @@ const setup = async (fknMirror: boolean) => {
   await d.storage.setPrimary(primary)
   await d.storage.setFknMirror(fknMirror)
   await d.addFile('f1', 'a.txt', 'shared bytes', [primary])
-  const share = async () => {
-    await prepareShare(d.parts, 'f1', d.health)
-    await createActions(d.library, { now: w.server.time }).share('f1')
-  }
+  const share = () => shareFile({ ...d.parts, now: w.server.time }, 'f1', {}, d.health)
   const sharedAt = () => {
     const node = d.library.view().nodes.get('f1')
     return node && isFile(node) ? node.sharedAt : undefined
@@ -46,6 +42,18 @@ describe('sharing a file kept elsewhere', () => {
     const link = parseShare(url.pathname, url.hash)!
     const blob = await createFakePlatform(w.server, { account: null }).objects.get(link.locator, link.key)
     expect(await new Response(blob.stream()).text()).toBe('shared bytes')
+  })
+
+  test('works for one that is switched off on FKN, and its copy there goes with the link', async () => {
+    const { w, d, share, sharedAt } = await setup(true)
+    await d.library.commit([{ e: 'content', id: 'c-f1', g: 'omit', k: FKN_BACKEND, v: true }])
+    await share()
+    await d.pass()
+    expect([typeof sharedAt(), w.server.objectUrls(ACCOUNT).length]).toEqual(['number', 1])
+    await stopSharing(d.parts, 'f1')
+    await d.pass()
+    expect([sharedAt(), w.server.objectUrls(ACCOUNT)]).toEqual([null, []])
+    expect(d.library.view().contents.get('c-f1')?.omitted).toEqual([FKN_BACKEND])
   })
 
   test('the FKN copy a link hands out has a key of its own, not the one that opens the other copies', async () => {

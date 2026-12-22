@@ -49,12 +49,14 @@ type Props = {
   social?: boolean
   summary?: string
   error: string | null
+  /** What to choose before the link is made. */
+  option?: ReactNode
   onClose: () => void
   children: ReactNode
 }
 
 /** Copy and Social are available only for a live link. Creating one never sends a message. */
-const SharePanel = ({ name, kind, link, social, summary, error, onClose, children }: Props) => {
+const SharePanel = ({ name, kind, link, social, summary, error, option, onClose, children }: Props) => {
   const session = useSession()
   const [success, setSuccess] = useState<'sent' | 'copied' | null>(null)
   const [failure, setFailure] = useState<string | null>(null)
@@ -104,6 +106,7 @@ const SharePanel = ({ name, kind, link, social, summary, error, onClose, childre
         <p css={{ margin: 0, fontSize: 14 }}>{`Anyone with the link can open this ${kind}.`}</p>
       )}
       {summary ? <p css={summaryStyle}>{summary}</p> : null}
+      {option ? <div css={{ marginTop: 14 }}>{option}</div> : null}
       {error || failure ? <p role="alert" css={dialogError}>{error ?? failure}</p> : null}
       <div css={dialogActions}>
         {children}

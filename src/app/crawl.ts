@@ -396,7 +396,7 @@ export const createCrawl = (deps: CrawlDeps): CrawlStore => {
         if (existingNode) {
           const existing = view.contents.get(existingNode.contentId)
           if (existing && !existing.replicas.some(replica => replica.backendId === targetBackendId)) {
-            await replicate(deps, existing, targetBackendId, deps.health, { clearOmit: true })
+            await replicate(deps, existing, targetBackendId, deps.health, { omitted: 'clear' })
             if (targetBackendId === FKN_BACKEND) deps.refreshQuota?.()
           }
           return existingNode.id

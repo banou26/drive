@@ -33,7 +33,7 @@ import { downloadFile, downloadSelection } from '../transfer/download'
 import { createPackReader, createPackWriter } from '../transfer/packs'
 import { purgeTrash, sweepTrash } from '../transfer/purge'
 import { createReconciler } from '../transfer/reconcile'
-import { prepareShare, stopSharing } from '../transfer/reshare'
+import { shareFile, stopSharing } from '../transfer/reshare'
 import { createUploads } from '../transfer/uploads'
 import { createVideoThumbs } from '../transfer/video-thumbs'
 import { createActions } from './actions'
@@ -66,18 +66,20 @@ export type Session = {
   /** Ranged reads of a file's content. */
   open: (id: Id) => Promise<ByteSource>
   purge: (ids: readonly Id[]) => Promise<void>
-  /** Makes the FKN copy a link reaches first when the file has none. */
-  share: (id: Id) => Promise<void>
+  /** Makes a file's link. Without `places` it opens a file that does not say where it was taken. */
+  share: (id: Id, options?: { places?: boolean }) => Promise<void>
   stopSharing: (id: Id) => Promise<void>
-  /** Folder and album links. `end` resolves once every copy the link listed is out of its reach. */
+  /** Folder and album links, `places` as for `share`. `end` resolves once every copy the link listed is out of its reach. */
   shares: {
-    create: (kind: Share['kind'], target: Id, onProgress?: Progress) => Promise<Id>
+    create: (kind: Share['kind'], target: Id, options?: { places?: boolean }, onProgress?: Progress) => Promise<Id>
     end: (id: Id, onProgress?: Progress) => Promise<void>
     url: (share: Share) => string
     /** Opens Social's share window on a link: first thing in a click handler, with nothing awaited before it. */
     social: Platform['social']['share']
   }
   emptyTrash: () => Promise<void>
+  /** Whether something would be lost if the tab closed now: a change not stored yet, an upload, a link being made. */
+  busy: () => boolean
   close: () => void
 }
 
@@ -239,6 +241,15 @@ export const createSession = (options: SessionOptions): Session => {
   })
   let collecting: ReturnType<typeof setTimeout> | undefined
   let seen = library.view()
+  /** Ends what a closed tab, another device or a deletion for good left of links half way. */
+  const finishLinks = () => void oneAtATime(() => resumeEnding(parts, options.locks)).catch(() => {})
+  let making = 0
+  const counted = async <T>(link: Promise<T>): Promise<T> => {
+    making++
+    return link.finally(() => {
+      making--
+    })
+  }
 
   const stop = library.subscribe(() => {
     if (library.view() !== seen) {
@@ -251,8 +262,7 @@ export const createSession = (options: SessionOptions): Session => {
     backfill.kick()
     void crawl.load().catch(() => {})
     void uploads.recover()
-    void sweepTrash(parts, now()).catch(() => {})
-    void resumeEnding(parts, options.locks).catch(() => {})
+    void sweepTrash(parts, now()).catch(() => {}).then(finishLinks)
     void refresh()
     collecting = setTimeout(() => void collect({ ...parts, journal }, now()).catch(() => {}), options.collectDelay ?? 60_000)
   })
@@ -278,16 +288,17 @@ export const createSession = (options: SessionOptions): Session => {
       const content = node && isFile(node) ? view.contents.get(node.contentId) : undefined
       return content ? openContent(backends(), content, undefined, health) : Promise.reject(platformError('not-found', 'This file is gone.'))
     },
-    purge: ids => purgeTrash(parts, ids),
-    share: id => prepareShare(parts, id, health).then(() => actions.share(id)),
+    purge: ids => purgeTrash(parts, ids).then(finishLinks),
+    share: (id, choice) => counted(shareFile({ ...parts, now }, id, choice, health)),
     stopSharing: id => stopSharing(parts, id),
     shares: {
-      create: (kind, target, onProgress) => oneAtATime(() => createShare({ ...parts, now }, { kind, target }, onProgress)),
+      create: (kind, target, choice, onProgress) => counted(createShare({ ...parts, now }, { kind, target, ...choice }, onProgress, oneAtATime)),
       end: (id, onProgress) => oneAtATime(() => endShare(parts, id, onProgress)),
       url: share => shareUrl(options.origin, share.manifest.locator, share.manifest.key, share.name, share.kind),
       social: platform.social.share,
     },
-    emptyTrash: () => purgeTrash(parts, trashRoots(library.view()).map(node => node.id)),
+    emptyTrash: () => purgeTrash(parts, trashRoots(library.view()).map(node => node.id)).then(finishLinks),
+    busy: () => library.pending() || uploads.busy() || making > 0,
     close: () => {
       clearTimeout(collecting)
       stop()

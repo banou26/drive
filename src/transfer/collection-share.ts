@@ -1,27 +1,23 @@
 import type { Backend } from '../backends/port'
 import type { Picked, Thumb } from '../domain/share-manifest'
-import type { Id, LibraryView, Replica, Share } from '../domain/types'
+import type { FileNode, Id, LibraryView, Replica, Share } from '../domain/types'
 import type { Locks } from '../library/library'
 import type { Parts } from './purge'
+import type { BareCopy } from './reshare'
 
-import { buildManifest, encodeManifest, exposure, filesOfAlbum, filesOfFolder, fknCopy } from '../domain/share-manifest'
+import { buildManifest, encodeManifest, exposure, filesOfAlbum, filesOfFolder, fknCopy, originalOf } from '../domain/share-manifest'
 import { FKN_BACKEND, SHARE_MAX_FILES } from '../domain/types'
 import { pool } from '../library/sync'
-import { platformError } from '../platform/port'
+import { errorCode, platformError } from '../platform/port'
 import { createPackReader } from './packs'
 import { leavingContents } from './policy'
 import { replicate } from './reconcile'
-import { rekey } from './reshare'
+import { fknOf, mayHavePlace, rekey, storeBareCopy } from './reshare'
 
-export type Progress = (done: number, total: number) => void
+/** `paused` once the account's uploads of this hour are used up. */
+export type Progress = (done: number, total: number, paused?: boolean) => void
 
 const PARALLEL = 3
-
-const fknOf = (parts: Parts): Backend => {
-  const fkn = parts.backends().get(FKN_BACKEND)
-  if (!fkn) throw platformError('not-found', 'FKN storage is not available here.')
-  return fkn
-}
 
 const objectOf = (ref: { locator: string }): Replica => ({ backendId: FKN_BACKEND, locator: ref.locator, encrypted: true, storedSize: 0 })
 
@@ -59,61 +55,127 @@ const storeLinkPack = async (parts: Parts, fkn: Backend, view: LibraryView, pick
   return { thumbs, stored: chunks.length > 0 ? await fkn.put(new Blob(chunks)) : null }
 }
 
+const RATE_PAUSE_MS = 5 * 60_000
+const RETRY_MS = 30_000
+const RETRIES = 10
+
+const sleep = (ms: number) => new Promise<void>(resolve => setTimeout(resolve, ms))
+
 /**
- * Makes a link to a folder or an album as it is now: an FKN copy of every file that has none, the link's own pack of
- * pictures, the manifest, then one commit. When a step fails, every object this call stored is removed and nothing is
- * committed; the FKN copies made stay as ordinary copies.
+ * Makes a link to a folder or an album as it is now: an FKN copy of every file that has none, or without `places` a bare
+ * copy of each that says where it was taken, the link's own pack of pictures, the manifest, then one commit. Once the
+ * account's uploads of this hour are used up it goes on by itself when there are some again, and with bare copies made
+ * it waits out a storage that is away for some minutes. When a step fails, every object this call stored for the link is
+ * removed and nothing is committed; the FKN copies made stay as ordinary copies.
+ * `alone` runs the last part, which must not run while another link is ending.
  */
 export const createShare = async (
-  parts: Parts & { now: () => number },
-  { kind, target }: { kind: Share['kind'], target: Id },
+  parts: Parts & { now: () => number, sleep?: (ms: number) => Promise<void> },
+  { kind, target, places = false }: { kind: Share['kind'], target: Id, places?: boolean },
   onProgress?: Progress,
+  alone: <T>(run: () => Promise<T>) => Promise<T> = run => run(),
 ): Promise<Id> => {
   const { library } = parts
   const fkn = fknOf(parts)
-  const before = library.view()
-  const missing = [...new Set(pick(before, kind, target).picked.files.map(file => file.contentId))]
-    .flatMap(id => (fknCopy(before, id) ? [] : before.contents.get(id) ?? []))
-  let copied = 0
-  await pool(missing, PARALLEL, async content => {
-    await replicate(parts, content, FKN_BACKEND)
-    onProgress?.(++copied, missing.length)
-  })
   const stored: Replica[] = []
-  try {
+  const bare = new Map<Id, BareCopy>()
+  const ready = new Set<Id>()
+
+  const discard = (used: ReadonlySet<string> = new Set()) =>
+    pool(stored.filter(replica => !used.has(replica.locator)), PARALLEL, replica => fkn.remove(replica).catch(() => {}))
+
+  /** One file for each content that is not ready. */
+  const waiting = (view: LibraryView): FileNode[] =>
+    [...new Map(pick(view, kind, target).picked.files.map(file => [file.contentId, file])).values()].filter(({ contentId }) => {
+      const content = view.contents.get(contentId)
+      return !ready.has(contentId) && (!fknCopy(view, contentId) || (!places && content !== undefined && mayHavePlace(content)))
+    })
+
+  const prepare = async ({ contentId, name }: FileNode) => {
+    const content = library.view().contents.get(contentId)
+    if (!content) return
+    const copy = places ? null : await storeBareCopy(parts, content, name)
+    if (copy) {
+      stored.push(copy.replica)
+      bare.set(contentId, copy)
+    } else if (!fknCopy(library.view(), contentId)) await replicate(parts, content, FKN_BACKEND, undefined, { omitted: 'keep' })
+  }
+
+  const patiently = async <T>(run: () => Promise<T>, total: number): Promise<T> => {
+    for (let failures = 0; ;) {
+      // Rejects once the session is closed: what is stored from then on would go to whoever signed in next.
+      await library.commit([])
+      try {
+        return await run()
+      } catch (error) {
+        const paused = errorCode(error) === 'rate'
+        const away = errorCode(error) === 'unavailable' && stored.length > 0 && ++failures <= RETRIES
+        if (!paused && !away) throw error
+        onProgress?.(ready.size, total, paused)
+        await (parts.sleep ?? sleep)(paused ? RATE_PAUSE_MS : RETRY_MS)
+      }
+    }
+  }
+
+  /** Stores the list and commits the link, or answers `null` when a file has joined that is not ready. */
+  const finish = async (): Promise<Id | null> => {
     const view = library.view()
     const { picked, name } = pick(view, kind, target)
+    if (waiting(view).length > 0) return null
     const pack = await storeLinkPack(parts, fkn, view, picked)
     if (pack.stored) stored.push(pack.stored.replica)
     const packRef = pack.stored && { locator: pack.stored.replica.locator, key: pack.stored.key }
     const madeAt = parts.now()
-    const manifest = buildManifest(view, { kind, name, madeAt, picked, pack: packRef, thumbs: pack.thumbs })
+    const manifest = buildManifest(view, { kind, name, madeAt, picked, pack: packRef, thumbs: pack.thumbs, bare: places ? null : bare })
     const sealed = await fkn.put(new Blob([encodeManifest(manifest)]))
     stored.push(sealed.replica)
-    const exposed = [...new Map(picked.files.map((file, index) => [file.contentId, manifest.files[index]?.locator ?? '']))]
+    const locators = new Map(picked.files.map((file, index) => [file.contentId, manifest.files[index]?.locator ?? '']))
     const id = crypto.randomUUID()
-    await library.commit([{
-      e: 'share',
-      id,
-      g: 'info',
-      v: {
-        kind, target, name: manifest.name, madeAt, count: manifest.files.length,
-        manifest: { locator: sealed.replica.locator, key: sealed.key }, pack: packRef, exposed,
+    await library.commit([
+      ...[...bare].flatMap(([contentId, copy]) => (locators.has(contentId) ? copy.drafts : [])),
+      {
+        e: 'share',
+        id,
+        g: 'info',
+        v: {
+          kind, target, name: manifest.name, madeAt, count: manifest.files.length,
+          manifest: { locator: sealed.replica.locator, key: sealed.key }, pack: packRef,
+          exposed: [...locators].map(([contentId, locator]) => [bare.get(contentId)?.id ?? contentId, locator]),
+        },
       },
-    }])
+    ])
+    await discard(new Set([sealed.replica.locator, ...packRef ? [packRef.locator] : [], ...locators.values()]))
     return id
+  }
+
+  try {
+    for (;;) {
+      for (let files = waiting(library.view()); files.length > 0; files = waiting(library.view())) {
+        const total = ready.size + files.length
+        await pool(files, PARALLEL, async file => {
+          await patiently(() => prepare(file), total)
+          ready.add(file.contentId)
+          onProgress?.(ready.size, total)
+        })
+      }
+      const id = await patiently(() => alone(finish), ready.size)
+      if (id !== null) return id
+    }
   } catch (error) {
-    await Promise.all(stored.map(replica => fkn.remove(replica).catch(() => {})))
+    await discard()
     throw error
   }
 }
 
+// The copies of a deleted file go by themselves. A bare copy is leaving only because this link ends, which takes it along.
 const isDue = (view: LibraryView, [contentId, locator]: Share['exposed'][number]) =>
-  fknCopy(view, contentId)?.locator === locator && !exposure(view).has(contentId) && !leavingContents(view).has(contentId)
+  fknCopy(view, contentId)?.locator === locator && !exposure(view).has(contentId)
+    && (originalOf(contentId) !== null || !leavingContents(view).has(contentId))
 
 /**
- * Stores again under a fresh key every copy an ending link listed that is still the content's FKN copy and that no other
- * live link names, then deletes the link for good. A copy another live link names is left: ending that link handles it.
+ * Stores again under a fresh key, or removes when it is a bare one, every copy an ending link listed that is still the
+ * content's FKN copy and that no other live link names, then deletes the link for good. A copy another live link names is
+ * left: ending that link handles it.
  */
 export const finishEnding = async (parts: Parts, shareId: Id, onProgress?: Progress): Promise<void> => {
   const { library } = parts

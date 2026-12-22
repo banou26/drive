@@ -33,7 +33,9 @@ const nodeOf = (registers: Registers, e: 'folder' | 'file', id: Id): Node | unde
   if (e === 'folder') return folder
   const body = read(registers, e, id, 'body')
   if (!body) return undefined
-  return { ...folder, sharedAt: read(registers, e, id, 'share') ?? null, contentId: body.contentId, modifiedAt: body.modifiedAt }
+  const share = read(registers, e, id, 'share') ?? null
+  const shared = share === null || typeof share === 'number' ? { sharedAt: share } : { sharedAt: share.at, bareCopy: share.copy }
+  return { ...folder, ...shared, contentId: body.contentId, modifiedAt: body.modifiedAt }
 }
 
 const compareBackendId = (a: string, b: string) => {

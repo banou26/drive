@@ -2,12 +2,14 @@ import type { Id, Share } from '../../domain/types'
 import type { Ending } from './links'
 
 import { Link2 } from 'lucide-react'
-import { useState } from 'react'
+import { useMemo, useState } from 'react'
 
+import { filesOfAlbum, filesOfFolder, tellsPlace } from '../../domain/share-manifest'
 import { useLibrary, useSession } from '../context'
 import Button from '../shared/button'
-import { linkSummary } from '../shared/format'
-import { endFailure, endingOf, endLink, linkState, makeFailure, makeKey, makeLink, stoppingText } from './links'
+import Checkbox from '../shared/checkbox'
+import { linkSummary, PLACES_INCLUDED } from '../shared/format'
+import { endFailure, endingOf, endLink, linkState, makeFailure, makeKey, makeLink, offersPlaces, stoppingText } from './links'
 import SharePanel from './share-panel'
 import { useRunning } from './stopping'
 
@@ -26,15 +28,22 @@ const LinkDialog = ({ kind, target, onClose, social }: Props) => {
   const state = linkState(view, kind, target)
   const share = state && ('live' in state ? state.live : state.ending)
   const making = running.get(makeKey(kind, target))
+  const photos = useMemo(
+    () => (kind === 'album' ? filesOfAlbum : filesOfFolder)(view, target).files.some(file => offersPlaces(view, file)),
+    [view, kind, target],
+  )
+  const included = useMemo(() => share !== null && tellsPlace(view, share.exposed.map(([id]) => id)), [view, share])
+  const [places, setPlaces] = useState(false)
   const [error, setError] = useState<string | null>(null)
 
   const create = () => {
     setError(null)
-    makeLink(session, kind, target).catch((failure: unknown) => setError(makeFailure(failure)))
+    makeLink(session, kind, target, places).catch((failure: unknown) => setError(makeFailure(failure)))
   }
 
   const stop = (id: Id) => {
     setError(null)
+    setPlaces(false)
     endLink(session, id).catch((failure: unknown) => setError(endFailure(failure)))
   }
 
@@ -44,9 +53,12 @@ const LinkDialog = ({ kind, target, onClose, social }: Props) => {
       kind={kind}
       name={share?.name ?? (kind === 'album' ? view.albums : view.nodes).get(target)?.name ?? ''}
       link={state && 'live' in state ? session.shares.url(state.live) : null}
-      summary={share ? linkSummary(share.count, share.madeAt) : undefined}
+      summary={share
+        ? `${linkSummary(share.count, share.madeAt)}${included ? ` · ${PLACES_INCLUDED}` : ''}`
+        : making?.paused ? 'Upload limit reached for this hour. Keep Drive open to finish the link.' : undefined}
       social={social}
       error={error}
+      option={photos && share === null && making === undefined ? <Checkbox label="Include places" checked={places} onChange={setPlaces} /> : null}
       onClose={onClose}
     >
       {share === null ? (

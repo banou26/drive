@@ -63,6 +63,7 @@ const valid = (): ShareManifest => buildManifest(library(), {
   picked: filesOfFolder(library(), 'top'),
   pack: { locator: locator(90), key: KEY },
   thumbs: new Map([['c-f1', { offset: 0, length: 4, tint: '#0a0b0c' }]]),
+  bare: new Map(),
 })
 
 describe('filesOfFolder and buildManifest', () => {
@@ -91,14 +92,14 @@ describe('filesOfFolder and buildManifest', () => {
   test('an album names its live items only', () => {
     const picked = filesOfAlbum(library(), 'a1')
     expect(picked.files.map(each => each.id)).toEqual(['f6', 'f1'])
-    const manifest = buildManifest(library(), { kind: 'album', name: 'Best', madeAt: 1, picked, pack: null, thumbs: new Map() })
+    const manifest = buildManifest(library(), { kind: 'album', name: 'Best', madeAt: 1, picked, pack: null, thumbs: new Map(), bare: new Map() })
     expect(manifest.folders).toEqual([])
     expect(manifest.files.map(each => [each.name, each.folder, each.locator])).toEqual([['f6.jpg', -1, locator(6)], ['f1.jpg', -1, locator(1)]])
   })
 
   test('a file without an FKN copy cannot be listed', () => {
     const view = viewOf([folder('top', null), file('f1', 'top')], [{ ...content('c-f1', 1), replicas: [] }])
-    expect(() => buildManifest(view, { kind: 'folder', name: 'T', madeAt: 1, picked: filesOfFolder(view, 'top'), pack: null, thumbs: new Map() })).toThrow()
+    expect(() => buildManifest(view, { kind: 'folder', name: 'T', madeAt: 1, picked: filesOfFolder(view, 'top'), pack: null, thumbs: new Map(), bare: new Map() })).toThrow()
   })
 })
 
@@ -111,6 +112,8 @@ const tweak = (change: (manifest: Record<string, unknown> & ShareManifest) => vo
 describe('decodeManifest', () => {
   test('round trips', () => {
     expect(decodeManifest(encodeManifest(valid()))).toEqual(valid())
+    const placed = { ...valid(), places: true } as const
+    expect(decodeManifest(encodeManifest(placed))).toEqual(placed)
   })
 
   test.for([
@@ -148,6 +151,7 @@ describe('decodeManifest', () => {
     ['a thumb when there is no pack', tweak(m => void (m.pack = null))],
     ['a pack on another host', tweak(m => void (m.pack = { locator: 'https://other.example/x', key: KEY }))],
     ['a file with an extra field', tweak(m => void Object.assign(m.files[0]!, { contentId: 'c-f1' }))],
+    ['places that are off', tweak(m => void Object.assign(m, { places: false }))],
     ['too many files', tweak(m => void (m.files = Array.from({ length: SHARE_MAX_FILES + 1 }, () => m.files[1]!)))],
   ] as const)('rejects %s', ([, bytes]) => {
     expect(decodeManifest(bytes)).toBe(null)
@@ -169,10 +173,11 @@ const share = (id: string, exposed: [string, string][], ending = false): Share =
 })
 
 describe('exposure', () => {
-  test('names shared files, live shares whose copy is current, and neither ending shares nor replaced copies', () => {
+  test('names shared files, live shares whose copy is current, and neither ending shares, replaced copies nor the original of a bare copy', () => {
     const view = viewOf([
       file('fa', null, { sharedAt: 1 }),
       file('fb', null, { contentId: 'c-fa', sharedAt: 2 }),
+      { ...file('own', null, { contentId: 'c-fc', sharedAt: 3 }), bareCopy: 'c-fc_bare_1' },
       file('fc', null),
     ], ['c-fa', 'c-fc', 'c-fd', 'c-fe'].map((id, index) => content(id, index + 1)), {
       shares: new Map([
@@ -184,6 +189,7 @@ describe('exposure', () => {
     expect(new Map([...exposure(view)].map(([id, by]) => [id, [...by].sort()]))).toEqual(new Map([
       ['c-fa', ['fa', 'fb', 's1']],
       ['c-fc', ['s1']],
+      ['c-fc_bare_1', ['own']],
     ]))
   })
 })

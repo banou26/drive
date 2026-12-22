@@ -10,7 +10,7 @@ const item = (name: string, date = 0): Row => ({ node: file(name, name), date, s
 describe('display categories', () => {
   test.each([
     ['archive.tar.GZ', 'archive'], ['Travel budget.ODS', 'sheet'], ['Product.key', 'slides'],
-    ['concert.m4a', 'audio'], ['photo.HEIC', 'image'], ['video.webm', 'video'],
+    ['concert.m4a', 'audio'], ['photo.HEIC', 'image'], ['IMG_0001.CR3', 'image'], ['video.webm', 'video'],
     ['paper.pdf', 'pdf'], ['draft.md', 'document'], ['script.tsx', 'code'],
     ['.pdf', 'other'], ['README', 'other'], ['no.such.extension', 'other'],
   ])('%s is shown as %s', (name, kind) => {
@@ -18,7 +18,7 @@ describe('display categories', () => {
   })
 
   test('a real folder and the media metadata take precedence over a name', () => {
-    expect(kindFor({ node: folder('folder', 'notes.pdf'), date: 0, size: null })).toBe('folder')
+    expect(kindFor({ node: folder('folder', 'notes.pdf') })).toBe('folder')
     expect(kindFor({ ...item('renamed.txt'), media: 'image' })).toBe('image')
   })
 

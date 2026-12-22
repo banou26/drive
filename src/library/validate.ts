@@ -62,6 +62,9 @@ const isAlbumInfo = (value: unknown) =>
 const isExposed = (value: unknown) =>
   Array.isArray(value) && value.length === 2 && isId(value[0]) && matches(FKN_LOCATOR)(value[1])
 
+const isFileShare = (value: unknown) =>
+  isCount(value) || (isFields(value) && hasExactly(value, ['at', 'copy']) && isCount(value.at) && isId(value.copy))
+
 const isShareInfo = (value: unknown) =>
   isFields(value) && hasExactly(value, ['kind', 'target', 'name', 'madeAt', 'count', 'manifest', 'pack', 'exposed'])
   && (value.kind === 'folder' || value.kind === 'album') && isId(value.target) && isName(value.name)
@@ -127,7 +130,7 @@ const RULES: Record<Op['g'], { entities: Entity[], value: (value: unknown, e: En
   star: { entities: NODES, value: isBoolean },
   trash: { entities: NODES, value: orNull(isCount) },
   body: { entities: ['file'], value: isBody },
-  share: { entities: ['file'], value: orNull(isCount) },
+  share: { entities: ['file'], value: orNull(isFileShare) },
   blob: { entities: ['content'], value: isBlob },
   replica: { entities: ['content'], value: orNull(isReplica) },
   omit: { entities: ['content'], value: isBoolean },

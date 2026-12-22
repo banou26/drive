@@ -87,6 +87,28 @@ test('stopping a share stores the file again, and the old link opens nothing', a
   await expect(page.getByText('Nothing is shared')).toBeVisible()
 })
 
+test('deleting a shared file for good closes its link, though another file has the same bytes', async ({ page, context }) => {
+  await shell(page)
+  const link = await shared(page, context, 'sky.png', IMAGE)
+  const [before] = await fake(page, 'objectUrls')
+  await page.keyboard.press('Escape')
+  await upload(page, [diskFile('same.png', IMAGE)])
+  await expect(uploadRow(page, 'same.png')).toContainText('Done')
+  expect(await fake(page, 'objectUrls')).toEqual([before])
+  await rowMenu(page, 'sky.png', 'Move to trash')
+  await page.getByRole('navigation', { name: 'Sections' }).getByRole('link', { name: 'Trash' }).click()
+  await page.getByRole('button', { name: 'Empty trash' }).click()
+  await page.getByRole('dialog', { name: 'Empty trash' }).getByRole('button', { name: 'Empty trash' }).click()
+  await expect.poll(() => fake(page, 'objectUrls'), { timeout: 15_000 }).not.toContain(before)
+
+  const other = await context.newPage()
+  await boot(other, link)
+  await expect(other.getByText('This file is no longer available.')).toBeVisible()
+  await page.getByRole('navigation', { name: 'Sections' }).getByRole('link', { name: 'Files' }).click()
+  await row(page, 'same.png').dblclick()
+  await expect.poll(() => page.getByRole('dialog', { name: 'same.png' }).getByRole('img').evaluate((image: HTMLImageElement) => image.naturalWidth)).toBe(8)
+})
+
 test('the Shared section lists a shared file until its link is stopped from the row menu', async ({ page, context }) => {
   await shell(page)
   await shared(page, context, 'sky.png', IMAGE)

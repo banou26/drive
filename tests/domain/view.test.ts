@@ -57,6 +57,12 @@ const nodeRows: { rule: string, drafts: Draft[], id: string, node: unknown }[] =
     node: { ...FILE, starred: true, trashedAt: 99, sharedAt: 98 },
   },
   {
+    rule: 'a share on a bare copy reads that beside its time',
+    drafts: [...file('f1'), { e: 'file', id: 'f1', g: 'share', v: { at: 98, copy: 'c1_bare_1' } }],
+    id: 'f1',
+    node: { ...FILE, sharedAt: 98, bareCopy: 'c1_bare_1' },
+  },
+  {
     rule: 'cleared trash and share read null',
     drafts: [...file('f1'), { e: 'file', id: 'f1', g: 'trash', v: 99 }, { e: 'file', id: 'f1', g: 'trash', v: null }, { e: 'file', id: 'f1', g: 'share', v: null }],
     id: 'f1',

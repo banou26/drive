@@ -1,5 +1,3 @@
-import type { ReactNode } from 'react'
-
 import { css } from '@emotion/react'
 import { useId } from 'react'
 
@@ -25,19 +23,6 @@ const labelStyle = css`
     font: inherit;
     font-size: 14px;
     color: var(--text);
-  }
-`
-
-const checkStyle = css`
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  font-size: 14px;
-
-  input {
-    width: 16px;
-    height: 16px;
-    margin: 0;
   }
 `
 
@@ -89,18 +74,6 @@ export const TextField = ({ label, field, value, problem, onInput, verbatim = tr
     </div>
   )
 }
-
-export const Check = ({ label, checked, disabled, onChange }: {
-  label: ReactNode
-  checked: boolean
-  disabled?: boolean
-  onChange: (checked: boolean) => void
-}) => (
-  <label css={checkStyle}>
-    <input type="checkbox" checked={checked} disabled={disabled} onChange={event => onChange(event.currentTarget.checked)} />
-    {label}
-  </label>
-)
 
 type Option<T extends string> = { value: T, label: string }
 

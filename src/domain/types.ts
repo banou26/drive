@@ -23,6 +23,8 @@ export type FileNode = NodeBase & {
   contentId: Id
   /** The file's own last-modified time, not the upload time. */
   modifiedAt: number
+  /** The content its link opens when that is a bare copy, see `bareId`. */
+  bareCopy?: Id
 }
 
 export type Node = FolderNode | FileNode
@@ -87,10 +89,10 @@ export type Content = {
 
 /**
  * A link to a folder or an album as it was when the link was made. The link opens a manifest: a sealed object on
- * FKN storage listing the files with the key of each one's FKN copy. `exposed` records which copies the manifest
- * names, as `[content id, locator]`, because ending the link means storing each of them again under a fresh key.
- * `ending` is set once the manifest is deleted and stays until every exposed copy is replaced or is still named by
- * another link.
+ * FKN storage listing the files with the key of each one's FKN copy, or of a bare copy (see `bareId`). `exposed` records
+ * which copies the manifest names, as `[content id, locator]`, because ending the link means storing each of them again
+ * under a fresh key, or removing it when it is a bare one. `ending` is set once the manifest is deleted and stays until
+ * every exposed copy is dealt with or is still named by another link.
  */
 export type Share = {
   id: Id
@@ -120,6 +122,8 @@ export type ShareManifest = {
   folders: { name: string, parent: number }[]
   files: ShareFile[]
   pack: { locator: string, key: string } | null
+  /** Set when the person chose to include places. A link from before that choice lists them without it: they are not shown. */
+  places?: true
 }
 
 export type ShareFile = {

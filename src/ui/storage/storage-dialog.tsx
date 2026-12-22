@@ -7,10 +7,11 @@ import { useLayoutEffect, useRef, useState } from 'react'
 
 import { useSession } from '../context'
 import Button from '../shared/button'
+import Checkbox from '../shared/checkbox'
 import Dialog, { dialogActions, dialogError } from '../shared/dialog'
 import { messageOf } from '../shared/message'
 import { testLine } from './describe'
-import { Check, fieldsStyle, noteStyle, ProblemLine, SelectField, TextField } from './fields'
+import { fieldsStyle, noteStyle, ProblemLine, SelectField, TextField } from './fields'
 import { checkForm, emptyForm, formOf } from './form'
 
 const frameStyle = css`
@@ -190,7 +191,7 @@ const StorageDialog = ({ entry, onClose }: Props) => {
               {field('accessKeyId', 'Access key ID')}
               {field('secretAccessKey', 'Secret access key', { type: 'password' })}
               {field('prefix', 'Folder (optional)')}
-              <Check label="Path-style addresses" checked={form.pathStyle} onChange={pathStyle => set({ pathStyle })} />
+              <Checkbox label="Path-style addresses" checked={form.pathStyle} onChange={pathStyle => set({ pathStyle })} />
             </>
           ) : null}
           {form.kind === 'webdav' ? (
@@ -215,13 +216,13 @@ const StorageDialog = ({ entry, onClose }: Props) => {
             <>
               {field('folder', 'Folder', { verbatim: false })}
               {session.storage.extension() && nativeOf(form.provider) ? (
-                <Check label="Use my browser's own session" checked={form.native} onChange={native => set({ native })} />
+                <Checkbox label="Use my browser's own session" checked={form.native} onChange={native => set({ native })} />
               ) : null}
             </>
           ) : null}
         </div>
         <div css={footerStyle}>
-          <Check label="Encrypt files" checked={form.encrypted} disabled={entry !== null} onChange={encrypted => set({ encrypted })} />
+          <Checkbox label="Encrypt files" checked={form.encrypted} disabled={entry !== null} onChange={encrypted => set({ encrypted })} />
           {form.encrypted ? null : <p css={noteStyle} aria-live="polite">File contents, names and folders will be readable on this storage.</p>}
           {line ? <p role="status" css={line.ok ? noteStyle : dialogError}>{line.text}</p> : null}
           <div css={dialogActions}>

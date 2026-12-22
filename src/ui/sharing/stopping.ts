@@ -5,8 +5,8 @@ import { useSyncExternalStore } from 'react'
 
 import { errorCode } from '../../platform/port'
 
-/** How far a running command is, `null` until it says. */
-export type Progress = { done: number, total: number } | null
+/** How far a running command is, `null` until it says. `paused` while it waits for the account's uploads of the next hour. */
+export type Progress = { done: number, total: number, paused?: boolean } | null
 
 type Entry = { work: Promise<unknown>, progress: Progress }
 
@@ -27,12 +27,12 @@ const subscribe = (listener: () => void) => {
 }
 
 /** Runs `start` once at a time per `key`, whatever screen started it or is showing it now. */
-export const once = (key: string, start: (onProgress: (done: number, total: number) => void) => Promise<unknown>): Promise<void> => {
+export const once = (key: string, start: (onProgress: (done: number, total: number, paused?: boolean) => void) => Promise<unknown>): Promise<void> => {
   const current = running.get(key)
   if (current) return current.work.then(() => {})
   const entry: Entry = { work: Promise.resolve(), progress: null }
-  entry.work = start((done, total) => {
-    entry.progress = { done, total }
+  entry.work = start((done, total, paused) => {
+    entry.progress = { done, total, paused }
     publish()
   }).finally(() => {
     running.delete(key)

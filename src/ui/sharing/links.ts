@@ -1,8 +1,10 @@
 import type { Session } from '../../app/session'
-import type { Id, LibraryView, Share } from '../../domain/types'
+import type { FileNode, Id, LibraryView, Share } from '../../domain/types'
 import type { Progress } from './stopping'
 
+import { isPhoto } from '../../domain/share-manifest'
 import { errorCode } from '../../platform/port'
+import { kindFor } from '../files/kinds'
 import { itemsText } from '../shared/format'
 import { once } from './stopping'
 
@@ -17,12 +19,16 @@ export const linkState = (view: LibraryView, kind: Share['kind'], target: Id): L
   return ending ? { ending } : null
 }
 
+/** Whether to offer "Include places" for a file: a photo or a video by its type or, since some were given none, by its name. */
+export const offersPlaces = (view: LibraryView, file: FileNode): boolean =>
+  isPhoto(view.contents.get(file.contentId)) || ['image', 'video'].includes(kindFor({ node: file }))
+
 export const makeKey = (kind: Share['kind'], target: Id): string => `make:${kind}:${target}`
 
 export const endKey = (id: Id): string => `end:${id}`
 
-export const makeLink = (session: Session, kind: Share['kind'], target: Id): Promise<void> =>
-  once(makeKey(kind, target), onProgress => session.shares.create(kind, target, onProgress))
+export const makeLink = (session: Session, kind: Share['kind'], target: Id, places: boolean): Promise<void> =>
+  once(makeKey(kind, target), onProgress => session.shares.create(kind, target, { places }, onProgress))
 
 export const endLink = (session: Session, id: Id): Promise<void> => once(endKey(id), onProgress => session.shares.end(id, onProgress))
 
@@ -50,9 +56,11 @@ export const linkRow = (share: Share, running: ReadonlyMap<string, Progress>): {
 export const endFailure = (error: unknown): string =>
   errorCode(error) === 'quota' ? 'Not enough storage to finish stopping.' : 'Stopping could not finish.'
 
-const SENTENCE = /^[A-Z][^.!?\n]{0,100}[.!?]$/
+// A sentence written for people, which may name a file. Anything else is a message of the machinery.
+const SENTENCE = /^[A-Z](?:[^".!?\n]|"[^"\n]{1,255}"){0,100}[.!?]$/
 
 export const makeFailure = (error: unknown): string => {
   if (errorCode(error) === 'quota') return 'Not enough storage to share.'
+  if (errorCode(error) === 'rate') return 'Upload limit reached for this hour. Try again later.'
   return error instanceof Error && SENTENCE.test(error.message) ? error.message : 'The link could not be made.'
 }

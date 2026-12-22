@@ -117,7 +117,7 @@ export const createProviders = (deps: Deps): ProviderCommands => {
             }
             return
           }
-          await replicate(deps, content, backendId, deps.health, { clearOmit: true })
+          await replicate(deps, content, backendId, deps.health, { omitted: 'clear' })
           if (backendId === FKN_BACKEND) deps.refreshQuota?.()
           return
         }

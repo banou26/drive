@@ -1,5 +1,5 @@
 import type { Fields } from './check'
-import type { FileNode, FolderNode, Id, LibraryView, ShareFile, ShareManifest } from './types'
+import type { Content, FileNode, FolderNode, Id, LibraryView, Media, ShareFile, ShareManifest } from './types'
 
 import { FKN_LOCATOR, hasExactly, isCount, isFields, isMedia, isObjectRef, KEY, matches, TINT } from './check'
 import { safeName, validName } from './name'
@@ -30,6 +30,24 @@ export const filesOfFolder = (view: LibraryView, folderId: Id): Picked => {
 
 export const filesOfAlbum = (view: LibraryView, albumId: Id): Picked => ({ folders: [], files: albumItems(view, albumId) })
 
+const BARE = '_bare_'
+
+/**
+ * A new id for a bare copy of a content: the same photo or video without where it was taken, for a link that does not
+ * include places. It is a content of its own, with an FKN copy and no file, and its id says whose copy it is. It is
+ * needed only as long as a file has the original and the link lives.
+ */
+export const bareId = (contentId: Id): Id => `${contentId}${BARE}${crypto.randomUUID().slice(0, 8)}`
+
+/** The content a bare copy was made of, `null` for any other content. */
+export const originalOf = (contentId: Id): Id | null => {
+  const at = contentId.indexOf(BARE)
+  return at < 0 ? null : contentId.slice(0, at)
+}
+
+/** The content the link of a file opens. */
+export const linkedOf = (file: FileNode): Id => file.bareCopy ?? file.contentId
+
 /** The FKN copy a link hands out for a content. */
 export const fknCopy = (view: LibraryView, contentId: Id): { locator: string, key: string } | null => {
   const content = view.contents.get(contentId)
@@ -37,9 +55,23 @@ export const fknCopy = (view: LibraryView, contentId: Id): { locator: string, ke
   return content && replica ? { locator: replica.locator, key: replica.key ?? content.key } : null
 }
 
-const linkName = (name: string): string => validName(name) ?? safeName(name)
+/** A photo or video, by what Drive read of it or only by its type, like a camera's raw file. */
+export const isPhoto = (content: Content | undefined): boolean =>
+  content !== undefined && (content.media !== undefined || /^(?:image|video)\//.test(content.mime))
 
-/** The manifest of `picked`. Every file needs an FKN copy; `thumbs` places a content's picture in the link's own pack. */
+/** Whether one of these contents, which a link opens, says where it was taken, as far as Drive has read. */
+export const tellsPlace = (view: LibraryView, contentIds: readonly Id[]): boolean =>
+  contentIds.some(id => view.contents.get(id)?.media?.place !== undefined)
+
+/** What a photo or video says about itself, but for where it was taken. */
+export const withoutPlace = ({ place: _place, ...media }: Media): Media => media
+
+export const linkName = (name: string): string => validName(name) ?? safeName(name)
+
+/**
+ * The manifest of `picked`. `bare` holds the bare copies by the content each was made of, and is `null` when the link
+ * includes places. Every other file needs an FKN copy. `thumbs` places a content's picture in the link's own pack.
+ */
 export const buildManifest = (view: LibraryView, options: {
   kind: ShareManifest['kind']
   name: string
@@ -47,12 +79,13 @@ export const buildManifest = (view: LibraryView, options: {
   picked: Picked
   pack: ShareManifest['pack']
   thumbs: ReadonlyMap<Id, Thumb>
+  bare: ReadonlyMap<Id, { locator: string, key: string }> | null
 }): ShareManifest => {
-  const { kind, picked, thumbs } = options
+  const { kind, picked, thumbs, bare } = options
   const indexes = new Map(picked.folders.map((folder, index) => [folder.id, index]))
   const folderOf = (id: Id) => indexes.get(parentOf(view, id) ?? '') ?? -1
   const files = picked.files.map((file): ShareFile => {
-    const copy = fknCopy(view, file.contentId)
+    const copy = bare?.get(file.contentId) ?? fknCopy(view, file.contentId)
     const content = view.contents.get(file.contentId)
     if (!copy || !content) throw new Error(`"${file.name}" has no copy a link can reach.`)
     const thumb = thumbs.get(content.id)
@@ -61,8 +94,9 @@ export const buildManifest = (view: LibraryView, options: {
       folder: kind === 'album' ? -1 : folderOf(file.id),
       size: content.size,
       modifiedAt: file.modifiedAt,
-      ...copy,
-      ...(content.media ? { media: content.media } : {}),
+      locator: copy.locator,
+      key: copy.key,
+      ...(content.media ? { media: bare ? withoutPlace(content.media) : content.media } : {}),
       ...(thumb ? { thumb } : {}),
     }
   })
@@ -74,6 +108,7 @@ export const buildManifest = (view: LibraryView, options: {
     folders: picked.folders.map((folder, index) => ({ name: linkName(folder.name), parent: index === 0 ? -1 : folderOf(folder.id) })),
     files,
     pack: options.pack,
+    ...(bare ? {} : { places: true }),
   }
 }
 
@@ -98,9 +133,10 @@ const isListed = (value: unknown, manifest: Fields, folders: number) =>
   && (value.thumb === undefined || (manifest.pack !== null && isThumb(value.thumb)))
 
 const isManifest = (value: unknown): value is ShareManifest =>
-  isFields(value) && hasExactly(value, ['v', 'kind', 'name', 'madeAt', 'folders', 'files', 'pack'])
+  isFields(value) && hasExactly(value, ['v', 'kind', 'name', 'madeAt', 'folders', 'files', 'pack'], ['places'])
   && value.v === 1 && (value.kind === 'folder' || value.kind === 'album') && isName(value.name) && isCount(value.madeAt)
-  && (value.pack === null || isObjectRef(value.pack)) && isFolders(value.folders, value.kind)
+  && (value.pack === null || isObjectRef(value.pack)) && (value.places === undefined || value.places === true)
+  && isFolders(value.folders, value.kind)
   && Array.isArray(value.files) && value.files.length <= SHARE_MAX_FILES
   && value.files.every((file: unknown) => isListed(file, value, (value.folders as unknown[]).length))
 
@@ -117,8 +153,8 @@ export const decodeManifest = (bytes: Uint8Array): ShareManifest | null => {
 const exposures = new WeakMap<LibraryView, ReadonlyMap<Id, ReadonlySet<Id>>>()
 
 /**
- * The contents a live link names, each with the ids of the links naming it: a shared file names its content, and a
- * folder or album link that is not ending names each copy it listed while that copy is still the content's FKN copy.
+ * The contents a live link names, each with the ids of the links naming it: a shared file names the content its link
+ * opens, and a folder or album link that is not ending each copy it listed while that is still the content's FKN copy.
  */
 export const exposure = (view: LibraryView): ReadonlyMap<Id, ReadonlySet<Id>> => {
   const cached = exposures.get(view)
@@ -129,7 +165,7 @@ export const exposure = (view: LibraryView): ReadonlyMap<Id, ReadonlySet<Id>> =>
     set.add(by)
     named.set(contentId, set)
   }
-  for (const node of view.nodes.values()) if (isFile(node) && node.sharedAt !== null) add(node.contentId, node.id)
+  for (const node of view.nodes.values()) if (isFile(node) && node.sharedAt !== null) add(linkedOf(node), node.id)
   for (const share of view.shares.values()) {
     if (share.ending) continue
     for (const [contentId, locator] of share.exposed) if (fknCopy(view, contentId)?.locator === locator) add(contentId, share.id)

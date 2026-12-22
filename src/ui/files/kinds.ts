@@ -24,7 +24,7 @@ const extensions: Partial<Record<FileKind, string>> = {
   sheet: 'xls xlsx xlsm ods numbers tsv csv',
   slides: 'ppt pptx pptm odp key',
   pdf: 'pdf',
-  image: 'jpg jpeg png gif bmp webp avif heic heif tif tiff svg dng raw ico',
+  image: 'jpg jpeg png gif bmp webp avif heic heif jxl tif tiff svg dng raw arw cr2 cr3 nef orf raf rw2 ico',
   video: 'mp4 mov mkv m4v webm avi mpg mpeg wmv flv 3gp',
   audio: 'mp3 m4a ogg wav flac aac aiff wma opus m3u m3u8',
   archive: 'zip rar 7z tar tgz gz bz2 xz zst',
@@ -36,7 +36,7 @@ for (const kind of Object.keys(extensions) as FileKind[]) {
   for (const ext of extensions[kind]?.split(' ') ?? []) byExtension.set(ext, kind)
 }
 
-export const kindFor = (row: Row): FileKind => {
+export const kindFor = (row: Pick<Row, 'node' | 'media'>): FileKind => {
   if (!isFile(row.node)) return 'folder'
   if (row.media) return row.media
   const name = row.node.name

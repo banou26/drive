@@ -102,24 +102,4 @@ describe('actions', () => {
     expect(node('a')).toMatchObject({ trashedAt: null, parentId: null })
     expect(isTrashed(library.view(), 'f')).toBe(false)
   })
-
-  test('share marks a file once, and refuses a folder or a file with no FKN copy', async () => {
-    const { actions, node, library } = await setup()
-    await expect(actions.share('f')).rejects.toThrow('This file cannot be shared.')
-    await library.commit([{ e: 'content', id: 'c-f', g: 'replica', k: FKN_BACKEND, v: { locator: 'https://cdn.fkn.app/x', encrypted: true, storedSize: 31 } }])
-    await expect(actions.share('a')).rejects.toThrow('Only a file can be shared.')
-    await expect(actions.share('missing')).rejects.toThrow('Only a file can be shared.')
-    expect(node('f')?.sharedAt).toBe(null)
-    const commits: number[] = []
-    const commit = library.commit
-    library.commit = drafts => {
-      commits.push(drafts.length)
-      return commit(drafts)
-    }
-    await actions.share('f')
-    expect(node('f')?.sharedAt).toBe(5_000)
-    await actions.share('f')
-    expect(node('f')?.sharedAt).toBe(5_000)
-    expect(commits).toEqual([1])
-  })
 })

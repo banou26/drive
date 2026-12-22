@@ -91,8 +91,7 @@ export const startApp = (platform: Platform, providers: ReadonlyMap<string, Site
     if (visible()) sync()
   }, SYNC_MS)
   window.addEventListener('beforeunload', event => {
-    const session = app.state().session
-    if (session && (session.library.pending() || session.uploads.busy())) event.preventDefault()
+    if (app.state().session?.busy()) event.preventDefault()
   })
   return app
 }

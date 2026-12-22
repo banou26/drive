@@ -4,6 +4,7 @@ import type { Content, FileNode, Id, LibraryView, Replica } from '../domain/type
 
 import { folded, placePath, taggedPath, tagOf } from '../backends/place'
 import { isPack, packsInUse, packsOf } from '../domain/photos'
+import { exposure, originalOf } from '../domain/share-manifest'
 import { isTrashed, pathOf } from '../domain/tree'
 import { FKN_BACKEND, isFile } from '../domain/types'
 
@@ -122,13 +123,23 @@ export const leaveCopy = ({ size, mime, key, sha256 }: Content, { backendId, ...
 
 const leavings = new WeakMap<LibraryView, Set<Id>>()
 
-/** The contents that are leaving and that no file and no picture needs again. */
+/**
+ * The contents that are leaving and that no file and no picture needs again. A bare copy needs no mark: it leaves once no
+ * file has the original or no live link names it.
+ */
 export const leavingContents = (view: LibraryView): ReadonlySet<Id> => {
   const cached = leavings.get(view)
   if (cached) return cached
   const files = referencedContents(view)
   const packs = packsInUse(view)
-  const left = new Set([...view.contents.values()].filter(content => isLeaving(content) && !files.has(content.id) && !packs.has(content.id)).map(({ id }) => id))
+  const links = exposure(view)
+  const isLeft = (content: Content) => {
+    const original = originalOf(content.id)
+    return original === null
+      ? isLeaving(content) && !files.has(content.id) && !packs.has(content.id)
+      : !files.has(original) || !links.has(content.id)
+  }
+  const left = new Set([...view.contents.values()].filter(isLeft).map(({ id }) => id))
   leavings.set(view, left)
   return left
 }

@@ -7,6 +7,7 @@ import { ChevronLeft, ChevronRight, Download, Info, X } from 'lucide-react'
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 
+import { withoutPlace } from '../../domain/share-manifest'
 import { download } from '../../transfer/streams'
 import IconButton from '../shared/icon-button'
 import { factRows } from '../viewer/info'
@@ -98,7 +99,7 @@ const LinkViewer = ({ objects, media, manifest, order, item, album, onShow, onCl
           </div>
           <IconButton css={edgeStyle} icon={ChevronRight} label="Next" disabled={next === undefined} onClick={() => next !== undefined && onShow(next)} />
         </div>
-        {info ? <InfoPanel rows={factRows(file)} /> : null}
+        {info ? <InfoPanel rows={factRows(manifest.places || !file.media ? file : { ...file, media: withoutPlace(file.media) })} /> : null}
       </div>
     </dialog>,
     document.body,

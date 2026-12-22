@@ -1,5 +1,7 @@
 // One tab can see several accounts over its life, so nothing of one account's session may outlive a change of account.
 import type { App } from '../../src/app/app'
+import type { Session } from '../../src/app/session'
+import type { Draft } from '../../src/domain/ops'
 import type { Platform } from '../../src/platform/port'
 
 import { describe, expect, test, vi } from 'vite-plus/test'
@@ -24,8 +26,7 @@ const untilApp = (app: App, check: () => boolean) =>
     })
   })
 
-const setup = (account: string | null = 'alice') => {
-  const server = createFakeServer()
+const setup = (account: string | null = 'alice', server = createFakeServer()) => {
   const device = createFakePlatform(server, { account })
   const counts = { quota: 0, list: 0, all: 0, journals: 0, holds: 0 }
   let journaled = () => {}
@@ -159,6 +160,80 @@ describe('the app', () => {
     expect([...session.library.view().nodes.keys()]).toEqual(['restored'])
     expect(counts.quota).toBe(1)
     await vi.waitFor(() => expect([counts.quota, server.objectUrls('alice')]).toEqual([2, []]), 4_000)
+    app.close()
+  })
+
+  /** A session with `a.txt` and `b.txt` in the folder `trip`, two files over one stored copy, and that copy's locator. */
+  const twins = async () => {
+    const rig = setup()
+    const session = await rig.ready()
+    const { replica: { backendId, ...replica }, key } = await session.backends().get(FKN_BACKEND)!.put(new Blob(['one']))
+    const copy: Draft[] = [
+      { e: 'content', id: 'c-a', g: 'blob', v: { size: 3, mime: 'text/plain', key } },
+      { e: 'content', id: 'c-a', g: 'replica', k: backendId, v: replica },
+      { e: 'file', id: 'b', g: 'body', v: { contentId: 'c-a', modifiedAt: 2 } },
+    ]
+    const second = file('b', 'b.txt', 'trip').filter(draft => draft.e === 'file' && draft.g !== 'body')
+    await session.library.commit([...folder('trip'), ...file('a', 'a.txt', 'trip'), ...second, ...copy])
+    return { ...rig, session, old: replica.locator }
+  }
+  const locatorIn = ({ library }: Session) => library.view().contents.get('c-a')?.replicas[0]?.locator
+
+  test.for([
+    ['by itself', (session: Session) => session.purge(['a'])],
+    ['with the whole trash', (session: Session) => session.emptyTrash()],
+  ] as const)('a shared file deleted for good %s leaves its link nothing to open, though another file has the same bytes', async ([, purge]) => {
+    const { app, server, session, old } = await twins()
+    await session.share('a')
+    await session.actions.trash(['a'])
+    await purge(session)
+    await until(session.library, () => locatorIn(session) !== old)
+    await vi.waitFor(() => expect(server.objectUrls('alice')).toEqual([locatorIn(session)]))
+    app.close()
+  })
+
+  test('so does one that has been in the trash for 30 days, once the app starts', async () => {
+    const { app, server, session, old } = await twins()
+    await session.share('a')
+    await session.actions.trash(['a'])
+    app.close()
+    await server.advance(31 * 24 * 60 * 60_000)
+    const again = setup('alice', server)
+    const next = await again.ready()
+    await until(next.library, () => locatorIn(next) !== old)
+    await vi.waitFor(() => expect(server.objectUrls('alice')).toEqual([locatorIn(next)]))
+    again.app.close()
+  })
+
+  test('closing the tab would lose a link that is being made, and an upload', async () => {
+    const { app, device, session } = await twins()
+    expect(session.busy()).toBe(false)
+    for (const make of [() => session.shares.create('folder', 'trip'), () => session.share('missing').catch(() => {})]) {
+      const release = device.hold('objects.put')
+      const making = make()
+      expect(session.busy()).toBe(true)
+      release()
+      await making
+      await vi.waitFor(() => expect(session.busy()).toBe(false))
+    }
+    session.uploads.add([{ file: new File(['x'], 'x.txt'), path: [] }], null)
+    await vi.waitFor(() => expect(session.uploads.busy()).toBe(true))
+    expect(session.busy()).toBe(true)
+    app.close()
+  })
+
+  test('a link made while another one ends lists the copies that stay', async () => {
+    const { app, device, session, old } = await twins()
+    const first = await session.shares.create('folder', 'trip')
+    const release = device.hold('objects.put')
+    const ending = session.shares.end(first)
+    await until(session.library, () => session.library.view().shares.get(first)?.ending === true)
+    const making = session.shares.create('folder', 'trip')
+    release()
+    await ending
+    const second = await making
+    expect(locatorIn(session)).not.toBe(old)
+    expect(session.library.view().shares.get(second)?.exposed).toEqual([['c-a', locatorIn(session)]])
     app.close()
   })
 

@@ -59,6 +59,7 @@ export const dialogError = css`
   margin: 8px 0 0;
   color: var(--danger);
   font-size: 13px;
+  overflow-wrap: anywhere;
 `
 
 const FOCUSABLE = 'button:not(:disabled), input:not(:disabled), select:not(:disabled), a[href], [tabindex]:not([tabindex="-1"])'
