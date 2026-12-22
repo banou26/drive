@@ -1,9 +1,9 @@
 import type { Box, ReadAt } from './boxes'
 
-import { SNIFF_BYTES, sniffInline } from '../domain/sniff'
+import { isVideoContainer, SNIFF_BYTES, sniffInline } from '../domain/sniff'
 import { child, children, topBoxes, typeOf, u32 } from './boxes'
 import { TYPE_SIZES } from './exif'
-import { readMetadataItems } from './heif'
+import { MAX_META, readMetadataItems } from './heif'
 
 /** Bytes that take the place of a file's own from `at` on. */
 export type Patch = { at: number, bytes: Uint8Array<ArrayBuffer> }
@@ -13,8 +13,11 @@ type Find = (read: ReadAt, size: number) => Promise<Patch[]>
 const BLOCK = 262_144
 const MAX_READ = 256 * 1_048_576
 const MAX_METADATA = 64 * 1_048_576
+const MAX_TEXT = 16 * 1_048_576
 const MAX_TAKEOUT = 1_048_576
+const MAX_VIDEO_TAGS = 1_048_576
 const MAX_TAGS = 512
+const MAX_GPS_DIRECTORIES = 4
 const MAX_GPS_VALUE = 4_096
 const MAX_TOP_BOXES = 100
 const MAX_LATE_CHUNKS = 100
@@ -23,11 +26,12 @@ const EXIF_HEADER = 'Exif\0\0'
 // What a file made of boxes begins with: an MP4, MOV, HEIF or JPEG XL.
 const FIRST_BOXES = new Set(['ftyp', 'moov', 'mdat', 'wide', 'free', 'skip', 'JXL '])
 
-// A field of XMP, written as an attribute or as an element: coordinates in any vocabulary (`exif:GPSLatitude`,
-// `drone-dji:GpsLongtitude`, `drone-dji:LRFTargetLat`), and the names of places that editors write.
-const FIELD = '(?:[\\w-]{1,40}:\\w{0,40}(?:gps|latitude|longt?itude|lrftarget)\\w{0,40}'
-  + '|(?:photoshop|photomechanic|iptc\\w{0,15}):(?:city|state|provincestate|country\\w{0,10}|sublocation|worldregion|location\\w{0,10})'
-  + '|xmpdm:shotlocation)'
+// The names of places that editors write into XMP.
+const NAMES = '(?:photoshop|photomechanic|iptc\\w{0,15}):(?:city|state|provincestate|country\\w{0,10}|sublocation|worldregion|location\\w{0,10})'
+  + '|xmpdm:shotlocation'
+// A field of XMP, written as an attribute or as an element: one of those, or coordinates in any vocabulary
+// (`exif:GPSLatitude`, `drone-dji:GpsLongtitude`, `drone-dji:LRFTargetLat`).
+const FIELD = `(?:[\\w-]{1,40}:\\w{0,40}(?:gps|latitude|longt?itude|lrftarget)\\w{0,40}|${NAMES})`
 // The last is no XMP but what Sony writes in its videos and beside them.
 const XMP_PLACE = new RegExp(`\\b${FIELD}\\s*=\\s*(?:"[^"]*"|'[^']*')|<(${FIELD})(?:\\s[^<>]*)?(?:/>|>[^]{0,2000}?</\\1\\s*>)`
   + '|<group\\s+name="exifgps"\\s*>[^]{0,5000}?</group\\s*>', 'gi')
@@ -35,7 +39,12 @@ const XMP_PLACE = new RegExp(`\\b${FIELD}\\s*=\\s*(?:"[^"]*"|'[^']*')|<(${FIELD}
 const IPTC_PLACES = new Set([26, 27, 90, 92, 95, 100, 101])
 // How long each part behind the picture is, in the XMP of a motion photo.
 const BEHIND = /\b(?:\w{0,20}Item:Length|\w{1,20}:MicroVideoOffset)(?:\s*=\s*["']|>)(\d{1,15})/g
-const NAMED_PLACE = /gps|latitude|longt?itude/i
+const NAMED_PLACE = new RegExp(`gps|latitude|longt?itude|${NAMES}`, 'i')
+// A position as phones write it into a video, "+35.6586+139.7454/".
+const ISO_6709 = /[+-]\d{2,6}(?:\.\d{1,12})?[+-]\d{3,7}(?:\.\d{1,12})?(?:[+-]\d{1,6}(?:\.\d{1,12})?)?(?:CRS[\w-]{1,20})?\//g
+// An object of a JSON with no other in it. The strings outside of one are found too, since they can have braces.
+const FLAT_OBJECT = /"(?:[^"\\]|\\.)*"|\{(?:[^{}"]|"(?:[^"\\]|\\.)*")*\}/g
+const NAME_OR_VALUE = /("(?:[^"\\]|\\.)*")(\s*:)?|-?\d[\d.eE+-]*/g
 
 const unseen = new Error('This file is too large or too tangled to tell where it says its place.')
 
@@ -73,8 +82,8 @@ const within = async (read: ReadAt, start: number, size: number, find: Find): Pr
 /** Blanks each part that `find` names, with spaces, so XMP stays well formed. */
 const blanking = (find: (bytes: Uint8Array) => Array<[at: number, length: number]>): Find => async (read, size) => {
   // A size past the end of the file is a broken one.
-  if (size > MAX_METADATA && (await read(MAX_METADATA, 1)).length > 0) throw unseen
-  const bytes = (await read(0, Math.min(size, MAX_METADATA))).slice()
+  if (size > MAX_TEXT && (await read(MAX_TEXT, 1)).length > 0) throw unseen
+  const bytes = (await read(0, Math.min(size, MAX_TEXT))).slice()
   const found = find(bytes)
   for (const [at, length] of found) bytes.fill(0x20, at, at + length)
   return found.length > 0 ? [{ at: 0, bytes }] : []
@@ -92,12 +101,35 @@ const inIptc = blanking(bytes => {
   return found
 })
 
-/** What Google Takeout writes beside a photo: each number about its place becomes a zero. */
+/** Content Credentials, a signed record of how a picture was made. No part of it can change, so one that names a place goes whole. */
+const inCredentials: Find = async (read, size) => {
+  if (size > MAX_METADATA) throw unseen
+  return NAMED_PLACE.test(latin1(await read(0, size))) ? [{ at: 0, bytes: new Uint8Array(size) }] : []
+}
+
+/** What Google Takeout writes beside a photo and into an album: in each object with a latitude, numbers become zeros and texts spaces. */
 const inTakeout: Find = async (read, size) => {
   if (size > MAX_TAKEOUT) return []
-  return [...latin1(await read(0, size)).matchAll(/"geoData(?:Exif)?"\s*:\s*\{[^{}]*\}/g)].flatMap(({ index, 0: place }) =>
-    [...place.matchAll(/-?\d[\d.eE+-]*/g)].filter(([number]) => Number(number) !== 0)
-      .map(number => ({ at: index + number.index, bytes: new TextEncoder().encode('0'.padEnd(number[0].length)) })))
+  const text = latin1(await read(0, size))
+  // A JSON that someone else wrote can have a field of the same name.
+  if (!/"(?:photoTakenTime|enrichments)"/.test(text)) return []
+  return [...text.matchAll(FLAT_OBJECT)].filter(([object]) => /^\{[^]*"latitude\w*"\s*:/.test(object)).flatMap(({ index, 0: place }) =>
+    [...place.matchAll(NAME_OR_VALUE)].filter(([value, , isName]) => !isName && Number(value) !== 0)
+      .map(({ index: from, 0: value, 1: string }) => ({
+        at: index + from,
+        bytes: new TextEncoder().encode(string ? `"${' '.repeat(string.length - 2)}"` : '0'.padEnd(value.length)),
+      })))
+}
+
+/** The tags of a video that is no MP4, which are at one of its ends. A converter keeps a phone's position there. */
+const inTags: Find = async (read, size) => {
+  const patches: Patch[] = []
+  for (const at of [0, Math.max(0, size - MAX_VIDEO_TAGS)]) {
+    for (const { index, 0: position } of latin1(await read(at, MAX_VIDEO_TAGS)).matchAll(ISO_6709)) {
+      patches.push({ at: at + index, bytes: new Uint8Array(position.length).fill(0x20) })
+    }
+  }
+  return patches
 }
 
 /** Reads the directories of a TIFF, the first one at once, with where the value of each tag lies. */
@@ -123,13 +155,17 @@ const tiffOf = async (read: ReadAt) => {
 const inTiff: Find = async read => {
   const { directory, first } = await tiffOf(read)
   const patches: Patch[] = []
-  for (const { tag, value, at, length } of first) {
+  for (const { tag, at, length } of first) {
     if (tag === 700) patches.push(...await within(read, at, length, inXmp))
     // IPTC, and Photoshop's own block, which holds it too.
     if (tag === 0x83bb || tag === 0x8649) patches.push(...await within(read, at, length, inIptc))
     // Panasonic's raw files have a JPEG that says it all once more.
     if (tag === 0x2e) patches.push(...await within(read, at, length, inJpeg))
-    if (tag !== 0x8825) continue
+    if (tag === 0xcd41) patches.push(...await within(read, at, length, inCredentials))
+  }
+  const pointers = new Set(first.filter(({ tag }) => tag === 0x8825).map(({ value }) => value))
+  if (pointers.size > MAX_GPS_DIRECTORIES) throw unseen
+  for (const value of pointers) {
     const gps = await directory(value)
     // Where a camera has no position some leave a pointer that leads elsewhere, and blanking what is there would break the photo.
     if ((gps[0]?.tag ?? Infinity) > 31) continue
@@ -150,7 +186,11 @@ const inExifItem: Find = async (read, size) => {
 /** Exif when it says so or starts like it, XMP otherwise. */
 const inBlock: Find = async (read, size) => {
   const start = latin1(await read(0, 6)) === EXIF_HEADER ? 6 : 0
-  return start || /^(?:II\*\0|MM\0\*)/.test(latin1(await read(0, 4))) ? within(read, start, size - start, inTiff) : inXmp(read, size)
+  if (/^(?:II\*\0|MM\0\*)/.test(latin1(await read(start, 4)))) return within(read, start, size - start, inTiff)
+  if (start === 0) return inXmp(read, size)
+  // Exif too large for one segment of a JPEG goes on in the next, and its position can be in any part of it.
+  if ((await read(start, size - start)).some(byte => byte !== 0)) throw unseen
+  return []
 }
 
 /** Where the pictures behind the first one lie, by the list at `start` that a JPEG of several has, like a stereo camera's. */
@@ -169,13 +209,15 @@ const inJpeg: Find = async (read, size) => {
   const patches: Patch[] = []
   const behind: number[] = []
   const pictures: Array<[at: number, length: number]> = []
+  const signed: Patch[] = []
+  let named = false
   let stray = 0
   for (let at = 2; at + 4 <= size;) {
     const [first, marker = 0, high = 0, low = 0] = await read(at, 4)
     const length = Math.max(2, (high << 8) | low)
     // Every reader passes over bytes that do not belong here.
     if (first !== 0xff || marker === 0xff) {
-      if (++stray > MAX_STRAY) break
+      if (++stray > MAX_STRAY) throw unseen
       at++
     } else if (marker === 0xda || marker === 0xd9) break
     else if ((marker >= 0xd0 && marker <= 0xd7) || marker === 0x01) at += 2
@@ -185,10 +227,16 @@ const inJpeg: Find = async (read, size) => {
         behind.push(...[...latin1(await read(at + 4, length - 2)).matchAll(BEHIND)].map(([, count]) => Number(count)))
       }
       if (marker === 0xed) patches.push(...await within(read, at + 4, length - 2, inIptc))
+      if (marker === 0xeb) {
+        // Content Credentials, which can go on in the next segment, so all of them go when one names a place.
+        named ||= NAMED_PLACE.test(latin1(await read(at + 4, length - 2)))
+        signed.push({ at: at + 4, bytes: new Uint8Array(length - 2) })
+      }
       if (marker === 0xe2 && latin1(await read(at + 4, 4)) === 'MPF\0') pictures.push(...await picturesOf(read, at + 8))
       at += 2 + length
     }
   }
+  if (named) patches.push(...signed)
   for (const [at, length] of pictures) patches.push(...await within(read, at, length, inFile))
   let start = size
   for (const length of behind.reverse()) {
@@ -213,7 +261,7 @@ const cleanChunk = async (chunk: Uint8Array): Promise<Uint8Array | null> => {
   const [keyword = '', compressed] = type === 'eXIf' ? [] : latin1(chunk.subarray(4)).split('\0', 2)
   const clean = chunk.slice()
   // Metadata that is packed or written out in digits goes whole and unread: a chunk of a type nobody knows is passed over.
-  if (NAMED_PLACE.test(keyword) || /^Raw profile type (?!ic[cm])/.test(keyword) || (keyword === 'XML:com.adobe.xmp' && compressed?.[0] === '\x01')) {
+  if (NAMED_PLACE.test(type === 'caBX' ? latin1(chunk) : keyword) || /^Raw profile type (?!ic[cm])/.test(keyword) || (keyword === 'XML:com.adobe.xmp' && compressed?.[0] === '\x01')) {
     clean.fill(0).set([0x76, 0x6f, 0x49, 0x64])
     return clean
   }
@@ -222,7 +270,8 @@ const cleanChunk = async (chunk: Uint8Array): Promise<Uint8Array | null> => {
   return patches.length > 0 ? clean : null
 }
 
-const TEXT_CHUNKS = /eXIf|iTXt|tEXt|zTXt/g
+// The last has Content Credentials.
+const TEXT_CHUNKS = /eXIf|iTXt|tEXt|zTXt|caBX/g
 
 /** The metadata of a PNG is before its pixels or at its end, where each part is found by its checksum. */
 const inPng: Find = async (read, size) => {
@@ -262,6 +311,7 @@ const inWebp: Find = async (read, size) => {
     const head = await read(at, 8)
     const length = new DataView(head.buffer, head.byteOffset).getUint32(4, true)
     if (/EXIF|XMP /.test(typeOf(head, 0))) patches.push(...await within(read, at + 8, length, inBlock))
+    if (typeOf(head, 0) === 'C2PA') patches.push(...await within(read, at + 8, length, inCredentials))
     at += 8 + length + (length & 1)
   }
   return patches
@@ -327,19 +377,30 @@ const inXmlMeta: Find = async (read, size) => {
   return xml ? within(read, xml.start, xml.end - xml.start, inXmp) : []
 }
 
+/** XMP or Content Credentials, by the id in front of it. */
+const inUuid: Find = async (read, size) => (latin1(await read(0, 4)) === '\xd8\xfe\xc3\xd6' ? inCredentials : inXmp)(read, size)
+
 const inMovie: Find = async (read, size) => {
-  // `mpvd` is the video of a motion photo, and `uuid` can be XMP behind an id. The last two are JPEG XL's.
-  const finds: Record<string, Find | undefined> = { moov: inMoov, meta: inXmlMeta, mpvd: inMovie, uuid: inXmp, 'xml ': inXmp, Exif: inExifItem }
+  // `mpvd` is the video of a motion photo. The last three are JPEG XL's.
+  const finds: Record<string, Find | undefined> = { moov: inMoov, meta: inXmlMeta, mpvd: inMovie, uuid: inUuid, 'xml ': inXmp, Exif: inExifItem, jumb: inCredentials }
   const patches: Patch[] = []
   let count = 0
+  let told = false
   for await (const box of topBoxes(read, size)) {
     const find = finds[box.type]
     if (find) patches.push(...await within(read, box.start, box.end - box.start, find))
+    told ||= box.type === 'moov' || box.type === 'meta'
     // A HEIF's list of its parts, which says where in the file each one is.
-    if (box.type === 'meta') patches.push(...await inHeif(read, size))
-    // Either of those two, packed.
-    if (box.type === 'brob') patches.push(await freed(read, box))
-    if (++count === MAX_TOP_BOXES) break
+    if (box.type === 'meta') {
+      if (box.end - box.start > MAX_META) throw unseen
+      patches.push(...await inHeif(read, size))
+    }
+    // The metadata of a JPEG XL, packed, and what else the JPEG had that it was made of.
+    if (box.type === 'brob' || box.type === 'jbrd') patches.push(await freed(read, box))
+    if (++count < MAX_TOP_BOXES) continue
+    // A video in so many parts says all about itself in front of them.
+    if (!told) throw unseen
+    break
   }
   return patches
 }
@@ -356,8 +417,9 @@ const inFile: Find = async (read, size) => {
   if (/^(?:II|MM)/.test(start)) return inTiff(read, size)
   if (start.startsWith('FUJIFILMCCD-RAW ')) return within(read, u32(head, 84) ?? 0, u32(head, 88) ?? 0, inJpeg)
   if (start.startsWith('{')) return inTakeout(read, size)
+  if (isVideoContainer(head)) return inTags(read, size)
   // What an editor writes beside a camera raw, and Sony beside a video.
-  return /adobe:ns:meta\/|nonRealTimeMeta/.test(start) ? inXmp(read, size) : []
+  return /^(?:\xef\xbb\xbf)?\s*<[^]*(?:adobe:ns:meta\/|nonRealTimeMeta)/.test(start) ? inXmp(read, size) : []
 }
 
 /**

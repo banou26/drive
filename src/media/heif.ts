@@ -4,7 +4,7 @@ import type { Exif } from './exif'
 import { child, children, topBoxes, typeOf, u16, u32, u64 } from './boxes'
 import { readTiff } from './exif'
 
-const MAX_META = 4 * 1_048_576
+export const MAX_META = 4 * 1_048_576
 const MAX_EXIF = 1_048_576
 const MAX_PIXELS = 100_000_000
 

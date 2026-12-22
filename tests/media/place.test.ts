@@ -167,6 +167,22 @@ group('a JPEG', () => {
     expect(await placePatches(readAt(file), file.length)).toEqual([])
   })
 
+  test('whose Exif goes on in a second segment cannot be told', async () => {
+    const block = camera(true, { more: [asciiTag(0x010e, 'x'.repeat(65_400))] })
+    const file = jpeg(exifSegment(block.slice(0, 65_527)), exifSegment(block.slice(65_527)))
+    expect(await placePatches(readAt(file), file.length)).toBe(null)
+  })
+
+  test('with an Exif segment of nothing but zeros is left alone', async () => {
+    const file = jpeg(exifSegment(zeros(100)))
+    expect(await placePatches(readAt(file), file.length)).toEqual([])
+  })
+
+  test('that begins behind very many bytes that do not belong there cannot be told', async () => {
+    const file = jpeg(segment(0xe0, zeros(14)), zeros(5_000), exifSegment(camera(true)))
+    expect(await placePatches(readAt(file), file.length)).toBe(null)
+  })
+
   test('is read once, however many segments it has', async () => {
     const file = jpeg(...Array.from({ length: 50 }, () => segment(0xe2, zeros(200))), exifSegment(camera(true)))
     const asked: number[] = []
@@ -225,15 +241,15 @@ group('other pictures', () => {
     expect(count(await cleaned(file), be32(SECONDS))).toBe(0)
   })
 
-  test('a HEIC that says its Exif is larger than any camera makes cannot be told', async () => {
-    const length = 65 * 1_048_576
+  test('a HEIC whose Exif lies in parts larger than any camera makes cannot be told', async () => {
+    const length = 40 * 1_048_576
     const type = box('ftyp', ascii('heic'), zeros(4))
     const meta = (at: number) => box('meta', zeros(4),
       box('iinf', zeros(4), be16(1), box('infe', [2, 0, 0, 0], be16(1), zeros(2), ascii('Exif'), [0])),
-      box('iloc', zeros(4), [0x44, 0], be16(1), be16(1), be16(0), be16(1), be32(at), be32(length)))
+      box('iloc', zeros(4), [0x44, 0], be16(1), be16(1), be16(0), be16(2), be32(at), be32(length), be32(at + length), be32(length)))
     const start = type.length + meta(0).length + 8
-    const head = [...type, ...meta(start), ...be32(length + 8), ...ascii('mdat')]
-    expect(await placePatches(padded(head, start + length), start + length)).toBe(null)
+    const head = [...type, ...meta(start), ...be32(2 * length + 8), ...ascii('mdat')]
+    expect(await placePatches(padded(head, start + 2 * length), start + 2 * length) === null).toBe(true)
   })
 
   test('a HEIC that goes by a name of its own', async () => {
@@ -315,6 +331,47 @@ group('other pictures', () => {
     expect(await placePatches(readAt(file), file.length)).toEqual([])
   })
 
+  // A signed record of how a picture was made. Nobody can change a part of it, so it goes whole.
+  const signed = (place: string) => [...ascii(`jumbc2pa{${place}"exif:Make":"Nikon"}`)]
+  const GPS_CLAIM = signed('"exif:GPSLatitude":"35,39.365N",')
+  const uuid = (body: number[]) => box('uuid', [0xd8, 0xfe, 0xc3, 0xd6, 0x1b, 0x0e, 0x48, 0x3c, 0x92, 0x97, 0x58, 0x28, 0x87, 0x7e, 0xc4, 0x81], body)
+  const webp = (type: string, body: readonly number[]) => [...ascii(type), ...le32(body.length), ...body, ...zeros(body.length % 2)]
+  const inEvery = (body: number[]) => ({
+    JPEG: [...jpeg(segment(0xeb, body))],
+    PNG: [...png(chunk('caBX', body), IDAT)],
+    WebP: [...ascii('RIFF'), ...le32(20 + body.length + body.length % 2), ...ascii('WEBP'), ...webp('VP8 ', [1, 2, 3, 4]), ...webp('C2PA', body)],
+    TIFF: tiff(false, { root: [asciiTag(0x010f, 'Nikon'), { tag: 0xcd41, type: 7, count: body.length, data: body }] }),
+    HEIC: [...box('ftyp', ascii('heic'), zeros(4)), ...uuid(body), ...box('mdat', zeros(9))],
+    MP4: [...box('ftyp', ascii('isom'), zeros(4)), ...uuid(body), ...box('moov', box('mvhd', zeros(100)))],
+    'JPEG XL': [...box('JXL ', [0x0d, 0x0a, 0x87, 0x0a]), ...box('ftyp', ascii('jxl '), be32(0), ascii('jxl ')), ...box('jumb', body), ...box('jxlc', zeros(9))],
+  })
+
+  test.for(Object.keys(inEvery([])))('a %s loses Content Credentials that name a place, and keeps others', async kind => {
+    const file = (body: number[]) => new Uint8Array(inEvery(body)[kind as keyof ReturnType<typeof inEvery>])
+    expect(textOf(await cleaned(file(GPS_CLAIM)))).not.toMatch(/35,39|GPSLatitude|exif:Make/)
+    expect(textOf(await cleaned(file(signed('"photoshop:City":"Rawai",'))))).not.toMatch(NAMES)
+    expect(await placePatches(readAt(file(signed(''))), file(signed('')).length)).toEqual([])
+  })
+
+  test('a JPEG loses them from every segment they take', async () => {
+    const file = jpeg(segment(0xeb, GPS_CLAIM.slice(0, 32)), segment(0xeb, GPS_CLAIM.slice(32)))
+    expect(textOf(file)).toContain('39.365N')
+    expect(textOf(await cleaned(file))).not.toContain('39.365N')
+  })
+
+  test('a JPEG XL that was a JPEG loses what it keeps to turn into that again, which can name a place', async () => {
+    const start = [...box('JXL ', [0x0d, 0x0a, 0x87, 0x0a]), ...box('ftyp', ascii('jxl '), be32(0), ascii('jxl '))]
+    const clean = await cleaned(new Uint8Array([...start, ...box('jbrd', IPTC), ...box('jxlc', zeros(9))]))
+    expect(textOf(clean)).not.toMatch(NAMES)
+    expect(textOf(clean)).toContain('jxlc')
+  })
+
+  test('a HEIC whose list of parts is larger than Drive reads cannot be told', async () => {
+    const size = 5 * 1_048_576
+    const head = [...box('ftyp', ascii('heic'), zeros(4)), ...be32(size), ...ascii('meta')]
+    expect(await placePatches(padded(head, 16 + size), 16 + size)).toBe(null)
+  })
+
   test('a JPEG XL', async () => {
     const start = [...box('JXL ', [0x0d, 0x0a, 0x87, 0x0a]), ...box('ftyp', ascii('jxl '), be32(0), ascii('jxl '))]
     const packed = box('brob', ascii('Exif'), Array<number>(40).fill(7))
@@ -362,7 +419,7 @@ group('a camera\'s raw file', () => {
   const withXmp = (length: number) => [...ascii('II'), 42, 0, ...le32(8), 1, 0, ...le16(700), ...le16(1), ...le32(length), ...le32(26), ...zeros(4), ...ascii(NAMED)]
 
   test('with the many megabytes of XMP that Photoshop can pile up loses its places', async () => {
-    const patches = await placePatches(padded(withXmp(20 * 1_048_576), 21 * 1_048_576), 21 * 1_048_576)
+    const patches = await placePatches(padded(withXmp(15 * 1_048_576), 21 * 1_048_576), 21 * 1_048_576)
     const start = textOf(patches![0]!.bytes.subarray(0, NAMED.length))
     expect(start).toMatch(/Boats/)
     expect(start).not.toMatch(NAMES)
@@ -413,14 +470,31 @@ group('a video', () => {
     expect(textOf(clean)).toContain('a tool')
   })
 
-  test('of very many parts is not read to its end', async () => {
-    const file = new Uint8Array([...box('ftyp', ascii('iso5'), be32(0)), ...Array.from({ length: 1_500 }, () => box('mdat', zeros(1_000))).flat()])
+  test.for([
+    ['with what it says of itself first', [box('moov', mvhd)], []],
+    ['that has not said a thing by then', [], null],
+  ] as const)('of very many parts, %s, is not read to its end', async ([, first, answer]) => {
+    const file = new Uint8Array([...box('ftyp', ascii('iso5'), be32(0)), ...first.flat(), ...Array.from({ length: 1_500 }, () => box('mdat', zeros(1_000))).flat()])
     let read = 0
-    await placePatches((offset, length) => {
+    expect(await placePatches((offset, length) => {
       read += Math.min(length, file.length - offset)
       return readAt(file)(offset, length)
-    }, file.length)
+    }, file.length)).toEqual(answer)
     expect(read).toBeLessThan(file.length / 2)
+  })
+
+  // What ffmpeg writes when it puts a phone's clip into a file of that kind.
+  test.for([
+    ['Matroska or WebM', [0x1a, 0x45, 0xdf, 0xa3], [0x45, 0xa3, 0x88, ...ascii('LOCATION'), 0x44, 0x87, 0x92, ...ascii('+12.5824+098.1348/')]],
+    ['FLV', [...ascii('FLV'), 1, 5, 0, 0, 0, 9], [...be16(8), ...ascii('location'), 2, ...be16(26), ...ascii('+12.5824+098.1348+010.000/')]],
+  ] as const)('of another kind, %s, loses the position from its tags at either end', async ([, head, tag]) => {
+    const rest = [...ascii('ENCODER Lavf62 +12.5 -3/'), ...zeros(3_000_000)]
+    for (const file of [[...head, ...tag, ...rest], [...head, ...rest, ...tag]].map(bytes => new Uint8Array(bytes))) {
+      const clean = textOf(await cleaned(file))
+      expect(clean).not.toMatch(/12\.5824|098\.1348/)
+      expect(clean).toMatch(/location/i)
+      expect(clean).toContain('ENCODER Lavf62 +12.5 -3/')
+    }
   })
 
   test('with a box of a 64 bit size, which stays as it is', async () => {
@@ -507,10 +581,32 @@ group('what Google Takeout writes beside a photo', () => {
     })
   })
 
+  test('loses the places a person has put into an album', async () => {
+    const album = (name: string, description: string, latitudeE7: number) => ({
+      title: 'Holidays', access: 'protected', date: { timestamp: '1714946889' },
+      enrichments: [
+        { narrativeEnrichment: { text: 'Day 1 :} {"latitude' } },
+        { locationEnrichment: { location: [{ name, description, latitudeE7, longitudeE7: 0 }] } },
+        { mapEnrichment: { origin: { name, latitudeE7 }, destination: { name, latitudeE7 } } },
+        { narrativeEnrichment: { text: 'Day 2' } },
+      ],
+    })
+    const clean = await cleaned(new TextEncoder().encode(JSON.stringify(album('海 "Rawai" }', 'Phuket', 77_700_123), null, 2)))
+    expect(JSON.parse(new TextDecoder().decode(clean))).toEqual(album(' '.repeat(15), ' '.repeat(6), 0))
+  })
+
+  test('that is nothing but the start of a place again and again is done at once', async () => {
+    const file = new TextEncoder().encode(`{"photoTakenTime":{${'"geoData":{"latitude":1,'.repeat(40_000)}`)
+    const start = performance.now()
+    expect(await placePatches(readAt(file), file.length)).toEqual([])
+    expect(performance.now() - start).toBeLessThan(2_000)
+  })
+
   test.for([
-    ['has none', '{"title":"a.jpg","geoData":{"latitude":0.0,"longitude":0.0,"altitude":0.0}}'],
+    ['has none', '{"title":"a.jpg","photoTakenTime":{},"geoData":{"latitude":0.0,"longitude":0.0,"altitude":0.0}}'],
     ['is another JSON', '{"cities":[{"name":"Rawai","latitude":7.77,"longitude":98.32}]}'],
-    ['is far larger than those are', `{"geoData":{"latitude":7.77},"more":"${'a'.repeat(1_048_576)}"}`],
+    ['is someone\'s own with a field of that name', '{"shops":[{"name":"North","geoData":{"lat":41.9,"lng":12.5}}]}'],
+    ['is far larger than those are', `{"photoTakenTime":{},"geoData":{"latitude":7.77},"more":"${'a'.repeat(1_048_576)}"}`],
   ])('is left alone when it %s', async ([, text]) => {
     const file = new TextEncoder().encode(text)
     expect(await placePatches(readAt(file), file.length)).toEqual([])
@@ -624,6 +720,34 @@ group('any file', () => {
     }
     expect(await placePatches(read, size)).toBe(null)
     expect(fetched).toBeLessThan(300 * 1_048_576)
+  })
+
+  test('that starts with a page of another format, and has its XMP in it, is not taken for XMP', async () => {
+    const head = ascii('%PDF-1.6 <?xpacket begin=""?><x:xmpmeta xmlns:x="adobe:ns:meta/"/>')
+    const size = 65 * 1_048_576
+    expect(await placePatches(padded(head, size), size)).toEqual([])
+  })
+
+  /** Exif whose first directory names `pointers` GPS directories of 500 values, all the same one or each its own. */
+  const pointing = (pointers: number, apart: number) => {
+    const start = 14 + pointers * 12
+    const values = Array.from({ length: 500 }, (_, index) => [...le16(index % 32), ...le16(7), ...le32(4_096), ...le32(0)]).flat()
+    return new Uint8Array([
+      ...ascii('II'), 42, 0, ...le32(8), ...le16(pointers),
+      ...Array.from({ length: pointers }, (_, index) => [...le16(0x8825), ...le16(4), ...le32(1), ...le32(start + index * apart)]).flat(), ...zeros(4),
+      ...Array.from({ length: apart ? pointers : 1 }, () => [...le16(500), ...values, ...zeros(4)]).flat(),
+    ])
+  }
+
+  test('that names one GPS directory many times takes the memory of one', async () => {
+    const file = pointing(40, 0)
+    const patches = (await placePatches(readAt(file), file.length))!
+    expect(patches.reduce((sum, { bytes }) => sum + bytes.length, 0)).toBeLessThan(3 * 1_048_576)
+  })
+
+  test('that names many GPS directories cannot be told', async () => {
+    const file = pointing(40, 6_006)
+    expect(await placePatches(readAt(file), file.length)).toBe(null)
   })
 
   test('that names one large part many times takes little memory', async () => {
