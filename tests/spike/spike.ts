@@ -1,4 +1,4 @@
-// A page for the owner to try a real service in an attached frame by hand. It logs only facts that are safe to paste
+// A page to try a real service in an attached frame by hand. It logs only facts that are safe to paste
 // back: outcomes, host names, statuses, sizes and speeds. It never logs a cookie value, a token or a query string.
 import type { AttachedPage, FrameJar } from '../../src/platform/port'
 

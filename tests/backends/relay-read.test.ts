@@ -1,4 +1,4 @@
-// The owner's rule: every request leaves from the browser, and the FKN relay only ever makes a ranged GET of an S3
+// Every request leaves from the browser, and the FKN relay only ever makes a ranged GET of an S3
 // object the browser was refused, as a presigned url, so it never sees a credential. WebDAV never goes through it.
 import type { S3Config } from '../../src/domain/types'
 import type { Platform } from '../../src/platform/port'
