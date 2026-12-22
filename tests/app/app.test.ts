@@ -164,12 +164,12 @@ describe('the app', () => {
   })
 
   /** A session with `a.txt` and `b.txt` in the folder `trip`, two files over one stored copy, and that copy's locator. */
-  const twins = async () => {
+  const twins = async (text = 'one') => {
     const rig = setup()
     const session = await rig.ready()
-    const { replica: { backendId, ...replica }, key } = await session.backends().get(FKN_BACKEND)!.put(new Blob(['one']))
+    const { replica: { backendId, ...replica }, key } = await session.backends().get(FKN_BACKEND)!.put(new Blob([text]))
     const copy: Draft[] = [
-      { e: 'content', id: 'c-a', g: 'blob', v: { size: 3, mime: 'text/plain', key } },
+      { e: 'content', id: 'c-a', g: 'blob', v: { size: text.length, mime: 'text/plain', key } },
       { e: 'content', id: 'c-a', g: 'replica', k: backendId, v: replica },
       { e: 'file', id: 'b', g: 'body', v: { contentId: 'c-a', modifiedAt: 2 } },
     ]
@@ -205,6 +205,21 @@ describe('the app', () => {
     again.app.close()
   })
 
+  test('so does one on a full account, once the copies of other deleted files have made room', async () => {
+    const { app, server, session, old } = await twins('one '.repeat(10_000))
+    const { replica: { backendId, ...replica } } = await session.backends().get(FKN_BACKEND)!.put(new Blob([new Uint8Array(50_000)]))
+    await session.library.commit([...file('big'), { e: 'content', id: 'c-big', g: 'replica', k: backendId, v: replica }])
+    await session.share('a')
+    await server.setQuotaLimit(server.usedBytes('alice') + 20_000)
+    await session.actions.trash(['a', 'big'])
+    await session.emptyTrash()
+    await vi.waitFor(() => {
+      expect(locatorIn(session)).not.toBe(old)
+      expect(server.objectUrls('alice')).toEqual([locatorIn(session)])
+    }, 4_000)
+    app.close()
+  })
+
   test('closing the tab would lose a link that is being made, and an upload', async () => {
     const { app, device, session } = await twins()
     expect(session.busy()).toBe(false)
@@ -236,6 +251,21 @@ describe('the app', () => {
     const second = await making
     expect(locatorIn(session)).not.toBe(old)
     expect(session.library.view().shares.get(second)?.exposed).toEqual([['c-a', locatorIn(session)]])
+    app.close()
+  })
+
+  test('so does one made while a file stops being shared', async () => {
+    const { app, device, session, old } = await twins()
+    await session.share('a')
+    const release = device.hold('objects.put')
+    const stopping = session.stopSharing('a')
+    const making = session.shares.create('folder', 'trip')
+    await new Promise(resolve => setTimeout(resolve, 20))
+    release()
+    await stopping
+    const id = await making
+    expect(locatorIn(session)).not.toBe(old)
+    expect(session.library.view().shares.get(id)?.exposed).toEqual([['c-a', locatorIn(session)]])
     app.close()
   })
 

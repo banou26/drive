@@ -34,7 +34,9 @@ const nodeOf = (registers: Registers, e: 'folder' | 'file', id: Id): Node | unde
   const body = read(registers, e, id, 'body')
   if (!body) return undefined
   const share = read(registers, e, id, 'share') ?? null
-  const shared = share === null || typeof share === 'number' ? { sharedAt: share } : { sharedAt: share.at, bareCopy: share.copy }
+  const shared = share === null || typeof share === 'number'
+    ? { sharedAt: share }
+    : { sharedAt: share.at, ...(share.copy ? { bareCopy: share.copy } : {}), ...(share.places ? { sharedPlaces: share.places } : {}) }
   return { ...folder, ...shared, contentId: body.contentId, modifiedAt: body.modifiedAt }
 }
 

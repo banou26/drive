@@ -144,6 +144,7 @@ export const createShare = async (
           kind, target, name: manifest.name, madeAt, count: manifest.files.length,
           manifest: { locator: sealed.replica.locator, key: sealed.key }, pack: packRef,
           exposed: [...locators].map(([contentId, locator]) => [own.get(contentId)?.id ?? contentId, locator]),
+          ...(places ? { places } : {}),
         },
       },
     ])
@@ -155,7 +156,9 @@ export const createShare = async (
     for (;;) {
       for (let files = waiting(library.view()); files.length > 0; files = waiting(library.view())) {
         const total = ready.size + files.length
-        await pool(files, PARALLEL, async file => {
+        // Those not on FKN first: when their storage is away, that shows before anything is stored for the others.
+        const elsewhere = files.filter(({ contentId }) => !fknCopy(library.view(), contentId))
+        await pool(elsewhere.length > 0 ? elsewhere : files, PARALLEL, async file => {
           await patiently(() => prepare(file), total)
           ready.add(file.contentId)
           onProgress?.(ready.size, total)
@@ -170,6 +173,9 @@ export const createShare = async (
   }
 }
 
+/** Whether a failure is about one copy alone. After any other, such as the end of the session, nothing more may be stored. */
+const isOfOne = (error: unknown) => ['quota', 'not-found'].includes(errorCode(error) ?? '')
+
 // The copies of a deleted file go by themselves. A bare copy is leaving only because this link ends, which takes it along.
 const isDue = (view: LibraryView, [contentId, locator]: Share['exposed'][number]) =>
   fknCopy(view, contentId)?.locator === locator && !exposure(view).has(contentId)
@@ -178,7 +184,7 @@ const isDue = (view: LibraryView, [contentId, locator]: Share['exposed'][number]
 /**
  * Stores again under a fresh key, or removes when it is a bare one, every copy an ending link listed that is still the
  * content's FKN copy and that no other live link names, then deletes the link for good. A copy another live link names is
- * left: ending that link handles it.
+ * left: ending that link handles it. One that has no room or is not there holds up no other: it rejects at the end.
  */
 export const finishEnding = async (parts: Parts, shareId: Id, onProgress?: Progress): Promise<void> => {
   const { library } = parts
@@ -186,10 +192,17 @@ export const finishEnding = async (parts: Parts, shareId: Id, onProgress?: Progr
   if (!share?.ending) return
   const todo = share.exposed.filter(pair => isDue(library.view(), pair))
   let done = 0
+  const failures: unknown[] = []
   await pool(todo, PARALLEL, async pair => {
-    if (isDue(library.view(), pair)) await rekey(parts, pair[0])
-    onProgress?.(++done, todo.length)
+    try {
+      if (isDue(library.view(), pair)) await rekey(parts, pair[0])
+      onProgress?.(++done, todo.length)
+    } catch (error) {
+      if (!isOfOne(error)) throw error
+      failures.push(error)
+    }
   })
+  if (failures.length > 0) throw failures[0]
   if (!share.exposed.some(pair => isDue(library.view(), pair))) await library.commit([{ e: 'share', id: shareId, g: 'dead', v: true }])
 }
 
@@ -210,7 +223,11 @@ export const resumeEnding = async (parts: Parts, locks?: Locks): Promise<void> =
   const libraryId = parts.library.libraryId()
   if (libraryId === null) return
   const run = async () => {
-    for (const share of parts.library.view().shares.values()) if (share.ending) await finishEnding(parts, share.id)
+    for (const share of parts.library.view().shares.values()) {
+      if (share.ending) await finishEnding(parts, share.id).catch((error: unknown) => {
+        if (!isOfOne(error)) throw error
+      })
+    }
   }
   if (locks) await locks.tryRun(`drive:shares:${libraryId}`, run)
   else await run()

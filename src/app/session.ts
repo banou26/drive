@@ -217,7 +217,17 @@ export const createSession = (options: SessionOptions): Session => {
     now,
   })
   const parts: DownloadParts = { library, backends, seed: options.seed, now, save: options.save, health }
-  const reconciler = createReconciler({ parts, locks: options.locks, now, health, refreshQuota: refresh })
+  const reconciler = createReconciler({
+    parts,
+    locks: options.locks,
+    now,
+    health,
+    // The room of what is gone can be what the end of a link waits for.
+    refreshQuota: () => {
+      void refresh()
+      finishLinks()
+    },
+  })
   const storage = createStorage(parts, {
     relay: platform.relay,
     handles,
@@ -290,7 +300,7 @@ export const createSession = (options: SessionOptions): Session => {
     },
     purge: ids => purgeTrash(parts, ids).then(finishLinks),
     share: (id, choice) => counted(shareFile({ ...parts, now }, id, choice, health)),
-    stopSharing: id => stopSharing(parts, id),
+    stopSharing: id => oneAtATime(() => stopSharing(parts, id)),
     shares: {
       create: (kind, target, choice, onProgress) => counted(createShare({ ...parts, now }, { kind, target, ...choice }, onProgress, oneAtATime)),
       end: (id, onProgress) => oneAtATime(() => endShare(parts, id, onProgress)),

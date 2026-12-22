@@ -5,6 +5,7 @@ import type { Platform } from '../../src/platform/port'
 import { describe, expect, test } from 'vite-plus/test'
 
 import { FKN_BACKEND } from '../../src/domain/types'
+import { platformError } from '../../src/platform/port'
 import { createShare, endShare, resumeEnding } from '../../src/transfer/collection-share'
 import { purge } from '../../src/transfer/purge'
 import { ACCOUNT, folder, gate } from '../library/helpers'
@@ -110,6 +111,59 @@ describe('endShare', () => {
       expect(fknOf(other, `c-${id}`)!.locator).not.toBe(locator)
       expect(await other.read(`${id}.txt`)).toBe(`text of ${id}`)
     }
+  })
+
+  test('a copy that cannot be stored again holds up no other, and goes with the next try', async () => {
+    const { w, d, shareId, old } = await fiveFiles()
+    let puts = 0
+    d.wraps.set(FKN_BACKEND, backend => ({
+      ...backend,
+      put: (...args) => (++puts === 1 ? Promise.reject(platformError('quota', 'Storage quota exceeded')) : backend.put(...args)),
+    }))
+    const opening = async () => {
+      const texts = await Promise.all(FILES.map(id => textAnonymously(w, ...old.get(id)!)))
+      return texts.filter(text => text !== null).length
+    }
+    await expect(endShare(d.parts, shareId)).rejects.toMatchObject({ code: 'quota' })
+    expect([await opening(), puts, d.library.view().shares.get(shareId)?.ending]).toEqual([1, 5, true])
+    await resumeEnding(d.parts)
+    expect([await opening(), puts, d.library.view().shares.size]).toEqual([0, 6, 0])
+  })
+
+  /** The link of `fiveFiles` and one to a folder with a sixth file, both ending. */
+  const twoEnding = async () => {
+    const { w, d, shareId } = await fiveFiles()
+    await d.library.commit(folder('other', 'Other'))
+    await d.addFile('f6', 'f6.txt', 'six', [FKN_BACKEND], 'other')
+    const other = await createShare(shareParts(w, d), { kind: 'folder', target: 'other' })
+    await d.library.commit([shareId, other].map(id => ({ e: 'share', id, g: 'ending', v: true }) as const))
+    return { d, other }
+  }
+
+  // What is stored after a sign-out would go to whoever signs in next.
+  test.for([['FKN cannot be reached', false], ['the session is closed', true]] as const)('nothing more is stored once %s', async ([, closed]) => {
+    const { d } = await twoEnding()
+    let puts = 0
+    d.wraps.set(FKN_BACKEND, backend => ({ ...backend, put: (...args) => {
+      puts++
+      if (!closed) return Promise.reject(platformError('unavailable', 'Down'))
+      d.library.close()
+      return backend.put(...args)
+    } }))
+    await expect(resumeEnding(d.parts)).rejects.toThrow()
+    expect(puts).toBeLessThanOrEqual(3)
+  })
+
+  test('a link that cannot be finished holds up no other', async () => {
+    const { d, other } = await twoEnding()
+    const [first] = d.library.view().shares.keys()
+    const stuck = new Set((first === other ? ['f6'] : FILES).map(id => fknOf(d, `c-${id}`)!.locator))
+    d.wraps.set(FKN_BACKEND, backend => ({
+      ...backend,
+      open: (replica, ...rest) => (stuck.has(replica.locator) ? Promise.reject(platformError('not-found', 'Gone')) : backend.open(replica, ...rest)),
+    }))
+    await resumeEnding(d.parts)
+    expect([...d.library.view().shares.keys()]).toEqual([first])
   })
 
   test.for([['before', false], ['while', true]] as const)('of a folder deleted for good, %s its files are removed, stores none of them again', async ([, during]) => {

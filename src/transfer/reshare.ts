@@ -36,10 +36,12 @@ export const copyForLink = async (parts: Parts, content: Content, name: string, 
   const isLooked = !places && mayHavePlace(content)
   const has = () => fknCopy(parts.library.view(), content.id) !== null
   if (!isLooked && has()) return null
-  const { size, read } = await openContent(parts.backends(), content, undefined, health).catch((error: unknown) => {
+  const fail = (error: unknown): never => {
     throw platformError(errorCode(error) ?? 'not-found', `The file "${name}" cannot be read now.`)
-  })
-  const patches = isLooked ? await placePatches(async (at, length) => new Uint8Array(await new Response(read(at, at + length)).arrayBuffer()), size) : []
+  }
+  const { size, read } = await openContent(parts.backends(), content, undefined, health).catch(fail)
+  const bytes = async (at: number, length: number) => new Uint8Array(await new Response(read(at, at + length)).arrayBuffer().catch(fail))
+  const patches = isLooked ? await placePatches(bytes, size) : []
   if (!patches || (isLooked && patches.length === 0 && content.media?.place)) throw new Error(`The place could not be removed from "${name}".`)
   const isBare = patches.length > 0
   if (!isBare && has()) return null
@@ -88,7 +90,9 @@ export const shareFile = async (
     const copy = made?.id === content.id && has ? null : made
     if (!copy && !has) throw new Error('This file cannot be shared.')
     const at = parts.now()
-    await library.commit([...copy?.drafts ?? [], { e: 'file', id: fileId, g: 'share', v: copy && copy.id !== content.id ? { at, copy: copy.id } : at }])
+    const isBare = copy !== null && copy.id !== content.id
+    const share = isBare ? { at, copy: copy.id } : places && mayHavePlace(content) ? { at, places } : at
+    await library.commit([...copy?.drafts ?? [], { e: 'file', id: fileId, g: 'share', v: share }])
     if (!copy) await discard()
   } catch (error) {
     await discard()

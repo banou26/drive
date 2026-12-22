@@ -3,7 +3,7 @@ import type { Id } from '../../domain/types'
 import { Link2 } from 'lucide-react'
 import { useState } from 'react'
 
-import { linkedOf, tellsPlace } from '../../domain/share-manifest'
+import { includesPlaces } from '../../domain/share-manifest'
 import { isFile } from '../../domain/types'
 import { useLibrary, useSession } from '../context'
 import Button from '../shared/button'
@@ -43,7 +43,7 @@ const ShareDialog = ({ id, onClose, social }: { id: Id, onClose: () => void, soc
       kind="file"
       name={node?.name ?? ''}
       link={link}
-      summary={file && link && tellsPlace(view, [linkedOf(file)]) ? PLACES_INCLUDED : undefined}
+      summary={file && link && includesPlaces(view, file) ? PLACES_INCLUDED : undefined}
       error={error}
       option={file && offersPlaces(view, file) && link === null && !creating ? <Checkbox label="Include places" checked={places} onChange={setPlaces} /> : null}
       social={social}

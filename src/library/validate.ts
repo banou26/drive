@@ -62,14 +62,17 @@ const isAlbumInfo = (value: unknown) =>
 const isExposed = (value: unknown) =>
   Array.isArray(value) && value.length === 2 && isId(value[0]) && matches(FKN_LOCATOR)(value[1])
 
+const isChosen = (value: unknown) => value === undefined || value === true
+
 const isFileShare = (value: unknown) =>
-  isCount(value) || (isFields(value) && hasExactly(value, ['at', 'copy']) && isCount(value.at) && isId(value.copy))
+  isCount(value) || (isFields(value) && hasExactly(value, ['at'], ['copy', 'places']) && isCount(value.at)
+    && (value.copy === undefined || isId(value.copy)) && isChosen(value.places))
 
 const isShareInfo = (value: unknown) =>
-  isFields(value) && hasExactly(value, ['kind', 'target', 'name', 'madeAt', 'count', 'manifest', 'pack', 'exposed'])
+  isFields(value) && hasExactly(value, ['kind', 'target', 'name', 'madeAt', 'count', 'manifest', 'pack', 'exposed'], ['places'])
   && (value.kind === 'folder' || value.kind === 'album') && isId(value.target) && isName(value.name)
   && isCount(value.madeAt) && isCount(value.count) && isObjectRef(value.manifest) && orNull(isObjectRef)(value.pack)
-  && Array.isArray(value.exposed) && value.exposed.length <= SHARE_MAX_FILES && value.exposed.every(isExposed)
+  && Array.isArray(value.exposed) && value.exposed.length <= SHARE_MAX_FILES && value.exposed.every(isExposed) && isChosen(value.places)
 
 const isHttpUrl = (value: unknown): value is string => {
   if (typeof value !== 'string' || value.length > 2048) return false

@@ -4,7 +4,7 @@ import type { Ending } from './links'
 import { Link2 } from 'lucide-react'
 import { useMemo, useState } from 'react'
 
-import { filesOfAlbum, filesOfFolder, tellsPlace } from '../../domain/share-manifest'
+import { filesOfAlbum, filesOfFolder, includesPlaces } from '../../domain/share-manifest'
 import { useLibrary, useSession } from '../context'
 import Button from '../shared/button'
 import Checkbox from '../shared/checkbox'
@@ -32,7 +32,7 @@ const LinkDialog = ({ kind, target, onClose, social }: Props) => {
     () => (kind === 'album' ? filesOfAlbum : filesOfFolder)(view, target).files.some(file => offersPlaces(view, file)),
     [view, kind, target],
   )
-  const included = useMemo(() => share !== null && tellsPlace(view, share.exposed.map(([id]) => id)), [view, share])
+  const included = useMemo(() => share !== null && includesPlaces(view, share), [view, share])
   const [places, setPlaces] = useState(false)
   const [error, setError] = useState<string | null>(null)
 

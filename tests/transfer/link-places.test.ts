@@ -10,7 +10,7 @@ import { readFileSync } from 'node:fs'
 import { afterEach, describe, expect, test, vi } from 'vite-plus/test'
 
 import { parseShare } from '../../src/domain/share-codec'
-import { exposure, isPhoto, linkedOf, originalOf, tellsPlace } from '../../src/domain/share-manifest'
+import { exposure, includesPlaces, isPhoto, originalOf } from '../../src/domain/share-manifest'
 import { FKN_BACKEND, isFile } from '../../src/domain/types'
 import { readHeifExif } from '../../src/media/heif'
 import { platformError } from '../../src/platform/port'
@@ -60,6 +60,19 @@ const setup = async () => {
   /** The FKN copies of every bare copy in the library. */
   const bare = () => [...d.library.view().contents.values()].flatMap(({ id, replicas }) => (originalOf(id) === null ? [] : replicas.map(({ locator }) => locator)))
   return { w, d, parts, objects, file, share, listed, bare }
+}
+
+/** `p`, the photo that says where it was taken, in the folder Trip and only on `box`, given no type. */
+const addElsewhere = async (d: Device, box: string) => {
+  const { replica: { backendId, ...replica }, key } = await d.backends().get(box)!.put(new Blob([PLACED]), { place: { path: 'Trip/p.heic' } })
+  await d.library.commit([
+    { e: 'content', id: 'c-p', g: 'blob', v: { size: PLACED.length, mime: '', key } },
+    { e: 'content', id: 'c-p', g: 'replica', k: backendId, v: replica },
+    { e: 'file', id: 'p', g: 'born', v: 1 },
+    { e: 'file', id: 'p', g: 'name', v: 'p.heic' },
+    { e: 'file', id: 'p', g: 'parent', v: 'top' },
+    { e: 'file', id: 'p', g: 'body', v: { contentId: 'c-p', modifiedAt: 1 } },
+  ])
 }
 
 // Drive reads no facts from a camera's raw file, so only its type says it is a photo, and a file of no known type is still looked at.
@@ -153,15 +166,7 @@ describe('a link to a folder or an album', () => {
     const box = await d.storage.add(dav('Box', true))
     await d.storage.setPrimary(box)
     await tripTree(d, [box])
-    const { replica: { backendId, ...replica }, key } = await d.backends().get(box)!.put(new Blob([PLACED]))
-    await d.library.commit([
-      { e: 'content', id: 'c-p', g: 'blob', v: { size: PLACED.length, mime: '', key } },
-      { e: 'content', id: 'c-p', g: 'replica', k: backendId, v: replica },
-      { e: 'file', id: 'p', g: 'born', v: 1 },
-      { e: 'file', id: 'p', g: 'name', v: 'p.heic' },
-      { e: 'file', id: 'p', g: 'parent', v: 'top' },
-      { e: 'file', id: 'p', g: 'body', v: { contentId: 'c-p', modifiedAt: 1 } },
-    ])
+    await addElsewhere(d, box)
     const id = await createShare(shareParts(w, d), { kind: 'folder', target: 'top' })
     const photo = (await manifestOf(w, d.library.view().shares.get(id)!))!.files.find(each => each.name === 'p.heic')!
     expect(await placeIn((await openAnonymously(w, photo.locator, photo.key))!)).toBeUndefined()
@@ -330,6 +335,36 @@ describe('a link to a folder or an album', () => {
     expect(objects()).toEqual(before)
   })
 
+  test('is given up before anything is stored when a file is on a storage that is away, and says which file', async () => {
+    const { w, d, parts, objects } = await setup()
+    const box = await d.storage.add(dav('Box', true))
+    await d.addFile('z', 'z.txt', 'zzz', [box], 'top')
+    const before = objects()
+    w.storeOf(box).state.fail = 'unavailable'
+    let puts = 0
+    d.wraps.set(FKN_BACKEND, backend => ({ ...backend, put: (...args) => {
+      puts++
+      return backend.put(...args)
+    } }))
+    let slept = 0
+    await expect(createShare({ ...parts, sleep: async () => { slept++ } }, { kind: 'folder', target: 'top' }))
+      .rejects.toMatchObject({ code: 'unavailable', message: 'The file "z.txt" cannot be read now.' })
+    expect([puts, slept]).toEqual([0, 0])
+    expect(objects()).toEqual(before)
+  })
+
+  // Storage with readable names opens without a request, so that shows only when the photo is looked at.
+  test('says which photo is on a storage that is away and has readable names', async () => {
+    const w = storageWorld()
+    const d = await w.device()
+    const box = await d.storage.add(dav('Box', false))
+    await tripTree(d)
+    await addElsewhere(d, box)
+    w.storeOf(box).state.fail = 'unavailable'
+    await expect(createShare(shareParts(w, d), { kind: 'folder', target: 'top' }))
+      .rejects.toMatchObject({ code: 'unavailable', message: 'The file "p.heic" cannot be read now.' })
+  })
+
   test('takes its copy with it when it ends, and the photo keeps its own copy and key', async () => {
     const { w, d, parts, listed, objects } = await setup()
     const before = objects()
@@ -381,20 +416,31 @@ describe('a link to a file', () => {
     expect(objects()).toEqual(before)
   })
 
-  test('is known to tell the place only when it opens a photo that has one', async () => {
+  test('says whether it includes places by what was chosen, also of a photo in which Drive found none', async () => {
     const { d, parts, file, share } = await setup()
-    const tells = (id: string) => tellsPlace(d.library.view(), [linkedOf(file(id)!)])
-    await shareFile(parts, 'p')
-    await shareFile(parts, 'q')
-    expect([tells('p'), tells('q')]).toEqual([false, false])
-    await stopSharing(d.parts, 'p')
-    await shareFile(parts, 'p', { places: true })
-    expect(tells('p')).toBe(true)
+    const included = () => ['p', 'q', 'a'].map(id => includesPlaces(d.library.view(), file(id)!))
     for (const places of [false, true]) {
-      const id = await createShare(parts, { kind: 'folder', target: 'top', places })
-      expect(tellsPlace(d.library.view(), share(id).exposed.map(([contentId]) => contentId))).toBe(places)
-      await endShare(d.parts, id)
+      for (const id of ['p', 'q', 'a']) await shareFile(parts, id, { places })
+      expect(included()).toEqual([places, places, false])
+      for (const id of ['p', 'q', 'a']) await stopSharing(d.parts, id)
+      expect(file('q')?.sharedPlaces).toBeUndefined()
+      const link = await createShare(parts, { kind: 'folder', target: 'sub', places })
+      expect(includesPlaces(d.library.view(), share(link))).toBe(places)
+      await endShare(d.parts, link)
     }
+  })
+
+  test('from before there was a choice includes places when it opens a photo that has one', async () => {
+    const { w, d, file } = await setup()
+    const exposed = ['c-p', 'c-q'].map(id => [id, fknOf(d, id)!.locator] as const)
+    const old = { kind: 'album', target: 'a1', name: 'Old', madeAt: 1, count: 1, manifest: { locator: exposed[0]![1], key: pairOf(d, 'c-p')![1] }, pack: null } as const
+    await d.library.commit([
+      ...['p', 'q'].map((id): Draft => ({ e: 'file', id, g: 'share', v: w.server.time() })),
+      ...exposed.map((pair): Draft => ({ e: 'share', id: `s-${pair[0]}`, g: 'info', v: { ...old, exposed: [pair] } })),
+    ])
+    const view = d.library.view()
+    expect(['p', 'q'].map(id => includesPlaces(view, file(id)!))).toEqual([true, false])
+    expect(['s-c-p', 's-c-q'].map(id => includesPlaces(view, view.shares.get(id)!))).toEqual([true, false])
   })
 
   test.for([['with', true], ['without', false]] as const)('made %s places on another device while its copy was stored stays the only one, and stopping it closes that', async ([, places]) => {

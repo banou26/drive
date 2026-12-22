@@ -25,6 +25,8 @@ export type FileNode = NodeBase & {
   modifiedAt: number
   /** The content its link opens when that is a bare copy, see `bareId`. */
   bareCopy?: Id
+  /** Set when the person chose to include places in its link. */
+  sharedPlaces?: true
 }
 
 export type Node = FolderNode | FileNode
@@ -106,6 +108,8 @@ export type Share = {
   /** The link's own pack of thumbnails, holding only the pictures of its files. */
   pack: { locator: string, key: string } | null
   exposed: readonly (readonly [content: Id, locator: string])[]
+  /** Set when the person chose to include places. */
+  places?: true
   ending: boolean
 }
 

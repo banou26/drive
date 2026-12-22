@@ -1,5 +1,5 @@
 import type { Fields } from './check'
-import type { Content, FileNode, FolderNode, Id, LibraryView, Media, ShareFile, ShareManifest } from './types'
+import type { Content, FileNode, FolderNode, Id, LibraryView, Media, Share, ShareFile, ShareManifest } from './types'
 
 import { FKN_LOCATOR, hasExactly, isCount, isFields, isMedia, isObjectRef, KEY, matches, TINT } from './check'
 import { safeName, validName } from './name'
@@ -59,9 +59,14 @@ export const fknCopy = (view: LibraryView, contentId: Id): { locator: string, ke
 export const isPhoto = (content: Content | undefined): boolean =>
   content !== undefined && (content.media !== undefined || /^(?:image|video)\//.test(content.mime))
 
-/** Whether one of these contents, which a link opens, says where it was taken, as far as Drive has read. */
-export const tellsPlace = (view: LibraryView, contentIds: readonly Id[]): boolean =>
-  contentIds.some(id => view.contents.get(id)?.media?.place !== undefined)
+/**
+ * Whether the link of a file, a folder or an album includes places: the person chose so, or it opens a photo that says
+ * where it was taken, as far as Drive has read, like a link from before there was a choice.
+ */
+export const includesPlaces = (view: LibraryView, link: FileNode | Share): boolean => {
+  const [isChosen, opened] = 'exposed' in link ? [link.places, link.exposed.map(([id]) => id)] : [link.sharedPlaces, [linkedOf(link)]]
+  return isChosen === true || opened.some(id => view.contents.get(id)?.media?.place !== undefined)
+}
 
 /** What a photo or video says about itself, but for where it was taken. */
 export const withoutPlace = ({ place: _place, ...media }: Media): Media => media

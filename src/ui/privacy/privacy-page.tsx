@@ -145,12 +145,12 @@ const PrivacyPage = () => {
           its files again under a new key.
         </p>
         <p>
-          A shared photo or video carries what the camera wrote in it, such as the date and the camera, but not the place
-          unless you include places: the link opens a copy without it, which is deleted when you stop the link. The same
-          goes for the files that Google Takeout, a camera or an editor puts beside a photo. Positions that some cameras
-          record all along a video, what a camera keeps in notes of its own, and what you wrote in captions and tags stay
-          in the file. So does a place in a format that Drive does not read, such as a Photoshop document. Links made
-          before this choice existed open the files as they are.
+          A shared photo or video carries what the camera wrote in it, such as the date, the time zone and the camera, but
+          not the place unless you include places: the link opens a copy without it, which is deleted when you stop the
+          link. The same goes for the files that Google Takeout, a camera or an editor puts beside a photo. Positions that
+          some cameras record all along a video, what a camera keeps in notes of its own, and what you wrote in captions
+          and tags stay in the file. So does a place in a format that Drive does not read, such as a Photoshop document.
+          Links made before this choice existed open the files as they are.
         </p>
         <h2>Deleting</h2>
         <p>
