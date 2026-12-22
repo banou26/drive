@@ -215,6 +215,30 @@ describe('the same bytes again', () => {
       expect(content?.id).not.toBe(contentId)
     })
 
+    test('and that is cancelled then: no file stays', async () => {
+      let begin: (() => Promise<void>) | null = null
+      const { second, purging } = await setups(files => ({ ...files, write: async (path, data) => {
+        const deleting = path.startsWith('v2/log/') && begin
+        begin = null
+        if (deleting) await deleting()
+        return files.write(path, data)
+      } }))
+      begin = purging
+      let begun = () => {}
+      const storing = new Promise<void>(resolve => { begun = resolve })
+      second.backends.set(FKN_BACKEND, { ...second.backends.get(FKN_BACKEND)!, put: () => {
+        begun()
+        return new Promise(() => {})
+      } })
+      const uploads = second.start()
+      await uploads.add(picked([text('b.txt', 'same bytes')]), null)
+      await storing
+      expect(named(second.library, 'b.txt')).toHaveLength(1)
+      uploads.cancel(uploads.view().jobs[0]!.id)
+      expect(phases(uploads)).toEqual(['cancelled'])
+      expect(named(second.library, 'b.txt')).toEqual([])
+    })
+
     test('and it cannot be told whether it does: stored again', async () => {
       let lost = false
       const { second, contentId } = await setups(files => ({

@@ -12,6 +12,7 @@ import { createFknBackend } from '../../src/backends/fkn'
 import { createMemoryLocalHandles } from '../../src/backends/local-handles'
 import { createHealth, openContent } from '../../src/backends/open'
 import { newKey } from '../../src/crypto/dkc1'
+import { hashFile } from '../../src/crypto/sha256'
 import { FKN_BACKEND, isFile } from '../../src/domain/types'
 import { placeOf } from '../../src/transfer/policy'
 import { createReconciler } from '../../src/transfer/reconcile'
@@ -106,7 +107,8 @@ export const storageWorld = () => {
         { e: 'file', id, g: 'parent', v: parentId },
         { e: 'file', id, g: 'body', v: { contentId, modifiedAt: 1 } },
       ]
-      const drafts: Draft[] = [{ e: 'content', id: contentId, g: 'blob', v: { size: text.length, mime: 'text/plain', key } }, ...node]
+      const blob = { size: text.length, mime: 'text/plain', key, sha256: await hashFile(new Blob([text])) }
+      const drafts: Draft[] = [{ e: 'content', id: contentId, g: 'blob', v: blob }, ...node]
       await library.commit(drafts)
       const place = placeOf(library.view(), contentId) ?? undefined
       for (const backendId of on) {

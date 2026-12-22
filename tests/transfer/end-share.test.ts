@@ -6,6 +6,7 @@ import { describe, expect, test } from 'vite-plus/test'
 
 import { FKN_BACKEND } from '../../src/domain/types'
 import { createShare, endShare, resumeEnding } from '../../src/transfer/collection-share'
+import { purge } from '../../src/transfer/purge'
 import { ACCOUNT, folder, gate } from '../library/helpers'
 import { manualPacks } from './photo-rig'
 import { fknOf, openAnonymously, pairOf, shareParts, textAnonymously, tripTree } from './share-rig'
@@ -109,6 +110,31 @@ describe('endShare', () => {
       expect(fknOf(other, `c-${id}`)!.locator).not.toBe(locator)
       expect(await other.read(`${id}.txt`)).toBe(`text of ${id}`)
     }
+  })
+
+  test.for([['before', false], ['while', true]] as const)('of a folder deleted for good, %s its files are removed, stores none of them again', async ([, during]) => {
+    const { w, d, shareId } = await fiveFiles()
+    await purge(d.parts, ['top'])
+    let puts = 0
+    let ending: Promise<void> | null = null
+    const end = () => (ending ??= endShare(d.parts, shareId))
+    d.wraps.set(FKN_BACKEND, backend => ({
+      ...backend,
+      put: (...args) => {
+        puts++
+        return backend.put(...args)
+      },
+      remove: async replica => {
+        await backend.remove(replica)
+        if (during) void end()
+      },
+    }))
+    if (!during) await end()
+    await d.pass()
+    await end()
+    expect(puts).toBe(0)
+    expect(w.server.objectUrls(ACCOUNT)).toEqual([])
+    expect([d.library.view().contents.size, d.library.view().shares.size]).toEqual([0, 0])
   })
 
   test('ending a link already ending goes straight to finishing it, and removes no manifest again', async () => {

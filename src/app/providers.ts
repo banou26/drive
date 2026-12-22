@@ -7,7 +7,8 @@ import { crawledFileId, normalizeCrawlPath } from '../domain/crawl'
 import { exposure } from '../domain/share-manifest'
 import { isTrashed } from '../domain/tree'
 import { FKN_BACKEND, isFile } from '../domain/types'
-import { drop, replicate } from '../transfer/reconcile'
+import { leaveCopy } from '../transfer/policy'
+import { replicate } from '../transfer/reconcile'
 
 /** One in-flight replica add, remove, or adopt operation for a file or crawled item. */
 export type ProviderUpdate = {
@@ -23,7 +24,7 @@ export type ProviderCommands = {
   subscribe: (listener: () => void) => () => void
   /** Same reference until the active update list changes. */
   view: () => readonly ProviderUpdate[]
-  /** Enables or removes a file's replica on `backendId`. Refuses removing the last remaining copy or an exposed FKN link copy. */
+  /** Copies a file to `backendId` or leaves its copy there to the reconciler to remove. Refuses for its last copy or an FKN copy a link opens. */
   set: (fileId: Id, backendId: string, enabled: boolean) => Promise<void>
   /** Copies a crawled file onto `targetBackendId` and adopts it into Drive while tracking in-flight state. */
   adopt: (sourceBackendId: Id, path: string, size: number, modified: number, targetBackendId: string) => Promise<Id>
@@ -100,6 +101,8 @@ export const createProviders = (deps: Deps): ProviderCommands => {
       }
       add(entry)
       return serialize(initialNode.contentId, async () => {
+        // Another device may have switched off the other copy.
+        await library.sync()
         const view = library.view()
         const node = view.nodes.get(fileId)
         if (!node || !isFile(node) || isTrashed(view, fileId)) throw new Error('This file is gone.')
@@ -128,16 +131,12 @@ export const createProviders = (deps: Deps): ProviderCommands => {
         if (backendId === FKN_BACKEND && exposure(view).has(content.id)) {
           throw new Error('Stop sharing this file before removing it from FKN Storage.')
         }
-        const backend = deps.backends().get(backendId)
-        if (!backend) throw new Error('This storage is not available here.')
-
         await library.commit([
           { e: 'content', id: content.id, g: 'omit', k: backendId, v: true },
           { e: 'content', id: content.id, g: 'replica', k: backendId, v: null },
+          ...leaveCopy(content, replica),
         ])
-        await drop(library, backend, content, replica)
         deps.onRemoved?.(backendId, replica.locator)
-        if (backendId === FKN_BACKEND) deps.refreshQuota?.()
       }).finally(() => remove(entry))
     },
     adopt: (sourceBackendId, path, size, modified, targetBackendId) => {

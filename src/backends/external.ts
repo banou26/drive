@@ -6,6 +6,7 @@ import type { RawError, RawStore } from './raw'
 
 import { readAll } from '../crypto/bytes'
 import { decrypt, encrypt, newKey } from '../crypto/dkc1'
+import { createSha256 } from '../crypto/sha256'
 import { crawlLocatorOf } from '../domain/crawl'
 import { errorCode, platformError } from '../platform/port'
 import { placePath, taggedPath } from './place'
@@ -71,15 +72,24 @@ const randomName = () => Array.from(crypto.getRandomValues(new Uint8Array(16)), 
 export const createExternalBackend = (entry: BackendEntry, raw: RawStore, options: { chunkSize?: number } = {}): Backend => {
   const stored = (locator: string, storedSize: number, encrypted: boolean): Replica =>
     ({ backendId: entry.id, locator, encrypted, storedSize })
-  // Only its path tells a readable copy, and another file may be there by now: one of another size is left alone. A path
-  // from the root is that of a file the person had there before Drive, which goes to the service's trash.
-  const remove = async ({ locator, storedSize, encrypted }: Replica) => {
+  const hashOf = async (locator: string, size: number) => {
+    const hash = createSha256()
+    await raw.read(locator, 0, size).pipeTo(new WritableStream({ write: chunk => hash.update(chunk) }))
+    return hash.digest()
+  }
+  // Only its path and size tell a readable copy, and another file may be there by now. A folder on this device can be
+  // another one than that of the device which made the copy, with files of its own, so there the bytes have to be the same.
+  const isThere = async ({ locator, storedSize }: Replica, sha256?: string) =>
+    await guard(raw.size(locator)) === storedSize
+      && (entry.kind !== 'local' || !sha256 || await guard(hashOf(locator, storedSize)) === sha256)
+  const remove = async (replica: Replica, sha256?: string) => {
+    const { locator, storedSize, encrypted } = replica
     if (encrypted) return guard(raw.remove(locator))
+    // A path from the root is that of a file the person had there before Drive, which goes to the service's trash.
     if (raw.removeFile) return guard(raw.removeFile(locator, storedSize, !locator.startsWith('/')))
-    const size = await guard(raw.size(locator))
-    // The disk may be out, or this folder another one than that of the device which has the copy.
-    if (size === null && entry.kind === 'local') throw platformError('not-found', 'This copy is not in the folder chosen here.')
-    if (size === storedSize) await guard(raw.remove(locator))
+    if (await isThere(replica, sha256)) await guard(raw.remove(locator))
+    // The disk may be out, too.
+    else if (entry.kind === 'local') throw platformError('not-found', 'This copy is not in the folder chosen here.')
   }
 
   const toRawPath = (path: string) => crawlLocatorOf(entry, path)
@@ -128,7 +138,7 @@ export const createExternalBackend = (entry: BackendEntry, raw: RawStore, option
       const { plain, tagged } = paths(place)
       const write = (path: string, createOnly: boolean) => raw.put(path, data, { createOnly, signal, onProgress })
       // A stream can be sent once, so it is not sent to a taken path first.
-      let locator = data instanceof Blob || (await guard(raw.size(plain))) === null ? plain : tagged
+      let locator = !place.taken && (data instanceof Blob || (await guard(raw.size(plain))) === null) ? plain : tagged
       await guard(write(locator, locator === plain).catch((error: unknown) => {
         if ((error as RawError).code !== 'exists' || !(data instanceof Blob)) throw error
         locator = tagged
@@ -145,10 +155,10 @@ export const createExternalBackend = (entry: BackendEntry, raw: RawStore, option
       const { plain, tagged } = paths(place)
       return replica.locator === plain || replica.locator === tagged
     },
-    move: async (replica, place) => {
-      if (await guard(raw.size(replica.locator)) !== replica.storedSize) throw platformError('not-found', 'Another file has taken the place of this copy.')
+    move: async (replica, place, sha256) => {
+      if (!await isThere(replica, sha256)) throw platformError('not-found', 'Another file has taken the place of this copy.')
       const { plain, tagged } = paths(place)
-      const taken = await guard(raw.copy(replica.locator, plain, { createOnly: true }).then(() => false, (error: unknown) => {
+      const taken = place.taken || await guard(raw.copy(replica.locator, plain, { createOnly: true }).then(() => false, (error: unknown) => {
         if ((error as RawError).code !== 'exists') throw error
         return true
       }))

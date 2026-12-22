@@ -2,9 +2,11 @@ import type { Backend, Place } from '../backends/port'
 import type { Draft } from '../domain/ops'
 import type { Content, FileNode, Id, LibraryView, Replica } from '../domain/types'
 
+import { placePath, taggedPath } from '../backends/place'
 import { isPack, packsInUse, packsOf } from '../domain/photos'
 import { isTrashed, pathOf } from '../domain/tree'
 import { FKN_BACKEND, isFile } from '../domain/types'
+import { platformError } from '../platform/port'
 
 export { readOrder } from '../backends/open'
 
@@ -95,10 +97,10 @@ export const isLeaving = (content: Content): boolean => content.omitted?.include
 export const leave = (contentId: Id): Draft => ({ e: 'content', id: contentId, g: 'omit', k: LEAVING, v: true })
 
 /** A copy that no content names any more, as a leaving content of its own. */
-export const leaveCopy = ({ size, mime, key }: Content, { backendId, ...replica }: Replica): Draft[] => {
+export const leaveCopy = ({ size, mime, key, sha256 }: Content, { backendId, ...replica }: Replica): Draft[] => {
   const id = crypto.randomUUID()
   return [
-    { e: 'content', id, g: 'blob', v: { size, mime, key } },
+    { e: 'content', id, g: 'blob', v: { size, mime, key, ...(sha256 ? { sha256 } : {}) } },
     { e: 'content', id, g: 'replica', k: backendId, v: replica },
     leave(id),
   ]
@@ -123,7 +125,7 @@ export const leavingCopies = (view: LibraryView): LeavingCopy[] =>
 
 const places = new WeakMap<LibraryView, Set<string>>()
 
-/** Whether a content that stays has a copy at the very place of this one, stored there once the leaving one was gone. */
+/** Whether a content that stays has a copy at the very place of this one. */
 export const isTaken = (view: LibraryView, { backendId, locator }: Replica): boolean => {
   let taken = places.get(view)
   if (!taken) {
@@ -133,6 +135,20 @@ export const isTaken = (view: LibraryView, { backendId, locator }: Replica): boo
     places.set(view, taken)
   }
   return taken.has(`${backendId}\0${locator}`)
+}
+
+/**
+ * `place` for a new copy, its path taken while any content names it: one that is leaving may be gone from there, and
+ * whoever still removes it could not tell the new copy from it. Throws while the tagged path has such a name too.
+ */
+export const freePlace = (view: LibraryView, backendId: string, place: Place): Place => {
+  if (view.backends.get(backendId)?.encrypted !== false) return place
+  const isNamed = (path: string) =>
+    [...view.contents.values()].some(({ replicas }) => replicas.some(replica => replica.backendId === backendId && replica.locator === path))
+  const path = placePath(place.path)
+  const taken = isNamed(path)
+  if (taken && isNamed(taggedPath(path, place.tag))) throw platformError('not-found', 'There is no place for this copy yet.')
+  return { ...place, taken }
 }
 
 export const misplacedCopies = (view: LibraryView, backends: ReadonlyMap<string, Backend>): MisplacedCopy[] =>

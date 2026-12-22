@@ -131,6 +131,7 @@ describe('crawl', () => {
     expect(crawl.view().byBackend.get(source)?.entries).toEqual([])
 
     await providers.set(fileId, source, false)
+    await d.pass()
     expect(pathsOf(w.storeOf(source))).toEqual([])
     if (content) expect(replicaOn(d.library, content.id, source)).toBeUndefined()
     expect(await d.read('2025.txt')).toBe('tax 2025')

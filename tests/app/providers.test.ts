@@ -51,12 +51,12 @@ describe('providers', () => {
 
     await providers.set('f1', FKN_BACKEND, false)
     expect(replicaOn(d.library, 'c-f1', FKN_BACKEND)).toBeUndefined()
-    expect(w.server.objectUrls(ACCOUNT)).not.toContain(fknReplica?.locator ?? '')
     expect(removed).toEqual([{ backendId: FKN_BACKEND, locator: fknReplica?.locator ?? '' }])
     expect(d.library.view().contents.get('c-f1')?.omitted).toEqual([FKN_BACKEND])
     expect(missingCopies(d.library.view())).toEqual([])
 
     await d.pass()
+    expect(w.server.objectUrls(ACCOUNT)).toEqual([])
     expect(replicaOn(d.library, 'c-f1', FKN_BACKEND)).toBeUndefined()
     expect(await d.read('report.txt')).toBe('hello world')
 
@@ -109,25 +109,10 @@ describe('providers', () => {
     const box = await d.storage.add(dav('Box', true))
     await d.addFile('f1', 'race.txt', 'safe', [FKN_BACKEND, box])
 
-    let release: () => void = () => {}
-    const held = new Promise<void>(resolve => {
-      release = resolve
-    })
-    d.wraps.set(box, (backend: Backend) => ({
-      ...backend,
-      remove: async replica => {
-        await held
-        return backend.remove(replica)
-      },
-    }))
-
-    const first = providers.set('f1', box, false)
-    const second = providers.set('f1', FKN_BACKEND, false)
-    release()
-
-    const [firstResult, secondResult] = await Promise.allSettled([first, second])
-    expect(firstResult.status).toBe('fulfilled')
-    expect(secondResult.status).toBe('rejected')
+    const [first, second] = await Promise.allSettled([providers.set('f1', box, false), providers.set('f1', FKN_BACKEND, false)])
+    expect(first.status).toBe('fulfilled')
+    expect(second.status).toBe('rejected')
+    await d.pass()
     expect(pathsOf(w.storeOf(box))).toEqual([])
     expect(replicaOn(d.library, 'c-f1', FKN_BACKEND)).toBeDefined()
     const content = d.library.view().contents.get('c-f1')
@@ -136,6 +121,30 @@ describe('providers', () => {
       const src = await openContent(d.backends(), content)
       expect(await new Response(src.read(0, 4)).text()).toBe('safe')
     }
+  })
+
+  test('leaves the last copy when another device has switched off the other', async () => {
+    const { w, d, providers } = await setup()
+    const box = await d.storage.add(dav('Box', false))
+    await d.addFile('f1', 'a.txt', 'one', [FKN_BACKEND, box])
+    const away = await w.device()
+    await createProviders(away.parts).set('f1', box, false)
+    await expect(providers.set('f1', FKN_BACKEND, false)).rejects.toThrow('at least one storage')
+    await d.pass()
+    expect(await d.read('a.txt')).toBe('one')
+  })
+
+  test('a copy switched off goes though the tab is closed at once, but not one that another file has too', async () => {
+    const { w, d, providers } = await setup()
+    const box = await d.storage.add(dav('Box', false))
+    for (const id of ['f1', 'f2']) await d.addFile(id, `${id}.txt`, 'one', [FKN_BACKEND, box])
+    const { locator, encrypted, storedSize } = replicaOn(d.library, 'c-f2', box)!
+    await d.addFile('f3', 'f2.txt', 'one', [FKN_BACKEND])
+    await d.library.commit([{ e: 'content', id: 'c-f3', g: 'replica', k: box, v: { locator, encrypted, storedSize } }])
+    for (const id of ['f1', 'f2']) await providers.set(id, box, false)
+    d.library.close()
+    await (await w.device()).pass()
+    expect(pathsOf(w.storeOf(box))).toEqual(['f2.txt'])
   })
 
   test('keeps remote bytes and library state intact when library commit rejects', async () => {

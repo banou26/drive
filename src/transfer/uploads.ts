@@ -11,7 +11,7 @@ import { createFactFinder } from './facts'
 import { transition } from './job'
 import { takeOver } from './journal'
 import { creation, linking, mayRepeat, placeOfJob, planAdd, repeatOf } from './plan'
-import { isLeaving, targetsOf } from './policy'
+import { freePlace, isLeaving, targetsOf } from './policy'
 
 export type { Pause, Picked, Presence, Uploads, UploadsOptions, UploadsView } from './upload-types'
 
@@ -43,7 +43,6 @@ export const createUploads = (options: UploadsOptions): Uploads => {
   const sources = new Map<Id, Blob>()
   const handles = new Map<Id, FileSystemFileHandle>()
   const flights = new Map<Id, { abort: AbortController, backendId: string }>()
-  const committing = new Set<Id>()
   let jobs: UploadJob[] = []
   let pause: Pause = null
   let current: UploadsView = { jobs, pause }
@@ -101,13 +100,10 @@ export const createUploads = (options: UploadsOptions): Uploads => {
   const commit = async (job: Committable) => {
     const known = await facts.known(job.id)
     if (closed || find(job.id)?.phase !== 'stored') return
-    committing.add(job.id)
     try {
       await library.commit(creation(job, library.view(), known))
     } catch {
       return
-    } finally {
-      committing.delete(job.id)
     }
     facts.forget(job.id)
     if (!apply(job.id, { type: 'committed' })) return
@@ -154,7 +150,8 @@ export const createUploads = (options: UploadsOptions): Uploads => {
       jobs = jobs.map(existing => (existing.id === job.id ? next : existing))
       progressTimer ??= schedule(publish, PROGRESS_MS)
     }
-    backend.put(source, { place: placeOfJob(library.view(), job), signal: abort.signal, onProgress }).then(
+    const place = freePlace(library.view(), backend.id, placeOfJob(library.view(), job))
+    backend.put(source, { place, signal: abort.signal, onProgress }).then(
       stored => {
         flights.delete(job.id)
         if (abort.signal.aborted && !closed) void backend.remove(stored.replica).catch(() => {})
@@ -220,17 +217,16 @@ export const createUploads = (options: UploadsOptions): Uploads => {
     sources.delete(id)
     handles.delete(id)
     const stored = job.phase === 'stored' ? job.stored : null
-    if (stored) {
-      const remove = () => backends().get(stored.replica.backendId)?.remove(stored.replica).catch(() => {})
-      // Its creation batch is already queued, so the bytes go only once a later batch deleting the file is stored.
-      if (committing.has(id)) {
-        void library.commit([
-          { e: 'file', id: job.nodeId, g: 'dead', v: true },
-          { e: 'content', id: job.contentId, g: 'dead', v: true },
-        ]).then(remove, () => {})
-      } else {
-        void remove()
-      }
+    const remove = () => stored && backends().get(stored.replica.backendId)?.remove(stored.replica).catch(() => {})
+    // Its file may be there: its creation batch is queued already, or it was made over a stored content that turned out to
+    // be leaving. Then the bytes go only once a later batch deleting it is stored.
+    if (library.view().nodes.has(job.nodeId)) {
+      void library.commit([
+        { e: 'file', id: job.nodeId, g: 'dead', v: true },
+        { e: 'content', id: job.contentId, g: 'dead', v: true },
+      ]).then(remove, () => {})
+    } else {
+      void remove()
     }
     pump()
   }

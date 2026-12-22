@@ -6,6 +6,7 @@ import { describe, expect, test } from 'vite-plus/test'
 
 import { readAll } from '../../src/crypto/bytes'
 import { cipherSize, HEADER_SIZE, newKey, TAG_SIZE } from '../../src/crypto/dkc1'
+import { hashFile } from '../../src/crypto/sha256'
 import { createExternalBackend } from '../../src/backends/external'
 import { placePath, sanitizeSegment, taggedPath } from '../../src/backends/place'
 import { createMemoryStore } from '../fake/raw'
@@ -138,6 +139,27 @@ describe('a readable backend', () => {
     await backend.remove(replica)
     await backend.remove(replica)
     expect(objects.has('a.txt')).toBe(false)
+  })
+
+  // Each device chooses a folder of its own for such a storage, and in this one the person works on the files too.
+  test('in a folder on this device, only the very file goes, not another one as large', async () => {
+    const { store, objects } = createMemoryStore()
+    const backend = createExternalBackend({ id: 'ext1', kind: 'local', name: 'Folder', encrypted: false, mirror: false }, store)
+    const sha256 = await hashFile(new Blob(['mine']))
+    const { replica } = await backend.put(new Blob(['mine']), { place: place('a.txt', 'f1') })
+    await store.put('a.txt', new Blob(['ours']))
+    await expect(backend.remove(replica, sha256)).rejects.toMatchObject({ code: 'not-found' })
+    expect(objects.has('a.txt')).toBe(true)
+    await store.put('a.txt', new Blob(['mine']))
+    await backend.remove(replica, sha256)
+    expect(objects.has('a.txt')).toBe(false)
+  })
+
+  test('on other storage a copy is not read to be removed', async () => {
+    const { backend, objects, state } = readable()
+    const { replica } = await backend.put(new Blob(['mine']), { place: place('a.txt', 'f1') })
+    await backend.remove(replica, await hashFile(new Blob(['mine'])))
+    expect([objects.size, state.served]).toEqual([0, 0])
   })
 
   test('moving a copy leaves the file alone that took its path since', async () => {

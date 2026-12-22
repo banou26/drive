@@ -146,9 +146,15 @@ const PrivacyPage = () => {
         </p>
         <h2>Deleting</h2>
         <p>
-          Files in the trash are deleted for good after 30 days. Deleting a file for good removes its bytes. A copy on a
-          storage that Drive cannot reach at that moment is removed the next time it can. The small pictures of photos and
-          videos are stored in groups, and that of a deleted file is removed once every file of its group is deleted.
+          Files that have been in the trash for 30 days are deleted for good the next time Drive is open. Deleting a file
+          for good removes its bytes from every storage that has a copy. A copy on a storage that Drive cannot reach at that
+          moment is removed the next time it can, as long as that storage is still added. A storage that keeps deleted
+          files or older versions of its own, such as a Nextcloud server or an S3 bucket with versioning, may still have it.
+        </p>
+        <p>
+          The small pictures of photos and videos are stored in groups, and that of a deleted file is removed once every
+          file of its group is deleted. A link to a folder or an album has small pictures of its own, which are removed
+          when you stop sharing it.
         </p>
         <h2>Contact</h2>
         <p>

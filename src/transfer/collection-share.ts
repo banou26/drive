@@ -9,6 +9,7 @@ import { FKN_BACKEND, SHARE_MAX_FILES } from '../domain/types'
 import { pool } from '../library/sync'
 import { platformError } from '../platform/port'
 import { createPackReader } from './packs'
+import { leavingContents } from './policy'
 import { replicate } from './reconcile'
 import { rekey } from './reshare'
 
@@ -108,7 +109,7 @@ export const createShare = async (
 }
 
 const isDue = (view: LibraryView, [contentId, locator]: Share['exposed'][number]) =>
-  fknCopy(view, contentId)?.locator === locator && !exposure(view).has(contentId)
+  fknCopy(view, contentId)?.locator === locator && !exposure(view).has(contentId) && !leavingContents(view).has(contentId)
 
 /**
  * Stores again under a fresh key every copy an ending link listed that is still the content's FKN copy and that no other

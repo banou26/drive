@@ -12,8 +12,8 @@ export type StoredCopy = { locator: string, created: number, ready: boolean }
 
 export type CrawledObject = { path: string, size: number, modified: number }
 
-/** Where a readable copy belongs: the file's path in the tree, and a short tag unique to the file for when that path is taken. */
-export type Place = { path: string, tag: string }
+/** Where a readable copy belongs: the file's path in the tree, and a short tag unique to the file for when that path is taken, which `taken` says beforehand. */
+export type Place = { path: string, tag: string, taken?: boolean }
 
 /**
  * One place bytes are kept. A backend never sees names or folders: it stores a content under a locator it chooses
@@ -30,14 +30,17 @@ export type Backend = {
     onProgress?: (loaded: number) => void
   }) => Promise<Stored>
   open: (replica: Replica, key: string, signal?: AbortSignal) => Promise<ByteSource>
-  /** Resolves for a copy already gone. */
-  remove: (replica: Replica) => Promise<void>
+  /**
+   * Resolves for a copy already gone, but not in a folder on this device, which may be another one than that which has it.
+   * The `sha256` of the content tells the copy from the person's own files there.
+   */
+  remove: (replica: Replica, sha256?: string) => Promise<void>
   /** Every copy this app stored here that it alone owns, for removing the ones nothing references. Empty for readable storage. */
   list: () => Promise<StoredCopy[]>
   /** Only on a backend that stores readable names: whether a copy already sits where `place` puts it. */
   inPlace?: (replica: Replica, place: Place) => boolean
   /** Only on such a backend: copies a copy to where `place` puts it and answers the new one. The caller removes the old. */
-  move?: (replica: Replica, place: Place) => Promise<Replica>
+  move?: (replica: Replica, place: Place, sha256?: string) => Promise<Replica>
   /** Separate read and list access to unencrypted third-party files outside Drive's own managed objects. */
   crawl?: {
     list: () => Promise<CrawledObject[]>

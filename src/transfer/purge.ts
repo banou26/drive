@@ -6,6 +6,7 @@ import type { Library } from '../library/library'
 import { packsInUse } from '../domain/photos'
 import { expiredTrash, isTrashed, subtreeOf } from '../domain/tree'
 import { FKN_BACKEND, isFile } from '../domain/types'
+import { platformError } from '../platform/port'
 import { isLeaving, leave, referencedContents } from './policy'
 
 /** The library and the backends its current view names. */
@@ -35,9 +36,10 @@ export const purge = async ({ library }: Parts, ids: readonly Id[]): Promise<voi
   if (drafts.length > 0) await library.commit(drafts)
 }
 
-/** Purges those of `ids` that are still in the trash after a sync: another device may have restored some since. */
+/** Purges those of `ids` that are still in the trash after a sync, and none without one: another device may have restored some since. */
 export const purgeTrash = async (parts: Parts, ids: readonly Id[]): Promise<void> => {
   await parts.library.sync()
+  if (parts.library.status() !== 'ready') throw platformError('unavailable', 'Storage cannot be reached.')
   const view = parts.library.view()
   await purge(parts, ids.filter(id => isTrashed(view, id)))
 }

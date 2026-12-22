@@ -46,6 +46,29 @@ describe('a readable copy follows its file', () => {
     expect(await readable()).toBe('my notes')
   })
 
+  test('one that another file has too stays where it was for that', async () => {
+    const { d, mirror, store } = await setup()
+    const { locator, encrypted, storedSize } = replicaOn(d.library, `c-${FILE}`, mirror)!
+    // Two devices that take over one file from the listing before they hear of each other leave this.
+    await d.addFile('f2', 'a.txt', 'my notes', [FKN_BACKEND], 'd1')
+    await d.library.commit([{ e: 'content', id: 'c-f2', g: 'replica', k: mirror, v: { locator, encrypted, storedSize } }])
+    await d.library.commit([{ e: 'file', id: FILE, g: 'name', v: 'b.txt' }])
+    await d.pass()
+    expect(pathsOf(store)).toEqual(['Docs/a.txt', 'Docs/b.txt'])
+  })
+
+  test('in a folder on this device, another file as large is not taken for the copy', async () => {
+    const w = storageWorld()
+    const d = await w.device()
+    const box = await d.storage.add({ kind: 'local', name: 'Folder', encrypted: false, mirror: false })
+    await d.addFile('f1', 'a.txt', 'one', [FKN_BACKEND, box])
+    await w.storeOf(box).store.put('a.txt', new Blob(['two']))
+    await d.library.commit([{ e: 'file', id: 'f1', g: 'name', v: 'b.txt' }])
+    await d.pass()
+    expect(pathsOf(w.storeOf(box))).toEqual(['a.txt'])
+    expect(replicaOn(d.library, 'c-f1', box)?.locator).toBe('a.txt')
+  })
+
   test('the new location is stored before the old copy is removed', async () => {
     let holding = false
     let writes: ReturnType<typeof gate> | null = null

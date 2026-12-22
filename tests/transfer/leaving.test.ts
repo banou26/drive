@@ -5,6 +5,7 @@ import type { Draft } from '../../src/domain/ops'
 import { describe, expect, test } from 'vite-plus/test'
 
 import { createActions } from '../../src/app/actions'
+import { createProviders } from '../../src/app/providers'
 import { createExternalBackend } from '../../src/backends/external'
 import { FKN_BACKEND, PACK_MIME, TRASH_RETENTION_MS } from '../../src/domain/types'
 import { platformError } from '../../src/platform/port'
@@ -331,6 +332,18 @@ describe('the copies of a file deleted for good', () => {
     expect(pathsOf(w.storeOf(box))).toEqual(['b.txt'])
   })
 
+  test.for([['deleted for good', false], ['switched off', true]] as const)('in a folder on this device, another file as large that took the name of a copy %s stays', async ([, switched]) => {
+    const w = storageWorld()
+    const d = await w.device()
+    const box = await d.storage.add({ kind: 'local', name: 'Folder', encrypted: false, mirror: false })
+    await d.addFile('f1', 'a.txt', 'one', [FKN_BACKEND, box])
+    if (switched) await createProviders(d.parts).set('f1', box, false)
+    else await purge(d.parts, ['f1'])
+    await w.storeOf(box).store.put('a.txt', new Blob(['two']))
+    await d.pass()
+    expect(textAt(w.storeOf(box), 'a.txt')).toBe('two')
+  })
+
   test('a storage that removes nothing is asked for 200 copies, and for no more until some time has passed', async () => {
     const w = storageWorld()
     const d = await w.device()
@@ -491,21 +504,23 @@ describe('the copies of a file deleted for good', () => {
     await purge(d.parts, ids)
     await away.library.sync()
     const removing = hold()
-    let begun = 0
+    const begun: string[] = []
     away.wraps.set(box, backend => ({ ...backend, remove: async replica => {
-      if (++begun === 5) removing.arrive()
-      if (begun <= 5) await removing.held
+      const count = begun.push(replica.locator)
+      if (count === 5) removing.arrive()
+      if (count <= 5) await removing.held
       await backend.remove(replica)
     } }))
     const passing = away.pass()
     await removing.arrived
     await d.pass()
     expect(pathsOf(w.storeOf(box))).toEqual([])
-    for (const id of ids.slice(5)) await d.addFile(`new-${id}`, `${id}.txt`, 'one', [box])
+    const others = ids.filter(id => !begun.includes(`${id}.txt`))
+    for (const id of others) await d.addFile(`new-${id}`, `${id}.txt`, 'one', [box])
     await w.server.advance(1_000)
     removing.release()
     await passing
-    expect(pathsOf(w.storeOf(box))).toEqual(ids.slice(5).map(id => `${id}.txt`))
+    expect(pathsOf(w.storeOf(box))).toEqual(others.map(id => `${id}.txt`))
   })
 
   test('they go before the copies that a pass under way has still to make', async () => {
