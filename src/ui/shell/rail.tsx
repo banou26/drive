@@ -9,6 +9,7 @@ import { railOf, screenOf, sectionAt } from '../sections'
 import { formatSize } from '../shared/format'
 import Meter from '../shared/meter'
 import { COVER } from '../theme'
+import About from './about'
 import { NARROW } from './top-bar-style'
 import UploadMenu from './upload-menu'
 
@@ -99,17 +100,9 @@ const meterStyle = css`
   }
 `
 
-const privacyStyle = css`
-  align-self: flex-start;
+const aboutStyle = css`
   margin-top: auto;
   padding: 12px 17px 0;
-  color: var(--muted);
-  font-size: 13px;
-
-  &:hover {
-    color: var(--text);
-    text-decoration: underline;
-  }
 `
 
 const shortcuts = [
@@ -164,7 +157,7 @@ const Rail = ({ onNewFolder }: { onNewFolder?: () => void }) => {
           <span>{`${formatSize(quota.usedBytes)} of ${formatSize(quota.limitBytes)}`}</span>
         </Link>
       ) : null}
-      <Link href="/privacy" css={privacyStyle}>Privacy</Link>
+      <div css={aboutStyle}><About /></div>
     </nav>
   )
 }

@@ -1,11 +1,11 @@
 import { css } from '@emotion/react'
 import { useEffect, useState } from 'react'
-import { Link } from 'wouter'
 
 import { site, SITE_NAME } from '../../site'
 import Button from '../shared/button'
 import FolderArt from '../shared/folder-art'
 import { COVER } from '../theme'
+import About from './about'
 
 const style = css`
   display: flex;
@@ -38,16 +38,6 @@ const style = css`
     margin: 0;
     font-size: 15px;
     color: var(--muted);
-  }
-`
-
-const linkStyle = css`
-  color: var(--muted);
-  font-size: 13px;
-
-  &:hover {
-    color: var(--text);
-    text-decoration: underline;
   }
 `
 
@@ -86,7 +76,7 @@ const StatusScreen = ({ title, line, action, privacy, delayed }: Props) => {
       ) : <img src={`/${site}.svg`} width={42} height={42} alt="" />}
       {line ? <p>{line}</p> : null}
       {action ? <Button kind="primary" onClick={() => void action.run()}>{action.label}</Button> : null}
-      {privacy ? <Link href="/privacy" css={linkStyle}>Privacy</Link> : null}
+      {privacy ? <About /> : null}
     </main>
   )
 }
