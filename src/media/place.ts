@@ -17,7 +17,7 @@ const MAX_TEXT = 16 * 1_048_576
 const MAX_TAKEOUT = 1_048_576
 const MAX_VIDEO_TAGS = 1_048_576
 const MAX_TAGS = 512
-const MAX_GPS_DIRECTORIES = 4
+const MAX_GPS_TAG = 31
 const MAX_GPS_VALUE = 4_096
 const MAX_TOP_BOXES = 100
 const MAX_LATE_CHUNKS = 100
@@ -63,9 +63,11 @@ const buffered = (read: ReadAt, size: number): ReadAt => {
     left -= 1_024 + end - start
     if (left < 0) throw unseen
     if (start < at || end > at + held.length) {
-      held = await read(start, Math.min(size - start, Math.max(length, BLOCK)))
+      const wanted = Math.min(size - start, Math.max(length, BLOCK))
+      held = await read(start, wanted)
+      if (held.length < wanted) throw unseen
       at = start
-      left -= held.length
+      left -= wanted
     }
     return held.subarray(start - at, end - at)
   }
@@ -74,9 +76,12 @@ const buffered = (read: ReadAt, size: number): ReadAt => {
 /** What `find` finds in the `size` bytes from `start` on, which it reads and writes as a file of its own. */
 const within = async (read: ReadAt, start: number, size: number, find: Find): Promise<Patch[]> => {
   const inner: ReadAt = (at, length) => read(start + Math.min(at, size), Math.max(0, Math.min(length, size - at)))
-  return (await find(inner, size))
+  const patches = (await find(inner, size))
     .filter(({ at }) => at < size)
     .map(({ at, bytes }) => ({ at: start + at, bytes: bytes.subarray(0, size - at) }))
+  // Only a crafted file has parts that lead to the same bytes again and again. For the whole of it that could take gigabytes.
+  if (patches.reduce((sum, { bytes }) => sum + bytes.length, 0) > size) throw unseen
+  return patches
 }
 
 /** Blanks each part that `find` names, with spaces, so XMP stays well formed. */
@@ -155,21 +160,20 @@ const tiffOf = async (read: ReadAt) => {
 const inTiff: Find = async read => {
   const { directory, first } = await tiffOf(read)
   const patches: Patch[] = []
-  for (const { tag, at, length } of first) {
+  for (const { tag, value, at, length } of first) {
     if (tag === 700) patches.push(...await within(read, at, length, inXmp))
     // IPTC, and Photoshop's own block, which holds it too.
     if (tag === 0x83bb || tag === 0x8649) patches.push(...await within(read, at, length, inIptc))
     // Panasonic's raw files have a JPEG that says it all once more.
     if (tag === 0x2e) patches.push(...await within(read, at, length, inJpeg))
     if (tag === 0xcd41) patches.push(...await within(read, at, length, inCredentials))
-  }
-  const pointers = new Set(first.filter(({ tag }) => tag === 0x8825).map(({ value }) => value))
-  if (pointers.size > MAX_GPS_DIRECTORIES) throw unseen
-  for (const value of pointers) {
+    if (tag !== 0x8825) continue
     const gps = await directory(value)
     // Where a camera has no position some leave a pointer that leads elsewhere, and blanking what is there would break the photo.
-    if ((gps[0]?.tag ?? Infinity) > 31) continue
-    for (const range of [{ at: value, length: 2 + gps.length * 12 }, ...gps.filter(each => each.length <= MAX_GPS_VALUE)]) {
+    if ((gps[0]?.tag ?? Infinity) > MAX_GPS_TAG) continue
+    if (gps.length > MAX_GPS_TAG + 1) throw unseen
+    // A value of four bytes or fewer is in the directory itself.
+    for (const range of [{ at: value, length: 2 + gps.length * 12 }, ...gps.filter(each => each.length > 4 && each.length <= MAX_GPS_VALUE)]) {
       patches.push({ at: range.at, bytes: new Uint8Array(range.length) })
     }
   }

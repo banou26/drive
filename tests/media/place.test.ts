@@ -332,7 +332,7 @@ group('other pictures', () => {
   })
 
   // A signed record of how a picture was made. Nobody can change a part of it, so it goes whole.
-  const signed = (place: string) => [...ascii(`jumbc2pa{${place}"exif:Make":"Nikon"}`)]
+  const signed = (place: string) => [...be32(200), ...ascii('jumb'), ...be32(30), ...ascii(`jumdc2pa{${place}"exif:Make":"Nikon"}`)]
   const GPS_CLAIM = signed('"exif:GPSLatitude":"35,39.365N",')
   const uuid = (body: number[]) => box('uuid', [0xd8, 0xfe, 0xc3, 0xd6, 0x1b, 0x0e, 0x48, 0x3c, 0x92, 0x97, 0x58, 0x28, 0x87, 0x7e, 0xc4, 0x81], body)
   const webp = (type: string, body: readonly number[]) => [...ascii(type), ...le32(body.length), ...body, ...zeros(body.length % 2)]
@@ -354,7 +354,7 @@ group('other pictures', () => {
   })
 
   test('a JPEG loses them from every segment they take', async () => {
-    const file = jpeg(segment(0xeb, GPS_CLAIM.slice(0, 32)), segment(0xeb, GPS_CLAIM.slice(32)))
+    const file = jpeg(segment(0xeb, GPS_CLAIM.slice(0, 40)), segment(0xeb, GPS_CLAIM.slice(40)))
     expect(textOf(file)).toContain('39.365N')
     expect(textOf(await cleaned(file))).not.toContain('39.365N')
   })
@@ -433,6 +433,7 @@ group('a camera\'s raw file', () => {
     ['XMP', withXmp(65 * 1_048_576)],
     ['text in a PNG', [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, ...be32(65 * 1_048_576), ...ascii('tEXt')]],
     ['about a video', [...box('ftyp', ascii('isom')), ...be32(65 * 1_048_576), ...ascii('moov')]],
+    ['Content Credentials', [...box('ftyp', ascii('jxl ')), ...be32(65 * 1_048_576), ...ascii('jumb')]],
     ['Exif in a HEIC', [...box('ftyp', ascii('heic')), ...box('meta', zeros(4), box('iinf', zeros(4), be16(1), box('infe', [2, 0, 0, 0], be16(1), zeros(2), ascii('Exif'), [0])),
       box('iloc', zeros(4), [0x44, 0], be16(1), be16(1), be16(0), be16(2), be32(0), be32(40 * 1_048_576), be32(0), be32(40 * 1_048_576)))]],
   ] as const)('or another file with more %s than can be looked at cannot be told', async ([, head]) => {
@@ -518,7 +519,7 @@ group('a video', () => {
 
   test('of Sony, and the file its camera writes beside it, lose only the position from their XML', async () => {
     const xml = box('meta', zeros(4), hdlr('nrtm'), box('xml ', zeros(4), ascii(SONY)))
-    for (const file of [new Uint8Array([...film(), ...xml]), new TextEncoder().encode(`<?xml version="1.0" encoding="UTF-8"?>\n${SONY}`)]) {
+    for (const file of [new Uint8Array([...film(), ...xml]), new TextEncoder().encode(`\ufeff<?xml version="1.0" encoding="UTF-8"?>\n${SONY}`)]) {
       const clean = textOf(await cleaned(file))
       expect(clean).not.toMatch(/ExifGPS|Latitude|12:34/)
       expect(clean).toMatch(/ILCE-7M4[^]*IrisFNumber[^]*<\/Group> *<\/AcquisitionRecord>/)
@@ -675,11 +676,9 @@ group('any file', () => {
     expect(performance.now() - start).toBeLessThan(3_000)
   })
 
-  test.for([500, 5_000])('a GPS directory of %i tags takes little memory', async tags => {
-    const entries = Array.from({ length: tags }, (_, index) => [...le16(index % 32), ...le16(7), ...le32(60_000), ...le32(0)]).flat()
-    const file = jpeg(exifSegment([...ascii('II'), 42, 0, ...le32(8), 1, 0, ...le16(0x8825), ...le16(4), ...le32(1), ...le32(26), ...zeros(4), ...le16(tags), ...entries]))
-    const patches = (await placePatches(readAt(file), file.length))!
-    expect(patches.reduce((sum, { bytes }) => sum + bytes.length, 0)).toBeLessThan(file.length * 4)
+  test('that a storage answers less of than there is cannot be told', async () => {
+    const file = jpeg(segment(0xe0, zeros(3_000)), exifSegment(camera(true)))
+    expect(await placePatches((offset, length) => readAt(file.slice(0, 2_000))(offset, length), file.length)).toBe(null)
   })
 
   /** `tags` entries of one kind, which all lead to the `length` bytes at `at`. */
@@ -728,25 +727,19 @@ group('any file', () => {
     expect(await placePatches(padded(head, size), size)).toEqual([])
   })
 
-  /** Exif whose first directory names `pointers` GPS directories of 500 values, all the same one or each its own. */
-  const pointing = (pointers: number, apart: number) => {
-    const start = 14 + pointers * 12
-    const values = Array.from({ length: 500 }, (_, index) => [...le16(index % 32), ...le16(7), ...le32(4_096), ...le32(0)]).flat()
-    return new Uint8Array([
-      ...ascii('II'), 42, 0, ...le32(8), ...le16(pointers),
-      ...Array.from({ length: pointers }, (_, index) => [...le16(0x8825), ...le16(4), ...le32(1), ...le32(start + index * apart)]).flat(), ...zeros(4),
-      ...Array.from({ length: apart ? pointers : 1 }, () => [...le16(500), ...values, ...zeros(4)]).flat(),
-    ])
-  }
+  /** Exif that names one GPS directory `pointers` times, which has `values` values, all the same `length` bytes at the start. */
+  const pointing = (pointers: number, values: number, length: number) => [
+    ...ascii('II'), 42, 0, ...le32(8), ...le16(pointers),
+    ...Array.from({ length: pointers }, () => [...le16(0x8825), ...le16(4), ...le32(1), ...le32(14 + pointers * 12)]).flat(), ...zeros(4),
+    ...le16(values), ...Array.from({ length: values }, (_, index) => [...le16(index % 32), ...le16(7), ...le32(length), ...le32(0)]).flat(), ...zeros(length),
+  ]
 
-  test('that names one GPS directory many times takes the memory of one', async () => {
-    const file = pointing(40, 0)
-    const patches = (await placePatches(readAt(file), file.length))!
-    expect(patches.reduce((sum, { bytes }) => sum + bytes.length, 0)).toBeLessThan(3 * 1_048_576)
-  })
-
-  test('that names many GPS directories cannot be told', async () => {
-    const file = pointing(40, 6_006)
+  test.for([
+    ['a GPS directory of more values than there are kinds', pointing(1, 33, 1)],
+    ['values of a position that are all the same bytes', pointing(1, 32, 4_096)],
+    ['very many ways to one GPS directory', pointing(500, 32, 4_096)],
+  ] as const)('that has %s cannot be told, rather than take far more memory than its size', async ([, exif]) => {
+    const file = jpeg(exifSegment(exif))
     expect(await placePatches(readAt(file), file.length)).toBe(null)
   })
 
