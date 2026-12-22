@@ -13,6 +13,12 @@ export const placePath = (path: string): string => {
   return (segments.length > 0 ? segments : ['unnamed']).join('/')
 }
 
+/** A path as storage that ignores case takes it, like OneDrive and the disks of macOS and Windows. */
+export const folded = (path: string): string => path.normalize('NFC').toLowerCase()
+
+/** `path` without the 8 hex digits that `taggedPath` put in it. */
+export const untagged = (path: string): string => path.replace(/ \([0-9a-f]{8}\)(?=(\.[^./]+)?$)/, '')
+
 /** `path` with ` (<tag>)` before the extension of its last segment. */
 export const taggedPath = (path: string, tag: string): string => {
   const cut = path.lastIndexOf('/') + 1

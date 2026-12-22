@@ -3,6 +3,23 @@ import { diskFile, expect, fake, rowMenu, shell, test, upload, uploadRow } from 
 
 const DAY = 24 * 60 * 60 * 1_000
 
+test('without a connection nothing is deleted for good, and the dialog says so', async ({ page }) => {
+  await shell(page)
+  await upload(page, [diskFile('kept.txt', 'kept')])
+  await expect(uploadRow(page, 'kept.txt')).toContainText('Done')
+  await rowMenu(page, 'kept.txt', 'Move to trash')
+  await page.getByRole('link', { name: 'Trash' }).click()
+  await page.getByRole('button', { name: 'Empty trash' }).click()
+  const confirm = page.getByRole('dialog', { name: 'Empty trash' })
+  await fake(page, 'failNext', 'files.list', 'unavailable')
+  await confirm.getByRole('button', { name: 'Empty trash' }).click()
+  await expect(confirm.getByRole('alert')).toHaveText('That did not work. Try again.')
+  await expect(page.getByRole('grid').getByRole('row').filter({ hasText: 'kept.txt' })).toBeVisible()
+  await confirm.getByRole('button', { name: 'Empty trash' }).click()
+  await expect(confirm).toHaveCount(0)
+  await expect(page.getByText('Trash is empty')).toBeVisible()
+})
+
 test('a file trashed 31 days ago is gone from the trash and its bytes are deleted', async ({ page }) => {
   await shell(page)
   await upload(page, [diskFile('old.txt', 'old')])

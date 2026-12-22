@@ -1,12 +1,12 @@
 import type { Backend, Place } from '../backends/port'
 import type { Draft } from '../domain/ops'
 import type { Content, FileNode, Id, LibraryView, Replica } from '../domain/types'
+import type { Library } from '../library/library'
 
-import { placePath, taggedPath } from '../backends/place'
+import { folded, placePath } from '../backends/place'
 import { isPack, packsInUse, packsOf } from '../domain/photos'
 import { isTrashed, pathOf } from '../domain/tree'
 import { FKN_BACKEND, isFile } from '../domain/types'
-import { platformError } from '../platform/port'
 
 export { readOrder } from '../backends/open'
 
@@ -40,11 +40,10 @@ const placingFiles = (view: LibraryView): Map<Id, FileNode> => {
   return files
 }
 
-const placeOfFile = (view: LibraryView, file: FileNode): Place =>
-  ({ path: pathOf(view, file.id).map(node => node.name).join('/'), tag: file.id.slice(0, 8) })
+const placeOfFile = (view: LibraryView, file: FileNode): Place => ({ path: pathOf(view, file.id).map(node => node.name).join('/') })
 
 /** Where a readable copy of a pack belongs. */
-export const placeOfPack = (packId: Id): Place => ({ path: `.drive/thumbs/${packId}`, tag: packId.slice(0, 8) })
+export const placeOfPack = (packId: Id): Place => ({ path: `.drive/thumbs/${packId}` })
 
 const referenced = new WeakMap<LibraryView, Set<Id>>()
 
@@ -123,32 +122,38 @@ export const leavingContents = (view: LibraryView): ReadonlySet<Id> => {
 export const leavingCopies = (view: LibraryView): LeavingCopy[] =>
   [...leavingContents(view)].flatMap(contentId => (view.contents.get(contentId)?.replicas ?? []).map(replica => ({ contentId, replica })))
 
-const places = new WeakMap<LibraryView, Set<string>>()
+const places = new WeakMap<LibraryView, Map<string, boolean>>()
 
-/** Whether a content that stays has a copy at the very place of this one. */
-export const isTaken = (view: LibraryView, { backendId, locator }: Replica): boolean => {
-  let taken = places.get(view)
-  if (!taken) {
-    const left = leavingContents(view)
-    taken = new Set([...view.contents.values()].flatMap(({ id, replicas }) =>
-      (left.has(id) ? [] : replicas.map(replica => `${replica.backendId}\0${replica.locator}`))))
-    places.set(view, taken)
+const placeKey = ({ backendId, locator }: Pick<Replica, 'backendId' | 'locator'>) => `${backendId}\0${folded(locator)}`
+
+/** Every place a content has a copy at, and whether one that stays does. */
+const placesOf = (view: LibraryView): ReadonlyMap<string, boolean> => {
+  const cached = places.get(view)
+  if (cached) return cached
+  const left = leavingContents(view)
+  const named = new Map<string, boolean>()
+  for (const { id, replicas } of view.contents.values()) {
+    for (const key of replicas.map(placeKey)) named.set(key, named.get(key) || !left.has(id))
   }
-  return taken.has(`${backendId}\0${locator}`)
+  places.set(view, named)
+  return named
 }
 
+/** Whether any content has a copy at the very place of this one. */
+export const isNamed = (view: LibraryView, replica: Pick<Replica, 'backendId' | 'locator'>): boolean => placesOf(view).has(placeKey(replica))
+
+/** Whether one that stays does. */
+export const isTaken = (view: LibraryView, replica: Replica): boolean => placesOf(view).get(placeKey(replica)) ?? false
+
 /**
- * `place` for a new copy, its path taken while any content names it: one that is leaving may be gone from there, and
- * whoever still removes it could not tell the new copy from it. Throws while the tagged path has such a name too.
+ * `place` for a new copy on `backendId`, its path taken while any content names it: one that is leaving may be gone from
+ * there, and whoever still removes it could not tell the new copy from it. What this device has ended has to be stored
+ * before, because until then the others still remove whatever lies there.
  */
-export const freePlace = (view: LibraryView, backendId: string, place: Place): Place => {
-  if (view.backends.get(backendId)?.encrypted !== false) return place
-  const isNamed = (path: string) =>
-    [...view.contents.values()].some(({ replicas }) => replicas.some(replica => replica.backendId === backendId && replica.locator === path))
-  const path = placePath(place.path)
-  const taken = isNamed(path)
-  if (taken && isNamed(taggedPath(path, place.tag))) throw platformError('not-found', 'There is no place for this copy yet.')
-  return { ...place, taken }
+export const placeFor = async (library: Library, backendId: string, place: Place): Promise<Place> => {
+  if (library.view().backends.get(backendId)?.encrypted !== false) return place
+  await library.commit([])
+  return { ...place, taken: isNamed(library.view(), { backendId, locator: placePath(place.path) }) }
 }
 
 export const misplacedCopies = (view: LibraryView, backends: ReadonlyMap<string, Backend>): MisplacedCopy[] =>

@@ -38,10 +38,10 @@ describe('repeatOf', () => {
     expect(repeatOf(viewWith({}, [...on]), job, HASH) !== null).toBe(linked)
   })
 
-  test('the copies of a file deleted for good, which are about to go, never match', () => {
+  // An upload makes its own file over such a content before it learns that the copies go, and stores the bytes itself then.
+  test('the copies of a file deleted for good never match, though a file uses them', () => {
     const view = viewWith({ omitted: ['leaving'] }, ['s3', FKN_BACKEND])
-    expect(repeatOf(view, job, HASH)).not.toBeNull()
-    expect(repeatOf({ ...view, nodes: new Map() }, job, HASH)).toBeNull()
+    for (const nodes of [view.nodes, new Map()]) expect(repeatOf({ ...view, nodes }, job, HASH)).toBeNull()
   })
 
   test('other bytes, another size and a pack never match', () => {

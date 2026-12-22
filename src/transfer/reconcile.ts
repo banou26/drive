@@ -13,7 +13,7 @@ import { FKN_BACKEND } from '../domain/types'
 import { pool } from '../library/sync'
 import { errorCode, platformError } from '../platform/port'
 import {
-  freePlace, isTaken, leave, leaveCopy, leavingContents, leavingCopies, liveContents, misplacedCopies, missingCopies, placeOf, targetsOf,
+  isNamed, isTaken, leaveCopy, leavingContents, leavingCopies, liveContents, misplacedCopies, missingCopies, placeFor, placeOf, targetsOf,
 } from './policy'
 
 export type BackendProgress = { wanted: number, present: number, misplaced: number, error: PlatformErrorCode | null }
@@ -47,6 +47,7 @@ const SKIP_MS = 60_000
 const REMOVERS = 5
 const REMOVALS = 200
 const LOOK_MS = 1_000
+const SETTLE_MS = 5_000
 const BACKEND_CODES: ReadonlySet<string> = new Set(['denied', 'unavailable'])
 
 const timeout: Schedule = (run, ms) => {
@@ -54,15 +55,15 @@ const timeout: Schedule = (run, ms) => {
   return () => clearTimeout(timer)
 }
 
-/** Removes a copy made or moved just now, unless a content that stays names it. When that fails, a later pass does it. */
+/** Removes a copy of `content` unless some content names it. When that fails, a later pass does it. */
 export const drop = async (library: Library, backend: Backend, content: Content, replica: Replica): Promise<void> => {
-  if (isTaken(library.view(), replica)) return
-  await backend.remove(replica).catch(() => library.commit(leaveCopy(content, replica)))
+  if (isNamed(library.view(), replica)) return
+  await backend.remove(replica, content.sha256).catch(() => library.commit(leaveCopy(content, replica)))
 }
 
 /**
- * Copies a content to `target` from its other copies. The replica is stored only when, once the copy is made, the
- * content is still live and still has none there; otherwise the copy is removed. Answers whether it was stored.
+ * Copies a content to `target` from its other copies, as long as it is live and has none there. Once the copy is made
+ * that is looked at again: the replica is stored, or the copy is removed. Answers whether it was stored.
  */
 export const replicate = async (
   parts: Parts,
@@ -71,28 +72,32 @@ export const replicate = async (
   health?: Health,
   options?: { clearOmit?: boolean },
 ): Promise<boolean> => {
+  const { library } = parts
   const backends = parts.backends()
   const backend = backends.get(target)
   if (!backend) throw platformError('not-found', 'This storage is not available here.')
+  /** The content, unless another device has made the same copy by now, or deleted the file. */
+  const wanting = () => {
+    const view = library.view()
+    const latest = view.contents.get(content.id)
+    const gone = target !== FKN_BACKEND && !view.backends.has(target)
+    const excluded = !options?.clearOmit && latest?.omitted?.includes(target)
+    return gone || excluded || !placeOf(view, content.id) || latest?.replicas.some(replica => replica.backendId === target) ? undefined : latest
+  }
+  if (!wanting()) return false
   const others = { ...content, replicas: content.replicas.filter(replica => replica.backendId !== target) }
   const source = await openContent(backends, others, undefined, health).catch(() => {
     throw platformError('not-found', 'No other copy of this content can be read.')
   })
-  const place = placeOf(parts.library.view(), content.id)
+  const path = placeOf(library.view(), content.id)
+  const place = path ? await placeFor(library, target, path) : undefined
   // An FKN copy is what a link hands out, so it gets a key of its own and never the one that opens the other copies.
   const key = target === FKN_BACKEND ? undefined : content.key
-  const stored = await backend.put(
-    { size: source.size, stream: source.read(0, source.size) },
-    { key, place: place ? freePlace(parts.library.view(), target, place) : undefined },
-  )
-  // Another device may have made the same copy meanwhile, or deleted the file.
-  await parts.library.sync()
-  const view = parts.library.view()
-  const latest = view.contents.get(content.id)
-  const gone = target !== FKN_BACKEND && !view.backends.has(target)
-  const excluded = !options?.clearOmit && (latest?.omitted?.includes(target) ?? false)
-  if (gone || excluded || !latest || !placeOf(view, content.id) || latest.replicas.some(replica => replica.backendId === target)) {
-    await drop(parts.library, backend, content, stored.replica)
+  const stored = await backend.put({ size: source.size, stream: source.read(0, source.size) }, { key, place })
+  await library.sync()
+  const latest = wanting()
+  if (!latest) {
+    await drop(library, backend, content, stored.replica)
     return false
   }
   const { backendId, ...replica } = stored.replica
@@ -100,27 +105,25 @@ export const replicate = async (
   const clear = options?.clearOmit && latest.omitted?.includes(backendId)
     ? [{ e: 'content', id: content.id, g: 'omit', k: backendId, v: false } as const]
     : []
-  await parts.library.commit([{ e: 'content', id: content.id, g: 'replica', k: backendId, v }, ...clear])
+  await library.commit([{ e: 'content', id: content.id, g: 'replica', k: backendId, v }, ...clear])
   // Whoever ended the content before that was stored did not hear of this copy.
-  await parts.library.sync()
-  await drop(parts.library, backend, content, stored.replica)
+  await library.sync()
+  await drop(library, backend, content, stored.replica)
   return true
 }
 
-/** Moves a readable copy to its place. The new locator is stored before the old copy is removed. */
-export const relocate = async (parts: Parts, { content, replica, place }: MisplacedCopy): Promise<void> => {
-  const backend = parts.backends().get(replica.backendId)
+/** Copies a readable copy to its place and leaves the old one to the removals, in the commit that names the new one. */
+export const relocate = async ({ library, backends }: Parts, { content, replica, place }: MisplacedCopy): Promise<void> => {
+  const backend = backends().get(replica.backendId)
   if (!backend?.move) return
-  const moved = await backend.move(replica, freePlace(parts.library.view(), replica.backendId, place), content.sha256)
-  if (moved.locator === replica.locator) return
-  await parts.library.sync()
-  const latest = parts.library.view().contents.get(content.id)?.replicas.find(each => each.backendId === replica.backendId)
-  if (latest?.locator !== replica.locator) return drop(parts.library, backend, content, moved)
+  const moved = await backend.move(replica, await placeFor(library, replica.backendId, place), content.sha256)
+  await library.sync()
+  const latest = library.view().contents.get(content.id)?.replicas.find(each => each.backendId === replica.backendId)
+  if (latest?.locator !== replica.locator) return drop(library, backend, content, moved)
   const { backendId, ...v } = moved
-  await parts.library.commit([{ e: 'content', id: content.id, g: 'replica', k: backendId, v }])
-  await parts.library.sync()
-  await drop(parts.library, backend, content, moved)
-  await drop(parts.library, backend, content, replica)
+  await library.commit([{ e: 'content', id: content.id, g: 'replica', k: backendId, v }, ...leaveCopy(content, replica)])
+  await library.sync()
+  await drop(library, backend, content, moved)
 }
 
 /** `contentId` is empty for one that is not about a single content. */
@@ -135,6 +138,8 @@ export const createReconciler = (options: {
   locks?: Locks
   now: () => number
   schedule?: Schedule
+  /** Waits until a removal that another device has under way is over, 5 s by default. */
+  settle?: () => Promise<unknown>
   parallel?: number
   health?: Health
   refreshQuota?: () => void
@@ -142,6 +147,7 @@ export const createReconciler = (options: {
   const { parts, now } = options
   const { library } = parts
   const schedule = options.schedule ?? timeout
+  const settle = options.settle ?? (() => new Promise(resolve => setTimeout(resolve, SETTLE_MS)))
   const listeners = new Set<() => void>()
   const activeListeners = new Set<() => void>()
   const backoff = new Map<string, { until: number, delay: number }>()
@@ -189,7 +195,7 @@ export const createReconciler = (options: {
     backoff.set(key, { until: now() + delay, delay })
   }
 
-  const settle = (task: Task, error?: unknown) => {
+  const report = (task: Task, error?: unknown) => {
     if (error === undefined) {
       backoff.delete(keyOf(task))
       // That a storage lets go of a copy does not mean it takes a new one.
@@ -220,13 +226,14 @@ export const createReconciler = (options: {
     if (!ready()) return
     const tried = ({ contentId }: LeavingCopy) => Number(backoff.has(keyOf({ contentId, backendId })))
     const copies = leavingOn(backendId).sort((a, b) => tried(a) - tried(b)).slice(0, REMOVALS)
-    // Nothing goes before the deletion is stored: a commit resolves once everything said before it is.
-    if (library.pending()) await library.commit(copies.slice(0, 1).map(({ contentId }) => leave(contentId)))
+    // Nothing goes before the deletion is stored.
+    await library.commit([])
     const removed: LeavingCopy[] = []
     const failures: unknown[] = []
     const isOut = () => failures.some(error => errorCode(error) === 'unavailable')
     await pool(copies, REMOVERS, async ({ contentId, replica }) => {
-      if (now() - look.at >= LOOK_MS) look = { at: now(), done: library.sync() }
+      // The name of a readable copy may be that of a new file by now, when another device has removed this one.
+      if (!replica.encrypted || now() - look.at >= LOOK_MS) look = { at: now(), done: library.sync() }
       await look.done
       const view = library.view()
       if (!ready() || isOut() || !leavingContents(view).has(contentId)) return
@@ -238,6 +245,10 @@ export const createReconciler = (options: {
         failures.push(error ?? 'failed')
       }
     })
+    // Until then the names stay taken. A device that looked just before could remove a new file there for the old copy.
+    // A folder on this device has no other device.
+    const isShared = library.view().backends.get(backendId)?.kind !== 'local'
+    if (isShared && removed.some(({ replica }) => !replica.encrypted)) await settle()
     const { contents } = library.view()
     await library.commit(removed.flatMap(({ contentId: id, replica: { locator } }): Draft[] => {
       const replicas = contents.get(id)?.replicas ?? []
@@ -256,11 +267,10 @@ export const createReconciler = (options: {
       .map(backendId => ({ contentId: '', backendId, run: () => erase(backendId) }))
       .filter(task => parts.backends().has(task.backendId) && !inFlight.has(keyOf(task)) && !waiting(task) && leavingOn(task.backendId).length > 0)
 
-  const tasks = (): Task[] => {
+  const copies = (): Task[] => {
     const view = library.view()
     const backends = parts.backends()
     return [
-      ...removals(),
       ...missingCopies(view).map(({ content, target }) =>
         ({ contentId: content.id, backendId: target, run: () => replicate(parts, content, target, options.health) })),
       ...misplacedCopies(view, backends).map(copy =>
@@ -268,26 +278,32 @@ export const createReconciler = (options: {
     ].filter(task => backends.has(task.backendId) && !waiting(task))
   }
 
+  const attempt = async (task: Task) => {
+    const key = keyOf(task)
+    if (!ready() || waiting(task) || inFlight.has(key)) return
+    inFlight.set(key, { contentId: task.contentId, backendId: task.backendId })
+    publishActive()
+    try {
+      await task.run().then(() => report(task), (error: unknown) => report(task, error ?? 'failed'))
+    } finally {
+      inFlight.delete(key)
+      publishActive()
+    }
+  }
+
   const work = async () => {
     try {
-      for (let batch = tasks(); batch.length > 0 && ready(); batch = tasks()) {
+      while (ready()) {
         const before = library.view()
-        let held = false
-        await pool(batch, options.parallel ?? 2, async task => {
-          if (held || !ready() || waiting(task)) return
-          // A long run of copies must not keep what was deleted where it is: the next batch begins with the removals.
-          held = task.contentId !== '' && removals().length > 0
-          if (held) return
-          const key = keyOf(task)
-          inFlight.set(key, { contentId: task.contentId, backendId: task.backendId })
-          publishActive()
-          try {
-            await task.run().then(() => settle(task), (error: unknown) => settle(task, error ?? 'failed'))
-          } finally {
-            inFlight.delete(key)
-            publishActive()
-          }
+        // The removals go on beside the copies: neither a long run of these nor a storage that never answers holds up the other.
+        const removing: Promise<void>[] = []
+        const remove = () => void removing.push(...removals().map(attempt))
+        remove()
+        await pool(copies(), options.parallel ?? 2, async task => {
+          await attempt(task)
+          remove()
         })
+        await Promise.all(removing)
         if (library.view() === before && removals().length === 0) return
       }
     } finally {

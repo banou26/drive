@@ -134,6 +134,40 @@ describe('providers', () => {
     expect(await d.read('a.txt')).toBe('one')
   })
 
+  test('of two devices that switch off the last two copies at once, at least one is refused', async () => {
+    const { w, d, providers } = await setup()
+    const box = await d.storage.add(dav('Box', false))
+    await d.addFile('f1', 'a.txt', 'one', [FKN_BACKEND, box])
+    const away = await w.device()
+    const ended = await Promise.allSettled([providers.set('f1', FKN_BACKEND, false), createProviders(away.parts).set('f1', box, false)])
+    expect(ended.map(each => each.status)).toContain('rejected')
+    for (const each of [d, away, d]) {
+      await each.library.sync()
+      await each.pass()
+    }
+    expect(await d.read('a.txt')).toBe('one')
+  })
+
+  test('one switched off without a connection is looked at again once there is one, and stays when it is the last', async () => {
+    const { w, d, providers } = await setup()
+    let out = false
+    const cut = <A extends unknown[], R>(call: (...args: A) => Promise<R>) => (...args: A): Promise<R> =>
+      (out ? Promise.reject(platformError('unavailable', 'offline')) : call(...args))
+    const box = await d.storage.add(dav('Box', false))
+    await d.addFile('f1', 'a.txt', 'one', [FKN_BACKEND, box])
+    const phone = await w.device({ files: files => ({ ...files, list: cut(files.list), write: cut(files.write) }) })
+    out = true
+    const refused = expect(createProviders(phone.parts).set('f1', box, false)).rejects.toThrow('at least one storage')
+    await providers.set('f1', FKN_BACKEND, false)
+    out = false
+    await phone.library.sync()
+    await refused
+    await phone.pass()
+    await d.library.sync()
+    expect(d.library.view().contents.get('c-f1')?.omitted).toEqual([FKN_BACKEND])
+    expect(await d.read('a.txt')).toBe('one')
+  })
+
   test('a copy switched off goes though the tab is closed at once, but not one that another file has too', async () => {
     const { w, d, providers } = await setup()
     const box = await d.storage.add(dav('Box', false))

@@ -116,14 +116,14 @@ test('putting one path again and again leaves one file in Google Drive, of the l
   await shell(page)
   await readable(page)
   const written = await within(page.evaluate(async name => {
-    type Backend = { put: (data: { size: number, stream: ReadableStream<Uint8Array> }, options: { place: { path: string, tag: string } }) => Promise<unknown> }
+    type Backend = { put: (data: { size: number, stream: ReadableStream<Uint8Array> }, options: { place: { path: string } }) => Promise<unknown> }
     type Session = { library: { view: () => { backends: Map<string, { id: string, name: string }> } }, backends: () => Map<string, Backend> }
     const session = (globalThis as unknown as { __driveApp: { state: () => { session: Session } } }).__driveApp.state().session
     const id = [...session.library.view().backends.values()].find(entry => entry.name === name)?.id ?? ''
     const backend = session.backends().get(id)
     for (const text of ['first', 'second', 'third time']) {
       const bytes = new TextEncoder().encode(text)
-      await backend?.put({ size: bytes.byteLength, stream: new Blob([bytes]).stream() }, { place: { path: 'notes/o.txt', tag: 't' } })
+      await backend?.put({ size: bytes.byteLength, stream: new Blob([bytes]).stream() }, { place: { path: 'notes/o.txt' } })
     }
     return true
   }, READABLE), 'three puts', 30_000)

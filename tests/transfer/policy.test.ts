@@ -9,7 +9,7 @@ import { createFknBackend } from '../../src/backends/fkn'
 import { createHealth } from '../../src/backends/open'
 import { DEFAULT_STORAGE } from '../../src/domain/types'
 import { emptyView } from '../../src/domain/view'
-import { liveContents, misplacedCopies, missingCopies, placeOf, readOrder, targetsOf } from '../../src/transfer/policy'
+import { isNamed, isTaken, liveContents, misplacedCopies, missingCopies, placeOf, readOrder, targetsOf } from '../../src/transfer/policy'
 import { createMemoryStore } from '../fake/raw'
 
 const folder = (id: string, name: string, parentId: string | null = null, trashedAt: number | null = null): FolderNode =>
@@ -70,10 +70,10 @@ const treeView = viewOf({ nodes: tree, contents: ['c1', 'c2', 'c3', 'c4', 'c5', 
 
 describe('placeOf', () => {
   test.for([
-    ['the smallest id of two files decides', 'c1', { path: 'a.txt', tag: 'f1aaaaaa' }],
-    ['the effective ancestors give the path', 'c2', { path: 'Docs/Old/deep.txt', tag: 'f2bbbbbb' }],
+    ['the smallest id of two files decides', 'c1', { path: 'a.txt' }],
+    ['the effective ancestors give the path', 'c2', { path: 'Docs/Old/deep.txt' }],
     ['a trashed file gives none', 'c3', null],
-    ['a file in a trashed folder is passed over for an untrashed one', 'c4', { path: 'later.txt', tag: 'f5' }],
+    ['a file in a trashed folder is passed over for an untrashed one', 'c4', { path: 'later.txt' }],
     ['a content only under a trashed folder has none', 'c5', null],
     ['a content no file references has none', 'c6', null],
   ] as const)('%s', ([, id, place]) => {
@@ -114,13 +114,31 @@ describe('misplacedCopies', () => {
   const nodes = [folder('d', 'Docs'), file('f1aaaaaaaa', 'a.txt', 'c1', 'd'), file('f2', 'b.txt', 'c2'), file('f3', 'c.txt', 'c3', null, 5)]
   test.for([
     ['a copy at the plain path is in place', replica('r', 'Docs/a.txt', false), []],
-    ['a copy at the tagged path is in place', replica('r', 'Docs/a (f1aaaaaa).txt', false), []],
+    ['a copy beside it is in place', replica('r', 'Docs/a (0123abcd).txt', false), []],
+    ['a copy whose path differs only in case is in place', replica('r', 'docs/A.txt', false), []],
     ['a copy at an old path is misplaced', replica('r', 'a.txt', false), ['c1:r:Docs/a.txt']],
     ['an encrypted copy has no place', replica('e', 'objects/x'), []],
     ['an FKN copy has no place', replica('fkn'), []],
   ] as const)('%s', ([, copy, misplaced]) => {
     const view = viewOf({ nodes, backends: [readable, entry('e')], contents: [content('c1', copy), content('c3', replica('r', 'old.txt', false))] })
     expect(misplacedCopies(view, backends).map(each => `${each.content.id}:${each.replica.backendId}:${each.place.path}`)).toEqual(misplaced)
+  })
+})
+
+describe('isNamed and isTaken', () => {
+  const view = viewOf({
+    nodes: [file('f1', 'A.txt', 'c1')],
+    contents: [content('c1', replica('r', 'Docs/A.txt', false)), { ...content('c2', replica('r', 'Docs/b.txt', false)), omitted: ['leaving'] }],
+  })
+  test.for([
+    ['the place of a copy that stays', 'r', 'Docs/A.txt', true, true],
+    ['the same in another case, which some storage takes for one', 'r', 'docs/a.TXT', true, true],
+    ['the place of a copy that is leaving', 'r', 'Docs/B.txt', true, false],
+    ['the same path on another storage', 'e', 'Docs/A.txt', false, false],
+    ['any other path', 'r', 'Docs/c.txt', false, false],
+  ] as const)('%s', ([, backendId, locator, named, taken]) => {
+    const copy = replica(backendId, locator, false)
+    expect([isNamed(view, copy), isTaken(view, copy)]).toEqual([named, taken])
   })
 })
 

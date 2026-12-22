@@ -15,7 +15,7 @@ type Batch = { ops: Op[], waiters: Waiter[] }
 type Flight = Batch & { seq: number, bytes: Promise<Uint8Array> }
 
 export type Log = {
-  /** Queues stamped ops for the next segment and resolves once that segment is stored. */
+  /** Queues stamped ops for the next segment and resolves once it is stored, or for no ops once all that wait are. */
   push: (ops: Op[]) => Promise<void>
   /** Whether pushed ops wait to be stored. */
   pending: () => boolean
@@ -97,7 +97,9 @@ export const createLog = (
       new Promise<void>((resolve, reject) => {
         if (closed) return reject(new Error('The library is closed.'))
         for (const op of ops) queued.ops.push(op)
-        queued.waiters.push({ resolve, reject })
+        const last = queued.ops.length > 0 ? queued : flight
+        if (!last) return resolve()
+        last.waiters.push({ resolve, reject })
         schedule(options.flushDelay)
       }),
     pending: () => flight !== null || queued.ops.length > 0,

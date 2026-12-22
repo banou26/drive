@@ -8,7 +8,7 @@ import { describe, expect, test } from 'vite-plus/test'
 import { FKN_BACKEND } from '../../src/domain/types'
 import { platformError } from '../../src/platform/port'
 import { folder, gate } from '../library/helpers'
-import { dav, pathsOf, replicaOn, storageWorld } from './storage-rig'
+import { dav, pathsOf, replicaOn, storageWorld, textAt } from './storage-rig'
 
 const FILE = 'f1aaaaaaaaaa'
 
@@ -69,6 +69,39 @@ describe('a readable copy follows its file', () => {
     expect(replicaOn(d.library, 'c-f1', box)?.locator).toBe('a.txt')
   })
 
+  test('in a folder on this device, a file saved under the old name meanwhile stays', async () => {
+    const w = storageWorld()
+    const d = await w.device()
+    const box = await d.storage.add({ kind: 'local', name: 'Folder', encrypted: false, mirror: false })
+    await d.addFile('f1', 'a.txt', 'one', [FKN_BACKEND, box])
+    d.wraps.set(box, backend => ({ ...backend, move: async (...args) => {
+      const moved = await backend.move!(...args)
+      await w.storeOf(box).store.put('a.txt', new Blob(['two']))
+      return moved
+    } }))
+    await d.library.commit([{ e: 'file', id: 'f1', g: 'name', v: 'b.txt' }])
+    await d.pass()
+    expect(['a.txt', 'b.txt'].map(path => textAt(w.storeOf(box), path))).toEqual(['two', 'one'])
+  })
+
+  test('the old copy goes though the tab closes before it is removed', async () => {
+    const { w, d, mirror, store } = await setup()
+    let arrive = () => {}
+    const removing = new Promise<void>(resolve => { arrive = resolve })
+    d.wraps.set(mirror, backend => ({ ...backend, remove: () => {
+      arrive()
+      return new Promise<never>(() => {})
+    } }))
+    await d.library.commit([{ e: 'file', id: FILE, g: 'name', v: 'b.txt' }])
+    void d.pass()
+    await removing
+    d.reconciler().close()
+    d.library.close()
+    expect(pathsOf(store)).toEqual(['Docs/a.txt', 'Docs/b.txt'])
+    await (await w.device()).pass()
+    expect(pathsOf(store)).toEqual(['Docs/b.txt'])
+  })
+
   test('the new location is stored before the old copy is removed', async () => {
     let holding = false
     let writes: ReturnType<typeof gate> | null = null
@@ -105,7 +138,7 @@ describe('a readable copy follows its file', () => {
     d.restart()
     await d.pass()
     const locator = replicaOn(d.library, `c-${FILE}`, mirror)?.locator
-    expect(['Docs/b.txt', `Docs/b (${FILE.slice(0, 8)}).txt`]).toContain(locator)
+    expect(locator).toMatch(/^Docs\/b \([0-9a-f]{8}\)\.txt$/)
     expect(store.objects.has(locator!)).toBe(true)
     expect(store.objects.has('Docs/a.txt')).toBe(false)
     expect(await readable()).toBe('my notes')

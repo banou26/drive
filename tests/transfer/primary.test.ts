@@ -53,7 +53,7 @@ describe('uploads to the primary', () => {
     expect(await other.read('hello.txt')).toBe('hello box')
   })
 
-  test('a readable primary keeps the file at its tree path, and a second of the same name at its tagged path', async () => {
+  test('a readable primary keeps the file at its tree path, and a second of the same name beside it', async () => {
     const w = storageWorld()
     const d = await w.device()
     await d.library.commit(folder('d1', 'Docs'))
@@ -64,10 +64,9 @@ describe('uploads to the primary', () => {
     await until(uploads, () => phases(uploads)[0] === 'done')
     await uploads.add(picked([file('a.txt', 'second')]), 'd1')
     await until(uploads, () => phases(uploads)[1] === 'done')
-    const second = uploads.view().jobs[1]!
-    const tag = second.nodeId.slice(0, 8)
-    expect(pathsOf(w.storeOf(primary))).toEqual([`Docs/a (${tag}).txt`, 'Docs/a.txt'])
-    expect(replicaOn(d.library, second.contentId, primary)?.locator).toBe(`Docs/a (${tag}).txt`)
+    const second = replicaOn(d.library, uploads.view().jobs[1]!.contentId, primary)?.locator
+    expect(second).toMatch(/^Docs\/a \([0-9a-f]{8}\)\.txt$/)
+    expect(pathsOf(w.storeOf(primary))).toEqual([second, 'Docs/a.txt'])
   })
 
   test('the 4 MiB reserve and the quota pause do not apply to an added primary', async () => {

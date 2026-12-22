@@ -5,13 +5,13 @@ import type { Committable } from './plan'
 import type { Pause, Uploads, UploadsOptions, UploadsView } from './upload-types'
 
 import { sealedSize } from '../backends/fkn'
-import { FKN_BACKEND } from '../domain/types'
+import { FKN_BACKEND, isFile } from '../domain/types'
 import { errorCode } from '../platform/port'
 import { createFactFinder } from './facts'
 import { transition } from './job'
 import { takeOver } from './journal'
 import { creation, linking, mayRepeat, placeOfJob, planAdd, repeatOf } from './plan'
-import { freePlace, isLeaving, targetsOf } from './policy'
+import { isLeaving, placeFor, targetsOf } from './policy'
 
 export type { Pause, Picked, Presence, Uploads, UploadsOptions, UploadsView } from './upload-types'
 
@@ -150,8 +150,7 @@ export const createUploads = (options: UploadsOptions): Uploads => {
       jobs = jobs.map(existing => (existing.id === job.id ? next : existing))
       progressTimer ??= schedule(publish, PROGRESS_MS)
     }
-    const place = freePlace(library.view(), backend.id, placeOfJob(library.view(), job))
-    backend.put(source, { place, signal: abort.signal, onProgress }).then(
+    placeFor(library, backend.id, placeOfJob(library.view(), job)).then(place => backend.put(source, { place, signal: abort.signal, onProgress })).then(
       stored => {
         flights.delete(job.id)
         if (abort.signal.aborted && !closed) void backend.remove(stored.replica).catch(() => {})
@@ -231,11 +230,23 @@ export const createUploads = (options: UploadsOptions): Uploads => {
     pump()
   }
 
+  /** Whether the job has made its file. The tab may close before the journal hears of that. */
+  const isMade = (job: UploadJob) => {
+    const { nodes, contents } = library.view()
+    const node = nodes.get(job.nodeId)
+    const content = node && isFile(node) ? contents.get(node.contentId) : undefined
+    return content !== undefined && !isLeaving(content)
+  }
+
   const recover = async () => {
     const taken = await takeOver(journal, tabId, options.presence.alive, id => closed || find(id) !== undefined)
     if (closed) return
     const recovered: UploadJob[] = []
     for (const { job, handle, file } of taken) {
+      if (isMade(job)) {
+        void journal.remove(job.id).catch(() => {})
+        continue
+      }
       if (job.phase !== 'done' && job.phase !== 'cancelled') {
         if (handle) handles.set(job.id, handle)
         if (file) sources.set(job.id, file)

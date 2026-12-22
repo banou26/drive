@@ -135,11 +135,7 @@ const StorageRow = ({ entry, status, onEdit, onStatus }: Props) => {
     void storage.test(target).then(result => setNote(testLine(result)), (error: unknown) => setNote(messageOf(error)))
   }
 
-  const evacuate = () => {
-    const work = storage.evacuate(id)
-    work.then(({ removed, kept }) => setNote(`${removed} removed, ${kept} kept.`), () => {})
-    return work
-  }
+  const evacuate = () => run(storage.evacuate(id).then(({ removed, kept }) => setNote(`${removed} removed, ${kept} kept.`)))
 
   return (
     <li css={rowStyle} aria-label={lines.name}>
@@ -181,7 +177,7 @@ const StorageRow = ({ entry, status, onEdit, onStatus }: Props) => {
           title="Remove copies"
           sentence="Copies on this storage will be deleted. Files that exist only here are kept."
           confirm="Remove copies"
-          onConfirm={evacuate}
+          onConfirm={async () => evacuate()}
           onClose={() => setConfirm(null)}
         />
       ) : null}

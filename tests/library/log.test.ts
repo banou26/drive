@@ -30,6 +30,30 @@ test('a failed flush is retried with its exact batch at seq 1, and a commit made
   expect(plain(b.view())).toEqual(plain(a.view()))
 })
 
+test('a commit of nothing resolves once all that was committed before is stored', async () => {
+  const { device, open } = world()
+  const gated = gate(device().files, 'write', path => path.startsWith('v2/log/'))
+  const library = open(gated.files, { writer: 'writerA01' })
+  await library.sync()
+  await library.commit([])
+  const seen: string[] = []
+  const nothing = () => library.commit([]).then(() => seen.push(gated.writes.filter(path => path.startsWith('v2/log/')).join()))
+  void library.commit(folder('d1'))
+  const queued = nothing()
+  await gated.arrived
+  const flying = nothing()
+  void library.commit(folder('d2'))
+  const last = nothing()
+  await new Promise(resolve => setTimeout(resolve, 5))
+  expect(seen).toEqual([])
+  gated.release()
+  await Promise.all([queued, flying, last])
+  const [one, two] = [1, 2].map(seq => segmentPath('writerA01', seq))
+  expect([seen[2], library.pending()]).toEqual([`${one},${two}`, false])
+  library.close()
+  await expect(library.commit([])).rejects.toThrow('closed')
+})
+
 test('a commit of 200,000 ops, as deleting that many files at once makes, is stored', async () => {
   const { device, open, bytes } = world()
   const library = open(device().files, { writer: 'writerA01' })

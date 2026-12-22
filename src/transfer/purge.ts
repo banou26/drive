@@ -1,16 +1,18 @@
 import type { Backend } from '../backends/port'
 import type { Draft } from '../domain/ops'
-import type { Id } from '../domain/types'
+import type { Id, LibraryView } from '../domain/types'
 import type { Library } from '../library/library'
 
 import { packsInUse } from '../domain/photos'
 import { expiredTrash, isTrashed, subtreeOf } from '../domain/tree'
 import { FKN_BACKEND, isFile } from '../domain/types'
 import { platformError } from '../platform/port'
-import { isLeaving, leave, referencedContents } from './policy'
+import { isLeaving, leave, leaveCopy, referencedContents } from './policy'
 
 /** The library and the backends its current view names. */
 export type Parts = { library: Library, backends: () => ReadonlyMap<string, Backend> }
+
+const isAdded = (view: LibraryView, backendId: string) => backendId === FKN_BACKEND || view.backends.has(backendId)
 
 /**
  * Deletes the nodes of `ids` and everything under them for good, and marks every content and every pack of small
@@ -29,11 +31,42 @@ export const purge = async ({ library }: Parts, ids: readonly Id[]): Promise<voi
   })
   for (const content of view.contents.values()) {
     if (files.has(content.id) || packs.has(content.id)) continue
-    const stored = content.replicas.some(({ backendId }) => backendId === FKN_BACKEND || view.backends.has(backendId))
+    const stored = content.replicas.some(({ backendId }) => isAdded(view, backendId))
     if (!stored) drafts.push({ e: 'content', id: content.id, g: 'dead', v: true })
     else if (!isLeaving(content)) drafts.push(leave(content.id))
   }
   if (drafts.length > 0) await library.commit(drafts)
+}
+
+/**
+ * Leaves the copies that the contents `ids` have on `backendId` to the reconciler to remove, but never a last one, and
+ * answers how many contents another copy stays for. `also` goes in the same commit when there is any. A copy is marked
+ * as `omit` first and looked at again once that is stored: of two devices that take the last two copies at once, one
+ * sees the other's mark. `lasting` leaves the marks, so that no new copy is made there.
+ */
+export const withdraw = async (
+  { library }: Parts,
+  backendId: string,
+  ids: readonly Id[],
+  { lasting = false, also = [] }: { lasting?: boolean, also?: readonly Draft[] } = {},
+): Promise<number> => {
+  const omit = (id: Id, v: boolean): Draft => ({ e: 'content', id, g: 'omit', k: backendId, v })
+  const unmarked = ids.filter(id => !library.view().contents.get(id)?.omitted?.includes(backendId))
+  await library.commit(unmarked.map(id => omit(id, true)))
+  await library.sync()
+  const view = library.view()
+  const seen = library.status() === 'ready'
+  const kept = ids.flatMap(id => view.contents.get(id) ?? []).filter(({ replicas, omitted }) => seen
+    && replicas.some(({ backendId: other }) => other !== backendId && isAdded(view, other) && !omitted?.includes(other)))
+  const marked = new Set(lasting ? kept.map(({ id }) => id) : [])
+  await library.commit([
+    ...kept.flatMap(content => content.replicas.filter(replica => replica.backendId === backendId).flatMap((replica): Draft[] =>
+      [{ e: 'content', id: content.id, g: 'replica', k: backendId, v: null }, ...leaveCopy(content, replica)])),
+    ...unmarked.filter(id => !marked.has(id)).map(id => omit(id, false)),
+    ...(kept.length > 0 ? also : []),
+  ])
+  if (!seen) throw platformError('unavailable', 'Storage cannot be reached.')
+  return kept.length
 }
 
 /** Purges those of `ids` that are still in the trash after a sync, and none without one: another device may have restored some since. */

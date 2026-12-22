@@ -2,11 +2,11 @@ import { useState } from 'react'
 
 import Button from './button'
 import Dialog, { dialogActions, dialogError } from './dialog'
-import { applied, messageOf } from './message'
+import { messageOf } from './message'
 
 type Props = { title: string, sentence: string, confirm: string, onConfirm: () => Promise<unknown>, onClose: () => void }
 
-/** One sentence before something that cannot be undone. */
+/** One sentence before something that cannot be undone. It closes once `onConfirm` resolves, and shows what that rejects with. */
 const ConfirmDialog = ({ title, sentence, confirm, onConfirm, onClose }: Props) => {
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
@@ -14,7 +14,7 @@ const ConfirmDialog = ({ title, sentence, confirm, onConfirm, onClose }: Props) 
   const run = async () => {
     setBusy(true)
     try {
-      await applied(onConfirm())
+      await onConfirm()
       onClose()
     } catch (failure) {
       setError(messageOf(failure))

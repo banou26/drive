@@ -38,7 +38,12 @@ export const storageWorld = () => {
     return store
   }
 
-  const device = async (options: { locks?: Locks, files?: (files: Platform['files']) => Platform['files'], refreshQuota?: () => void } = {}) => {
+  const device = async (options: {
+    locks?: Locks
+    files?: (files: Platform['files']) => Platform['files']
+    refreshQuota?: () => void
+    settle?: () => Promise<unknown>
+  } = {}) => {
     const platform = shared.device()
     const library = shared.open(options.files ? options.files(platform.files) : platform.files)
     await library.sync()
@@ -64,6 +69,7 @@ export const storageWorld = () => {
         now: shared.server.time,
         health,
         refreshQuota: options.refreshQuota,
+        settle: options.settle ?? (async () => {}),
         schedule: (run, ms) => {
           const timer = { run, ms, live: true }
           timers.push(timer)

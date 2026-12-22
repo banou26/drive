@@ -60,7 +60,7 @@ describe('a site backend from the registry', () => {
     const backend = registry.for(viewWith(site('s1', true))).get('s1')!
     const key = newKey()
     const plain = patterned(3 * 1_048_576)
-    const { replica } = await backend.put(new Blob([plain]), { key, place: { path: 'Photos/a.bin', tag: 't1' } })
+    const { replica } = await backend.put(new Blob([plain]), { key, place: { path: 'Photos/a.bin' } })
     expect(replica.locator).toMatch(/^objects\/s1-[0-9a-f]{32}$/)
     expect(service.files()).toEqual([`Drive/${replica.locator}`])
     expect(new TextDecoder().decode(service.bytes(`Drive/${replica.locator}`)!.subarray(0, 4))).toBe('DKC1')
@@ -74,7 +74,7 @@ describe('a site backend from the registry', () => {
   test('readable, the service holds the file at its tree path', async () => {
     const { service, registry } = setup()
     const backend = registry.for(viewWith(site('s2', false))).get('s2')!
-    const { replica } = await backend.put(new Blob(['hello']), { place: { path: 'Photos/a.txt', tag: 't1' } })
+    const { replica } = await backend.put(new Blob(['hello']), { place: { path: 'Photos/a.txt' } })
     expect(replica.locator).toBe('Photos/a.txt')
     expect(service.files()).toEqual(['Drive/Photos/a.txt'])
     expect(new TextDecoder().decode(await readAll((await backend.open(replica, newKey())).read(0, 5)))).toBe('hello')

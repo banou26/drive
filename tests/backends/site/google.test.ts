@@ -583,7 +583,7 @@ describe('root-anchored crawl', () => {
       { id: 'gd1', kind: 'site', name: 'Google', provider: 'google-drive', jar: 'persistent', folder: FOLDER, encrypted: false, mirror: false },
       rig.store,
     )
-    const { replica } = await backend.put(new Blob(['the passport']), { place: { path: 'Scans/scan.pdf', tag: 'f1' } })
+    const { replica } = await backend.put(new Blob(['the passport']), { place: { path: 'Scans/scan.pdf' } })
     const path = `${FOLDER}/${replica.locator}`
     rig.google.seed(path, { bytes: new TextEncoder().encode('moved here by hand, from 2020'), created: 1 })
     rig.google.seed(path, { bytes: new TextEncoder().encode('added by hand later on') })

@@ -7,7 +7,7 @@ import { crawledFileId, normalizeCrawlPath } from '../domain/crawl'
 import { exposure } from '../domain/share-manifest'
 import { isTrashed } from '../domain/tree'
 import { FKN_BACKEND, isFile } from '../domain/types'
-import { leaveCopy } from '../transfer/policy'
+import { withdraw } from '../transfer/purge'
 import { replicate } from '../transfer/reconcile'
 
 /** One in-flight replica add, remove, or adopt operation for a file or crawled item. */
@@ -124,18 +124,10 @@ export const createProviders = (deps: Deps): ProviderCommands => {
 
         const replica = content.replicas.find(each => each.backendId === backendId)
         if (!replica) return
-        const exists = (id: string) => id === FKN_BACKEND || view.backends.has(id)
-        if (!content.replicas.some(each => each.backendId !== backendId && exists(each.backendId))) {
-          throw new Error('A file must be kept on at least one storage.')
-        }
         if (backendId === FKN_BACKEND && exposure(view).has(content.id)) {
           throw new Error('Stop sharing this file before removing it from FKN Storage.')
         }
-        await library.commit([
-          { e: 'content', id: content.id, g: 'omit', k: backendId, v: true },
-          { e: 'content', id: content.id, g: 'replica', k: backendId, v: null },
-          ...leaveCopy(content, replica),
-        ])
+        if (await withdraw(deps, backendId, [content.id], { lasting: true }) === 0) throw new Error('A file must be kept on at least one storage.')
         deps.onRemoved?.(backendId, replica.locator)
       }).finally(() => remove(entry))
     },

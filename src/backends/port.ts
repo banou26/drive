@@ -12,8 +12,8 @@ export type StoredCopy = { locator: string, created: number, ready: boolean }
 
 export type CrawledObject = { path: string, size: number, modified: number }
 
-/** Where a readable copy belongs: the file's path in the tree, and a short tag unique to the file for when that path is taken, which `taken` says beforehand. */
-export type Place = { path: string, tag: string, taken?: boolean }
+/** Where a readable copy belongs: the file's path in the tree, or a name of its own beside it when that is taken, which `taken` says beforehand. */
+export type Place = { path: string, taken?: boolean }
 
 /**
  * One place bytes are kept. A backend never sees names or folders: it stores a content under a locator it chooses

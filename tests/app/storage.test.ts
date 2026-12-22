@@ -5,9 +5,11 @@ import type { Library } from '../../src/library/library'
 
 import { describe, expect, test } from 'vite-plus/test'
 
+import { createProviders } from '../../src/app/providers'
 import { createStorage } from '../../src/app/storage'
 import { createMemoryLocalHandles } from '../../src/backends/local-handles'
 import { FKN_BACKEND, PACK_MIME } from '../../src/domain/types'
+import { platformError } from '../../src/platform/port'
 import { ACCOUNT, KEY } from '../library/helpers'
 import { dav, pathsOf, replicaOn, storageWorld } from '../transfer/storage-rig'
 
@@ -58,6 +60,21 @@ describe('remove', () => {
     await d.library.commit([{ e: 'file', id: 'f4', g: 'trash', v: 5 }])
     await expect(d.storage.remove(id)).rejects.toMatchObject({ count: 2 })
     expect(d.library.view().backends.has(id)).toBe(true)
+  })
+
+  test('refuses while it cannot hear of what another device did, and then for the file that has its last copy there now', async () => {
+    const { w, d } = await setup()
+    const id = await d.storage.add(dav('Box', true))
+    await d.addFile('f1', 'a.txt', 'one', [id, FKN_BACKEND])
+    let out = true
+    const away = await w.device({ files: files => ({ ...files, list: () => (out ? Promise.reject(platformError('unavailable', 'offline')) : files.list()) }) })
+    out = false
+    await away.library.sync()
+    await createProviders(d.parts).set('f1', FKN_BACKEND, false)
+    out = true
+    await expect(away.storage.remove(id)).rejects.toThrow('Storage cannot be reached.')
+    out = false
+    await expect(away.storage.remove(id)).rejects.toMatchObject({ count: 1 })
   })
 
   test('a pack that exists only there does not hold the storage back', async () => {
@@ -117,6 +134,21 @@ describe('evacuate', () => {
     expect(await d.read('a.txt')).toBe('both')
   })
 
+  test.for([['at once', true], ['one after the other', false]] as const)('of two devices that empty the two storages of a file %s, one leaves it there', async ([, together]) => {
+    const { w, d } = await setup()
+    const [one, two] = [await d.storage.add(dav('One', false)), await d.storage.add(dav('Two', false))]
+    await d.addFile('f1', 'a.txt', 'one', [one, two])
+    const away = await w.device()
+    const emptying = d.storage.evacuate(one)
+    if (!together) await emptying
+    await Promise.all([emptying, away.storage.evacuate(two)])
+    for (const each of [d, away]) {
+      await each.library.sync()
+      await each.pass()
+    }
+    expect(await d.read('a.txt')).toBe('one')
+  })
+
   test('commits at most 200 drops at once', async () => {
     const { d } = await setup()
     const other = await d.storage.add(dav('Other', true))
@@ -133,7 +165,7 @@ describe('evacuate', () => {
     } }
     const storage = createStorage({ library, backends: d.backends }, { relay: d.platform.relay, handles: createMemoryLocalHandles() })
     expect(await storage.evacuate(other)).toEqual({ removed: 201, kept: 0 })
-    expect(sizes).toEqual([200, 1])
+    expect(sizes.filter(Boolean)).toEqual([200, 1])
     expect(drafts.every(({ id }) => d.library.view().contents.get(id)?.replicas.length === 1)).toBe(true)
   })
 })

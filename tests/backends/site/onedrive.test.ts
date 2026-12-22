@@ -586,7 +586,7 @@ describe('root-anchored crawl', () => {
       { id: 'od1', kind: 'site', name: 'OneDrive', provider: 'onedrive', jar: 'persistent', folder: FOLDER, encrypted: false, mirror: false },
       rig.store,
     )
-    const { replica } = await backend.put(new Blob(['the lease']), { place: { path: 'Scans/scan.pdf', tag: 'f1' } })
+    const { replica } = await backend.put(new Blob(['the lease']), { place: { path: 'Scans/scan.pdf' } })
     await backend.remove({ ...replica, storedSize: 12 })
     expect(rig.onedrive.files()).toEqual([`${FOLDER}/Scans/scan.pdf`])
     await backend.remove(replica)

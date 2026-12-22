@@ -2,6 +2,7 @@
 import { describe, expect, test } from 'vite-plus/test'
 
 import { createMemoryJobStore } from '../../src/transfer/journal'
+import { leave } from '../../src/transfer/policy'
 import { gate, world } from '../library/helpers'
 import { file, named, phases, picked, rig, until } from './helpers'
 
@@ -41,6 +42,43 @@ describe('recover', () => {
     expect(named(other, 'kept.txt')).toHaveLength(1)
     expect(other.view().contents.size).toBe(1)
     expect(shared.server.objectUrls('alice')).toHaveLength(1)
+  })
+
+  // Dismissing it in the list deletes its file, which the person may have worked with for days by then.
+  test.for(['uploading', 'stored'] as const)('a job whose file was saved just before the tab closed, still %s in the journal, is forgotten', async phase => {
+    const shared = world()
+    const journal = createMemoryJobStore()
+    const first = await rig({ shared, journal })
+    const a = first.start()
+    await a.add(picked([file('kept.txt')]), null)
+    await until(a, () => phases(a)[0] === 'done')
+    const [job] = a.view().jobs
+    a.close()
+    await journal.put({ job: { ...job!, phase } })
+
+    const second = await rig({ shared, journal, tabId: 'tab-b', presence: deadOwner })
+    const b = second.start()
+    await b.recover()
+    expect([b.view().jobs, await journal.all()]).toEqual([[], []])
+    expect(named(second.library, 'kept.txt')).toHaveLength(1)
+  })
+
+  test('a job whose file was made over bytes that are being deleted goes on', async () => {
+    const shared = world()
+    const journal = createMemoryJobStore()
+    const first = await rig({ shared, journal })
+    const a = first.start()
+    await a.add(picked([file('kept.txt')]), null)
+    await until(a, () => phases(a)[0] === 'done')
+    const [job] = a.view().jobs
+    a.close()
+    await journal.put({ job: { ...job!, phase: 'uploading' } })
+    await first.library.commit([leave(job!.contentId)])
+
+    const second = await rig({ shared, journal, tabId: 'tab-b', presence: deadOwner })
+    const b = second.start()
+    await b.recover()
+    expect(phases(b)).toEqual(['needs-file'])
   })
 
   test('a job with no handle needs its file, and only the same file completes it', async () => {

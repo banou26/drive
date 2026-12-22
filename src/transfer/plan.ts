@@ -6,7 +6,7 @@ import type { UploadJob } from './job'
 import { isPack } from '../domain/photos'
 import { childrenOf, isTrashed, pathOf } from '../domain/tree'
 import { FKN_BACKEND, isFile } from '../domain/types'
-import { leavingContents } from './policy'
+import { isLeaving } from './policy'
 
 /** A file the person picked or dropped. `path` names the folders under the target that hold it, outermost first. */
 export type Picked = { file: File, handle?: FileSystemFileHandle, path: string[] }
@@ -81,7 +81,7 @@ const liveFolder = (view: LibraryView, id: Id) => {
 /** Where a job's file lands on storage that keeps readable names: under its folder, or the root when that is gone. */
 export const placeOfJob = (view: LibraryView, job: UploadJob): Place => {
   const folders = job.parentId !== null && liveFolder(view, job.parentId) ? pathOf(view, job.parentId).map(node => node.name) : []
-  return { path: [...folders, job.name].join('/'), tag: job.nodeId.slice(0, 8) }
+  return { path: [...folders, job.name].join('/') }
 }
 
 const folderOf = (view: LibraryView, job: UploadJob) =>
@@ -114,15 +114,15 @@ export const mayRepeat = (view: LibraryView, size: number): boolean =>
   [...view.contents.values()].some(content => !isPack(content) && content.size === size && content.sha256 !== undefined)
 
 /**
- * The stored content with the same bytes, if any. `duplicate` when an untrashed file of the same name in the job's
- * folder already references it, so the upload adds nothing.
+ * The stored content with the same bytes, if any, and never one that is leaving: its copies may be gone, though a file
+ * uses it, even that of this job. `duplicate` when an untrashed file of the same name in the job's folder already
+ * references it, so the upload adds nothing.
  */
 export const repeatOf = (view: LibraryView, job: UploadJob, sha256: string): { contentId: Id, duplicate: boolean } | null => {
   // A copy in a folder on one device cannot be read from another, so it alone does not stand in for an upload.
   const reachable = (replica: Replica) => replica.backendId === FKN_BACKEND || view.backends.get(replica.backendId)?.kind !== 'local'
-  const going = leavingContents(view)
   const same = [...view.contents.values()]
-    .filter(content => !isPack(content) && content.size === job.size && content.sha256 === sha256 && !going.has(content.id) && content.replicas.some(reachable))
+    .filter(content => !isPack(content) && content.size === job.size && content.sha256 === sha256 && !isLeaving(content) && content.replicas.some(reachable))
     .map(content => content.id)
     .sort()
   if (same.length === 0) return null

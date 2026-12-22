@@ -40,6 +40,23 @@ describe('copies to the targets', () => {
     expect(await d.read('a.txt')).toBe('kept on the box')
   })
 
+  test('a copy that another device has made since the pass began is not made again', async () => {
+    const w = storageWorld()
+    const [d, away] = [await w.device(), await w.device()]
+    const mirror = await d.storage.add(dav('Mirror', true, true))
+    for (const id of ['f1', 'f2', 'f3']) await d.addFile(id, `${id}.txt`, id, [FKN_BACKEND])
+    let others: Promise<void> | null = null
+    let puts = 0
+    d.wraps.set(mirror, backend => ({ ...backend, put: async (...args) => {
+      puts++
+      await (others ??= away.library.sync().then(() => away.pass()))
+      return backend.put(...args)
+    } }))
+    await d.pass()
+    expect(puts).toBe(2)
+    expect(pathsOf(w.storeOf(mirror))).toHaveLength(3)
+  })
+
   test('a trashed content gets no copy', async () => {
     const w = storageWorld()
     const d = await w.device()

@@ -27,7 +27,7 @@ export type Library = {
   view: () => LibraryView
   status: () => LibraryStatus
   libraryId: () => string | null
-  /** Stamps and applies the drafts at once, and resolves when they are stored in the account. */
+  /** Stamps and applies the drafts at once, and resolves when they, and all committed before them, are stored in the account. */
   commit: (drafts: readonly Draft[]) => Promise<void>
   /** Whether committed ops are still waiting to be stored. */
   pending: () => boolean
@@ -135,7 +135,6 @@ export const createLibrary = (options: LibraryOptions): Library => {
     libraryId: () => state.libraryId,
     commit: drafts => {
       if (closed) return Promise.reject(new Error('The library is closed.'))
-      if (drafts.length === 0) return Promise.resolve()
       const ops = drafts.map(draft => ({ ...draft, s: state.clock.next(state.now()) }) as Op)
       if (!ops.every(isOp)) return Promise.reject(new Error('A draft does not form a valid op.'))
       absorb(state, ops)

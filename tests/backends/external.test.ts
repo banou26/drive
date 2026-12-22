@@ -107,31 +107,30 @@ describe('an encrypted backend', () => {
 })
 
 describe('a readable backend', () => {
-  const place = (path: string, tag: string) => ({ path, tag })
+  const place = (path: string) => ({ path })
 
   test('stores the file at its tree path, made safe', async () => {
     const { backend, objects } = readable()
-    const { replica } = await backend.put(new Blob(['one']), { place: place('Docs/../a\u0001.txt', 't1') })
+    const { replica } = await backend.put(new Blob(['one']), { place: place('Docs/../a\u0001.txt') })
     expect(replica).toMatchObject({ backendId: 'ext1', locator: 'Docs/unnamed/a_.txt', encrypted: false, storedSize: 3 })
     expect(new TextDecoder().decode(objects.get('Docs/unnamed/a_.txt')?.bytes)).toBe('one')
   })
 
-  test('a taken path sends the file to its tagged path and leaves the other file as it was', async () => {
+  // Only its path and size tell a copy, so the removal of one must never find another at its name.
+  test('a taken path gives every copy a name of its own beside it and leaves the other file as it was', async () => {
     const { backend, objects, store } = readable()
     await store.put('Docs/a.txt', new Blob(['theirs']))
-    const first = await backend.put(new Blob(['mine']), { place: place('Docs/a.txt', 'f1') })
-    expect(first.replica.locator).toBe('Docs/a (f1).txt')
-    const second = await backend.put({ size: 6, stream: new Blob(['stream']).stream() }, { place: place('Docs/a.txt', 'f2') })
-    expect(second.replica.locator).toBe('Docs/a (f2).txt')
+    const { replica: first } = await backend.put(new Blob(['mine']), { place: place('Docs/a.txt') })
+    const { replica: second } = await backend.put({ size: 4, stream: new Blob(['mine']).stream() }, { place: place('Docs/a.txt') })
+    const third = await backend.move!(first, place('Docs/a.txt'))
+    for (const { locator } of [first, second, third]) expect(locator).toMatch(/^Docs\/a \([0-9a-f]{8}\)\.txt$/)
+    expect(objects.size).toBe(4)
     expect(new TextDecoder().decode(objects.get('Docs/a.txt')?.bytes)).toBe('theirs')
-    const again = await backend.put(new Blob(['newer']), { place: place('Docs/a.txt', 'f1') })
-    expect(again.replica.locator).toBe('Docs/a (f1).txt')
-    expect(new TextDecoder().decode(objects.get('Docs/a (f1).txt')?.bytes)).toBe('newer')
   })
 
   test('removing a copy leaves the file alone that took its path since', async () => {
     const { backend, objects, store } = readable()
-    const { replica } = await backend.put(new Blob(['mine']), { place: place('a.txt', 'f1') })
+    const { replica } = await backend.put(new Blob(['mine']), { place: place('a.txt') })
     await store.put('a.txt', new Blob(['written by hand since']))
     await backend.remove(replica)
     expect(objects.has('a.txt')).toBe(true)
@@ -146,7 +145,7 @@ describe('a readable backend', () => {
     const { store, objects } = createMemoryStore()
     const backend = createExternalBackend({ id: 'ext1', kind: 'local', name: 'Folder', encrypted: false, mirror: false }, store)
     const sha256 = await hashFile(new Blob(['mine']))
-    const { replica } = await backend.put(new Blob(['mine']), { place: place('a.txt', 'f1') })
+    const { replica } = await backend.put(new Blob(['mine']), { place: place('a.txt') })
     await store.put('a.txt', new Blob(['ours']))
     await expect(backend.remove(replica, sha256)).rejects.toMatchObject({ code: 'not-found' })
     expect(objects.has('a.txt')).toBe(true)
@@ -157,16 +156,16 @@ describe('a readable backend', () => {
 
   test('on other storage a copy is not read to be removed', async () => {
     const { backend, objects, state } = readable()
-    const { replica } = await backend.put(new Blob(['mine']), { place: place('a.txt', 'f1') })
+    const { replica } = await backend.put(new Blob(['mine']), { place: place('a.txt') })
     await backend.remove(replica, await hashFile(new Blob(['mine'])))
     expect([objects.size, state.served]).toEqual([0, 0])
   })
 
   test('moving a copy leaves the file alone that took its path since', async () => {
     const { backend, objects, store } = readable()
-    const { replica } = await backend.put(new Blob(['mine']), { place: place('a.txt', 'f1') })
+    const { replica } = await backend.put(new Blob(['mine']), { place: place('a.txt') })
     await store.put('a.txt', new Blob(['written by hand since']))
-    await expect(backend.move!(replica, place('b.txt', 'f1'))).rejects.toMatchObject({ code: 'not-found' })
+    await expect(backend.move!(replica, place('b.txt'))).rejects.toMatchObject({ code: 'not-found' })
     expect([...objects.keys()]).toEqual(['a.txt'])
   })
 
@@ -177,40 +176,36 @@ describe('a readable backend', () => {
 
   test('opens ranges straight from the store and lists nothing', async () => {
     const { backend } = readable()
-    const { replica } = await backend.put(new Blob(['0123456789']), { place: place('n.txt', 't') })
+    const { replica } = await backend.put(new Blob(['0123456789']), { place: place('n.txt') })
     const source = await backend.open(replica, 'unused')
     expect(source.size).toBe(10)
     expect(await text(source.read(3, 7))).toBe('3456')
     expect(await backend.list()).toEqual([])
   })
 
-  test('inPlace holds at the plain and at the tagged path only', async () => {
-    const { backend } = readable()
-    const at = (locator: string) => ({ backendId: 'ext1', locator, encrypted: false, storedSize: 1 })
-    const here = place('Docs/a.txt', 'f1')
-    expect(backend.inPlace?.(at('Docs/a.txt'), here)).toBe(true)
-    expect(backend.inPlace?.(at('Docs/a (f1).txt'), here)).toBe(true)
-    expect(backend.inPlace?.(at('Docs/a (f2).txt'), here)).toBe(false)
-    expect(backend.inPlace?.(at('Old/a.txt'), here)).toBe(false)
+  // Storage that ignores case takes a move to the same name in another case for a move onto the file itself.
+  test.for([
+    ['Docs/a.txt', 'Docs/a.txt', true],
+    ['Docs/a (0123abcd).txt', 'Docs/a.txt', true],
+    ['docs/A.TXT', 'Docs/a.txt', true],
+    ['docs/A (0123abcd).TXT', 'Docs/a.txt', true],
+    ['Docs/Cafe\u0301.txt', 'Docs/Caf\u00e9.txt', true],
+    ['Docs/a (0123abcd).txt', 'Docs/a (0123abcd).txt', true],
+    ['Docs/noext (0123abcd)', 'Docs/noext', true],
+    ['/Mine/anywhere.txt', 'Docs/a.txt', true],
+    ['Docs/a (2).txt', 'Docs/a.txt', false],
+    ['Docs/a (0123abcd).b.txt', 'Docs/a.b.txt', false],
+    ['Docs/a (0123abcd)/b.txt', 'Docs/a/b.txt', false],
+    ['Old/a.txt', 'Docs/a.txt', false],
+  ] as const)('a copy at %s belongs to %s: %s', ([locator, path, belongs]) => {
+    expect(readable().backend.inPlace?.({ backendId: 'ext1', locator, encrypted: false, storedSize: 1 }, place(path))).toBe(belongs)
   })
 
-  test('move copies to the new path, removes nothing, and a taken path takes the tagged one', async () => {
-    const { backend, objects, store } = readable()
-    const { replica } = await backend.put(new Blob(['mine']), { place: place('Old/a.txt', 'f1') })
-    expect(await backend.move!(replica, place('New/b.txt', 'f1'))).toEqual({ ...replica, locator: 'New/b.txt' })
-    expect(objects.has('Old/a.txt')).toBe(true)
-    await store.put('Other/c.txt', new Blob(['theirs']))
-    expect(await backend.move!(replica, place('Other/c.txt', 'f1'))).toEqual({ ...replica, locator: 'Other/c (f1).txt' })
-    expect(new TextDecoder().decode(objects.get('Other/c.txt')?.bytes)).toBe('theirs')
-  })
-
-  test('a move asked again after it was cut off ends at the same tagged path', async () => {
-    const { backend, objects, store } = readable()
-    const { replica } = await backend.put(new Blob(['mine']), { place: place('Old/a.txt', 'f1') })
-    await store.put('Other/c.txt', new Blob(['theirs']))
-    await store.put('Other/c (f1).txt', new Blob(['half']))
-    expect((await backend.move!(replica, place('Other/c.txt', 'f1'))).locator).toBe('Other/c (f1).txt')
-    expect(new TextDecoder().decode(objects.get('Other/c (f1).txt')?.bytes)).toBe('mine')
+  test('move copies to the new path and removes nothing', async () => {
+    const { backend, objects } = readable()
+    const { replica } = await backend.put(new Blob(['mine']), { place: place('Old/a.txt') })
+    expect(await backend.move!(replica, place('New/b.txt'))).toEqual({ ...replica, locator: 'New/b.txt' })
+    expect([...objects.keys()].sort()).toEqual(['New/b.txt', 'Old/a.txt'])
   })
 })
 

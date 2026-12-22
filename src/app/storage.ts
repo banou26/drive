@@ -3,8 +3,7 @@ import type { TestResult } from '../backends/raw'
 import type { SiteDeps } from '../backends/registry'
 import type { SiteProvider } from '../backends/site/agent'
 import type { SiteSession } from '../backends/site/session'
-import type { Draft } from '../domain/ops'
-import type { BackendConfig, BackendEntry, Content, Id, Replica } from '../domain/types'
+import type { BackendConfig, BackendEntry, Id } from '../domain/types'
 import type { Platform, SignInOutcome } from '../platform/port'
 import type { Parts } from '../transfer/purge'
 
@@ -15,7 +14,8 @@ import { createMemoryLocalHandles } from '../backends/local-handles'
 import { servedProvider, testBackend } from '../backends/registry'
 import { PROVIDERS } from '../backends/site/providers'
 import { isPack } from '../domain/photos'
-import { leaveCopy, leavingContents, liveContents, targetsOf } from '../transfer/policy'
+import { leavingContents, liveContents, targetsOf } from '../transfer/policy'
+import { withdraw } from '../transfer/purge'
 
 export type { TestResult }
 
@@ -120,6 +120,9 @@ export const createStorage = (parts: Parts, deps: {
     },
     setFknMirror: on => setStorage({ fknMirror: on }),
     remove: async id => {
+      // Another device may have switched off the other copy of a file.
+      await library.sync()
+      if (library.status() !== 'ready') return refuse('Storage cannot be reached.')
       const view = library.view()
       if (!view.backends.has(id)) return refuse('That storage is gone.')
       if (view.storage.primary === id) return refuse('The default storage cannot be removed.')
@@ -138,23 +141,13 @@ export const createStorage = (parts: Parts, deps: {
     evacuate: async id => {
       const view = library.view()
       if (targetsOf(view).includes(id)) return refuse('This storage is still in use.')
-      const exists = (backendId: string) => backendId === FKN_BACKEND || view.backends.has(backendId)
-      const linked = exposure(view)
-      const dropped: Array<{ content: Content, replica: Replica }> = []
-      let kept = 0
       const leaving = leavingContents(view)
-      for (const content of view.contents.values()) {
-        const replica = content.replicas.find(each => each.backendId === id)
-        if (!replica || leaving.has(content.id)) continue
-        const elsewhere = content.replicas.some(each => each.backendId !== id && exists(each.backendId))
-        if (!elsewhere || (id === FKN_BACKEND && linked.has(content.id))) kept++
-        else dropped.push({ content, replica })
-      }
-      for (let at = 0; at < dropped.length; at += BATCH) {
-        await library.commit(dropped.slice(at, at + BATCH).flatMap(({ content, replica }): Draft[] =>
-          [{ e: 'content', id: content.id, g: 'replica', k: id, v: null }, ...leaveCopy(content, replica)]))
-      }
-      return { removed: dropped.length, kept }
+      const linked = exposure(view)
+      const held = [...view.contents.values()].filter(content => !leaving.has(content.id) && content.replicas.some(replica => replica.backendId === id))
+      const ids = held.map(content => content.id).filter(each => id !== FKN_BACKEND || !linked.has(each))
+      let removed = 0
+      for (let at = 0; at < ids.length; at += BATCH) removed += await withdraw(parts, id, ids.slice(at, at + BATCH))
+      return { removed, kept: held.length - removed }
     },
     test: async (entry, folder) => {
       if (!folder) return testBackend(entry, deps)

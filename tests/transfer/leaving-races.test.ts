@@ -7,15 +7,12 @@ import { describe, expect, test } from 'vite-plus/test'
 import { FKN_BACKEND } from '../../src/domain/types'
 import { platformError } from '../../src/platform/port'
 import { createMemoryJobStore } from '../../src/transfer/journal'
-import { leaveCopy } from '../../src/transfer/policy'
 import { purge, purgeTrash } from '../../src/transfer/purge'
 import { createUploads } from '../../src/transfer/uploads'
 import { gate, KEY } from '../library/helpers'
 import { fakeMedia } from '../media/fake'
 import { nobody, phases, picked, until } from './helpers'
 import { dav, pathsOf, replicaOn, storageWorld, textAt } from './storage-rig'
-
-const HOUR = 60 * 60_000
 
 type World = ReturnType<typeof storageWorld>
 type Device = Awaited<ReturnType<World['device']>>
@@ -112,6 +109,30 @@ describe('a file stored again where the library still names the copy that was re
     expect(await d.read('a.txt')).toBe('one')
   })
 
+  test('is not taken for it by a device that has not heard yet that this one has removed it', async () => {
+    const { w, d: first, box } = await setup()
+    await purge(first.parts, ['f1'])
+    let slow = false
+    let writes!: ReturnType<typeof gate>
+    const d = await w.device({ files: files => {
+      writes = gate(files, 'write', path => slow && path.startsWith('v2/log/'))
+      return writes.files
+    } })
+    const away = await w.device()
+    slow = true
+    const passing = d.pass()
+    await writes.arrived
+    const uploads = uploader(w, d)
+    await uploads.add(picked([FILE]), null)
+    await new Promise(resolve => setTimeout(resolve, 20))
+    await away.pass()
+    writes.release()
+    await passing
+    await until(uploads, () => phases(uploads).every(phase => phase === 'done'))
+    uploads.close()
+    expect(await d.read('a.txt')).toBe('one')
+  })
+
   test.for([['copied', false], ['renamed', true]] as const)('is not taken for it when it is %s there, which is still being saved', async ([, renamed]) => {
     const { w, d, box } = await setup()
     await purge(d.parts, ['f1'])
@@ -135,24 +156,6 @@ describe('a file stored again where the library still names the copy that was re
     await laptop.pass()
     expect(textAt(w.storeOf(box), replicaOn(laptop.library, 'c-f2', box)?.locator ?? '')).toBe('two')
   })
-
-  test('waits while copies that are leaving have both names it could get', async () => {
-    const { w, d, box } = await setup()
-    await d.addFile('f2', 'a.txt', 'two', [FKN_BACKEND])
-    await purge(d.parts, ['f1'])
-    const given = { backendId: box, locator: 'a (f2).txt', encrypted: false, storedSize: 3 }
-    await d.library.commit(leaveCopy(d.library.view().contents.get('c-f2')!, given))
-    d.wraps.set(box, backend => ({ ...backend, remove: () => Promise.reject(platformError('denied', 'no')) }))
-    await d.pass()
-    expect(pathsOf(w.storeOf(box))).toEqual(['a.txt'])
-    d.wraps.clear()
-    for (let round = 0; round < 2; round++) {
-      await w.server.advance(HOUR)
-      await d.pass()
-    }
-    expect(pathsOf(w.storeOf(box))).toEqual(['a.txt'])
-    expect(textAt(w.storeOf(box), 'a.txt')).toBe('two')
-  })
 })
 
 test('bytes on FKN that an older tab makes a file over in the middle of a round stay', async () => {
@@ -171,8 +174,31 @@ test('bytes on FKN that an older tab makes a file over in the middle of a round 
   expect(await d.read('kept.txt')).toBe('f7')
 })
 
-test.for([['a new copy', false], ['a copy under a new name', true]] as const)(
-  '%s goes when another device deletes the file for good while it is being saved', async ([, renamed]) => {
+const FOLDER = { kind: 'local', name: 'Folder', encrypted: false, mirror: true } as const
+
+test('in a folder on this device, a copy made for nothing is told from what the person saved there since', async () => {
+  const w = storageWorld()
+  const [d, away] = [await w.device(), await w.device()]
+  const box = await d.storage.add(FOLDER)
+  await d.addFile('f1', 'a.txt', 'one', [FKN_BACKEND])
+  await away.library.sync()
+  d.wraps.set(box, backend => ({ ...backend, put: async (...args) => {
+    const stored = await backend.put(...args)
+    await w.storeOf(box).store.put('a.txt', new Blob(['two']))
+    await purge(away.parts, ['f1'])
+    return stored
+  } }))
+  await d.pass()
+  expect(textAt(w.storeOf(box), 'a.txt')).toBe('two')
+})
+
+test.for([
+  ['a new copy', false, dav('Box', false, true)],
+  ['a copy under a new name', true, dav('Box', false, true)],
+  ['a new copy in a folder on this device', false, FOLDER],
+  ['a copy under a new name in a folder on this device', true, FOLDER],
+] as const)(
+  '%s goes when another device deletes the file for good while it is being saved', async ([, renamed, config]) => {
     const w = storageWorld()
     const d = await w.device()
     let slow = false
@@ -181,7 +207,7 @@ test.for([['a new copy', false], ['a copy under a new name', true]] as const)(
       writes = gate(files, 'write', path => slow && path.startsWith('v2/log/'))
       return writes.files
     } })
-    const box = await d.storage.add(dav('Box', false, true))
+    const box = await d.storage.add(config)
     await d.addFile('f1', 'a.txt', 'one', renamed ? [box] : [FKN_BACKEND])
     if (renamed) await d.library.commit([{ e: 'file', id: 'f1', g: 'name', v: 'b.txt' }])
     await away.library.sync()
@@ -189,9 +215,12 @@ test.for([['a new copy', false], ['a copy under a new name', true]] as const)(
     const passing = away.pass()
     await writes.arrived
     await purge(d.parts, ['f1'])
-    await d.pass()
+    // A folder is only on the device that made the copy.
+    if (config.kind !== 'local') await d.pass()
     writes.release()
     await passing
+    await d.library.sync()
+    await d.pass()
     expect(pathsOf(w.storeOf(box))).toEqual([])
     expect((await w.look()).view().contents.size).toBe(0)
   })
@@ -216,6 +245,44 @@ test('a copy that another device moves in the middle of a round goes from its ne
   await d.pass()
   expect(pathsOf(w.storeOf(box))).toEqual([])
   expect(d.library.view().contents.size).toBe(0)
+})
+
+test('a removal that is still under way on another device takes no new file of the same name and size', async () => {
+  const w = storageWorld()
+  const slow = Promise.withResolvers<void>()
+  const asked = Promise.withResolvers<void>()
+  const away = await w.device()
+  const d = await w.device({ settle: () => {
+    slow.resolve()
+    return away.reconciler().idle()
+  } })
+  const box = await d.storage.add(dav('Box', false))
+  await d.addFile('f1', 'a.txt', 'one', [box])
+  await purge(d.parts, ['f1'])
+  await away.library.sync()
+  away.wraps.set(box, backend => ({ ...backend, remove: async replica => {
+    asked.resolve()
+    await slow.promise
+    await backend.remove(replica)
+  } }))
+  const removing = away.pass()
+  await asked.promise
+  await d.pass()
+  await d.addFile('f2', 'a.txt', 'two', [box])
+  slow.resolve()
+  await removing
+  expect(textAt(w.storeOf(box), 'a.txt')).toBe('two')
+})
+
+test('a folder on this device waits for no other device', async () => {
+  const w = storageWorld()
+  let waits = 0
+  const d = await w.device({ settle: async () => waits++ })
+  const box = await d.storage.add(FOLDER)
+  await d.addFile('f1', 'a.txt', 'one', [box])
+  await purge(d.parts, ['f1'])
+  await d.pass()
+  expect([pathsOf(w.storeOf(box)), d.library.view().contents.size, waits]).toEqual([[], 0, 0])
 })
 
 test('the trash is not emptied without a connection, since another device may have restored a file', async () => {

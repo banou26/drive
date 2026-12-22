@@ -3,6 +3,7 @@
 import { afterEach, describe, expect, test, vi } from 'vite-plus/test'
 
 import { createActions } from '../../src/app/actions'
+import { createProviders } from '../../src/app/providers'
 import { parseShare } from '../../src/domain/share-codec'
 import { FKN_BACKEND, isFile } from '../../src/domain/types'
 import { platformError } from '../../src/platform/port'
@@ -64,6 +65,20 @@ describe('sharing a file kept elsewhere', () => {
     expect(sharedAt()).toBe(null)
     expect(replicaOn(d.library, 'c-f1', FKN_BACKEND)).toBeUndefined()
     expect(w.server.objectUrls(ACCOUNT)).toEqual([])
+    expect(await d.read('a.txt')).toBe('shared bytes')
+  })
+
+  test('ending the link stores the FKN copy again when another device has let go of the other copy', async () => {
+    const { w, d, primary, share } = await setup(false)
+    await share()
+    const old = replicaOn(d.library, 'c-f1', FKN_BACKEND)!
+    const away = await w.device()
+    await createProviders(away.parts).set('f1', primary, false)
+    await stopSharing(d.parts, 'f1')
+    const now = replicaOn(d.library, 'c-f1', FKN_BACKEND)!
+    expect(now.locator).not.toBe(old.locator)
+    await d.pass()
+    expect(w.server.objectUrls(ACCOUNT)).toEqual([now.locator])
     expect(await d.read('a.txt')).toBe('shared bytes')
   })
 

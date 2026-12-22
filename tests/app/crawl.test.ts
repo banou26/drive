@@ -11,6 +11,8 @@ import { createLibrary } from '../../src/library/library'
 import { collect } from '../../src/transfer/collect'
 import { createMemoryJobStore } from '../../src/transfer/journal'
 import { missingCopies } from '../../src/transfer/policy'
+import { purge } from '../../src/transfer/purge'
+import { gate } from '../library/helpers'
 import { dav, pathsOf, replicaOn, storageWorld } from '../transfer/storage-rig'
 
 const encodeText = (text: string) => new TextEncoder().encode(text)
@@ -136,6 +138,42 @@ describe('crawl', () => {
     if (content) expect(replicaOn(d.library, content.id, source)).toBeUndefined()
     expect(await d.read('2025.txt')).toBe('tax 2025')
     crawl.close()
+  })
+
+  // Another device may still be about to remove the deleted one, and only its path and size tell it.
+  test('adopt gives the copy a name of its own where the library still names one that was deleted', async () => {
+    const w = storageWorld()
+    const d = await w.device()
+    const [source, box] = [await d.storage.add(dav('Source', false)), await d.storage.add(dav('Box', false))]
+    w.storeOf(source).objects.set('a.txt', { bytes: encodeText('one'), modified: 1 })
+    await d.addFile('f1', 'a.txt', 'one', [box])
+    await purge(d.parts, ['f1'])
+    w.storeOf(box).objects.delete('a.txt')
+    const crawl = createCrawl({ ...d.parts, files: d.platform.files, status: d.storage.status, now: w.server.time })
+    await crawl.adopt(source, 'a.txt', 3, 1, box)
+    expect(pathsOf(w.storeOf(box))).toEqual([expect.stringMatching(/^a \([0-9a-f]{8}\)\.txt$/)])
+    crawl.close()
+  })
+
+  test('a file adopted while the tab closes has both copies, since that may be stored all the same', async () => {
+    const w = storageWorld()
+    let slow = false
+    let writes!: ReturnType<typeof gate>
+    const d = await w.device({ files: files => {
+      writes = gate(files, 'write', path => slow && path.startsWith('v2/log/'))
+      return writes.files
+    } })
+    const [source, box] = [await d.storage.add(dav('Source', false)), await d.storage.add(dav('Box', false))]
+    w.storeOf(source).objects.set('a.txt', { bytes: encodeText('one'), modified: 1 })
+    const crawl = createCrawl({ ...d.parts, files: d.platform.files, status: d.storage.status, now: w.server.time })
+    slow = true
+    const refused = expect(crawl.adopt(source, 'a.txt', 3, 1, box)).rejects.toThrow('closed')
+    await writes.arrived
+    d.library.close()
+    await refused
+    writes.release()
+    crawl.close()
+    expect(pathsOf(w.storeOf(box))).toEqual(['a.txt'])
   })
 
   test('storage.remove drops persisted v2/crawl/ via onRemoved', async () => {

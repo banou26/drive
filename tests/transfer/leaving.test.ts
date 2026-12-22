@@ -7,6 +7,7 @@ import { describe, expect, test } from 'vite-plus/test'
 import { createActions } from '../../src/app/actions'
 import { createProviders } from '../../src/app/providers'
 import { createExternalBackend } from '../../src/backends/external'
+import { untagged } from '../../src/backends/place'
 import { FKN_BACKEND, PACK_MIME, TRASH_RETENTION_MS } from '../../src/domain/types'
 import { platformError } from '../../src/platform/port'
 import { leave } from '../../src/transfer/policy'
@@ -201,7 +202,7 @@ describe('the copies of a file deleted for good', () => {
     await w.server.advance(HOUR)
     await d.library.sync()
     await d.pass()
-    expect([box, far].map(id => pathsOf(w.storeOf(id)))).toEqual([['kept.txt'], ['kept.txt']])
+    expect([box, far].map(id => pathsOf(w.storeOf(id)).map(untagged))).toEqual([['kept.txt'], ['kept.txt']])
     expect(await d.read('kept.txt')).toBe('one')
   })
 
@@ -223,7 +224,7 @@ describe('the copies of a file deleted for good', () => {
     const [d, away] = [await w.device(), await w.device()]
     const box = await d.storage.add(dav('Box', false))
     const contentId = await d.addFile('f1', 'a.png', 'photo', [box])
-    const { replica: { backendId, ...replica }, key } = await d.backends().get(box)!.put(new Blob(['pictures']), { place: { path: '.drive/thumbs/p1', tag: 'p1' } })
+    const { replica: { backendId, ...replica }, key } = await d.backends().get(box)!.put(new Blob(['pictures']), { place: { path: '.drive/thumbs/p1' } })
     await d.library.commit([
       { e: 'content', id: 'p1', g: 'blob', v: { size: 8, mime: PACK_MIME, key } },
       { e: 'content', id: 'p1', g: 'replica', k: backendId, v: replica },
@@ -434,7 +435,7 @@ describe('the copies of a file deleted for good', () => {
     const d = await w.device()
     const box = await d.storage.add(dav('Box', false))
     const contentId = await d.addFile('f1', 'a.png', 'photo', [box])
-    const { replica: { backendId, ...replica }, key } = await d.backends().get(box)!.put(new Blob(['pictures']), { place: { path: '.drive/thumbs/p1', tag: 'p1' } })
+    const { replica: { backendId, ...replica }, key } = await d.backends().get(box)!.put(new Blob(['pictures']), { place: { path: '.drive/thumbs/p1' } })
     await d.library.commit([
       { e: 'content', id: 'p1', g: 'blob', v: { size: 8, mime: PACK_MIME, key } },
       { e: 'content', id: 'p1', g: 'replica', k: backendId, v: replica },
@@ -483,16 +484,13 @@ describe('the copies of a file deleted for good', () => {
     d.wraps.set(box, backend => ({
       ...backend,
       remove: async replica => {
-        if (!lost) {
-          lost = true
-          await w.server.advance(1_000)
-        }
+        lost = true
         await backend.remove(replica)
       },
     }))
     await purge(d.parts, Array.from({ length: 8 }, (_, index) => `f${index}`))
     await d.pass()
-    expect(pathsOf(w.storeOf(box))).toHaveLength(3)
+    expect(pathsOf(w.storeOf(box))).toHaveLength(7)
   })
 
   test('a file stored again under the name of one is left alone by a device still busy with the ones before it', async () => {
@@ -517,7 +515,6 @@ describe('the copies of a file deleted for good', () => {
     expect(pathsOf(w.storeOf(box))).toEqual([])
     const others = ids.filter(id => !begun.includes(`${id}.txt`))
     for (const id of others) await d.addFile(`new-${id}`, `${id}.txt`, 'one', [box])
-    await w.server.advance(1_000)
     removing.release()
     await passing
     expect(pathsOf(w.storeOf(box))).toEqual(others.map(id => `${id}.txt`))
@@ -655,6 +652,6 @@ describe('a copy that no file names any more', () => {
     await d.pass()
     making.release()
     await passing
-    expect(pathsOf(w.storeOf(box))).toEqual(['a (f1).txt', 'a.txt'])
+    expect(pathsOf(w.storeOf(box))).toEqual([expect.stringMatching(/^a \([0-9a-f]{8}\)\.txt$/), 'a.txt'])
   })
 })

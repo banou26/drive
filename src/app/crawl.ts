@@ -16,7 +16,7 @@ import { decodeCrawl, encodeCrawl } from '../library/crawl-codec'
 import { pool } from '../library/sync'
 import { errorCode, platformError } from '../platform/port'
 import { lazy } from '../transfer/download'
-import { targetsOf } from '../transfer/policy'
+import { placeFor, targetsOf } from '../transfer/policy'
 import { replicate } from '../transfer/reconcile'
 import { download } from '../transfer/streams'
 
@@ -425,32 +425,25 @@ export const createCrawl = (deps: CrawlDeps): CrawlStore => {
 
         const fileId = makeId()
         const contentId = makeId()
-        const place = { path: [...dirNames, fileName].join('/'), tag: fileId.slice(0, 8) }
-        const stored = await targetBackend.put(
-          { size: source.size, stream: source.read(0, source.size) },
-          { place },
-        )
+        const place = await placeFor(library, targetBackendId, { path: [...dirNames, fileName].join('/') })
+        const stored = await targetBackend.put({ size: source.size, stream: source.read(0, source.size) }, { place })
         const { backendId: storedBackendId, ...targetReplica } = stored.replica
         const omitDrafts: Draft[] = targetsOf(library.view())
           .filter(target => target !== sourceBackendId && target !== targetBackendId)
           .map(target => ({ e: 'content', id: contentId, g: 'omit', k: target, v: true }))
 
-        try {
-          await library.commit([
-            ...folderDrafts,
-            { e: 'content', id: contentId, g: 'blob', v: { size: source.size, mime: 'application/octet-stream', key: stored.key } },
-            { e: 'content', id: contentId, g: 'replica', k: sourceBackendId, v: { locator: sourceLocator, encrypted: false, storedSize: source.size } },
-            { e: 'content', id: contentId, g: 'replica', k: storedBackendId, v: targetReplica },
-            ...omitDrafts,
-            { e: 'file', id: fileId, g: 'born', v: now },
-            { e: 'file', id: fileId, g: 'name', v: fileName },
-            { e: 'file', id: fileId, g: 'parent', v: parentId },
-            { e: 'file', id: fileId, g: 'body', v: { contentId, modifiedAt: Number.isSafeInteger(modified) ? modified : now } },
-          ])
-        } catch (error) {
-          await targetBackend.remove(stored.replica).catch(() => {})
-          throw error
-        }
+        // When this fails the copy stays: a commit that was cut off may be stored all the same.
+        await library.commit([
+          ...folderDrafts,
+          { e: 'content', id: contentId, g: 'blob', v: { size: source.size, mime: 'application/octet-stream', key: stored.key } },
+          { e: 'content', id: contentId, g: 'replica', k: sourceBackendId, v: { locator: sourceLocator, encrypted: false, storedSize: source.size } },
+          { e: 'content', id: contentId, g: 'replica', k: storedBackendId, v: targetReplica },
+          ...omitDrafts,
+          { e: 'file', id: fileId, g: 'born', v: now },
+          { e: 'file', id: fileId, g: 'name', v: fileName },
+          { e: 'file', id: fileId, g: 'parent', v: parentId },
+          { e: 'file', id: fileId, g: 'body', v: { contentId, modifiedAt: Number.isSafeInteger(modified) ? modified : now } },
+        ])
 
         dropPath(sourceBackendId, sourceLocator)
         if (targetBackendId === FKN_BACKEND) deps.refreshQuota?.()

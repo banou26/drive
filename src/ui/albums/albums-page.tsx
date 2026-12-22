@@ -10,6 +10,7 @@ import Button from '../shared/button'
 import ConfirmDialog from '../shared/confirm-dialog'
 import Menu from '../shared/menu'
 import MenuItem from '../shared/menu-item'
+import { applied } from '../shared/message'
 import LinkDialog from '../sharing/link-dialog'
 import AlbumCard from './album-card'
 
@@ -99,7 +100,7 @@ const AlbumsPage = () => {
           title="Delete album"
           sentence="The album will be deleted. Its photos are kept."
           confirm="Delete"
-          onConfirm={() => session.albums.remove(open.remove.id)}
+          onConfirm={() => applied(session.albums.remove(open.remove.id))}
           onClose={close}
         />
       ) : null}
