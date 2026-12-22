@@ -44,7 +44,7 @@
     "access": "public"
   },
   "scripts": {
-    "dev": "vp dev --port 4580",
+    "dev": "vp dev --port 4584 --strictPort",
     "build": "vp build && node scripts/check-build.mjs build",
     "build:test": "VITE_DRIVE_MOCK=1 vp build --outDir build-test && node scripts/check-build.mjs build-test --fake",
     "build:package": "vp build -c vite.package.config.ts",
