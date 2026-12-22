@@ -3,6 +3,7 @@ import type { Draft } from '../domain/ops'
 import type { Id, LibraryView, Media, Replica } from '../domain/types'
 import type { UploadJob } from './job'
 
+import { tagOf } from '../backends/place'
 import { isPack } from '../domain/photos'
 import { childrenOf, isTrashed, pathOf } from '../domain/tree'
 import { FKN_BACKEND, isFile } from '../domain/types'
@@ -81,7 +82,7 @@ const liveFolder = (view: LibraryView, id: Id) => {
 /** Where a job's file lands on storage that keeps readable names: under its folder, or the root when that is gone. */
 export const placeOfJob = (view: LibraryView, job: UploadJob): Place => {
   const folders = job.parentId !== null && liveFolder(view, job.parentId) ? pathOf(view, job.parentId).map(node => node.name) : []
-  return { path: [...folders, job.name].join('/') }
+  return { path: [...folders, job.name].join('/'), tag: tagOf(job.id) }
 }
 
 const folderOf = (view: LibraryView, job: UploadJob) =>

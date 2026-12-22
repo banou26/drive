@@ -150,7 +150,8 @@ export const createUploads = (options: UploadsOptions): Uploads => {
       jobs = jobs.map(existing => (existing.id === job.id ? next : existing))
       progressTimer ??= schedule(publish, PROGRESS_MS)
     }
-    placeFor(library, backend.id, placeOfJob(library.view(), job)).then(place => backend.put(source, { place, signal: abort.signal, onProgress })).then(
+    const place = placeFor(library.view(), backend.id, placeOfJob(library.view(), job))
+    backend.put(source, { place, signal: abort.signal, onProgress }).then(
       stored => {
         flights.delete(job.id)
         if (abort.signal.aborted && !closed) void backend.remove(stored.replica).catch(() => {})

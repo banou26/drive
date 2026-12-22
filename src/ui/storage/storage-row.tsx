@@ -135,7 +135,10 @@ const StorageRow = ({ entry, status, onEdit, onStatus }: Props) => {
     void storage.test(target).then(result => setNote(testLine(result)), (error: unknown) => setNote(messageOf(error)))
   }
 
-  const evacuate = () => run(storage.evacuate(id).then(({ removed, kept }) => setNote(`${removed} removed, ${kept} kept.`)))
+  const evacuate = () => {
+    run(storage.evacuate(id).then(({ removed, kept }) => setNote(`${removed} removed, ${kept} kept.`)))
+    setNote('Removing copies')
+  }
 
   return (
     <li css={rowStyle} aria-label={lines.name}>

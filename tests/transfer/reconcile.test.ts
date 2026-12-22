@@ -8,7 +8,9 @@ import { FKN_BACKEND } from '../../src/domain/types'
 import { platformError } from '../../src/platform/port'
 import { purge } from '../../src/transfer/purge'
 import { ACCOUNT } from '../library/helpers'
-import { dav, pathsOf, replicaOn, storageWorld } from './storage-rig'
+import { dav, pathsOf, replicaOn, storageWorld, textAt } from './storage-rig'
+
+const HOUR = 60 * 60_000
 
 describe('copies to the targets', () => {
   test('a mirror switched on gets every live content and present reaches wanted', async () => {
@@ -55,6 +57,26 @@ describe('copies to the targets', () => {
     await d.pass()
     expect(puts).toBe(2)
     expect(pathsOf(w.storeOf(mirror))).toHaveLength(3)
+  })
+
+  // A folder on this device is another one on each computer, and a person can change a file on a server by hand.
+  test.for([
+    ['in a folder that is another one here', { kind: 'local', name: 'Folder', encrypted: false, mirror: false }, 'milk, eggs and bread'],
+    ['on a server where it was changed', dav('Nas', false), 'no thesis'],
+  ] as const)('no copy is made of what lies at the place of a file %s', async ([, config, other]) => {
+    const w = storageWorld()
+    const d = await w.device()
+    const source = await d.storage.add(config)
+    await d.addFile('f1', 'notes.txt', 'my thesis', [source])
+    await w.storeOf(source).store.put('notes.txt', new Blob([other]))
+    const box = await d.storage.add(dav('Box', false, true))
+    await d.pass()
+    expect(pathsOf(w.storeOf(box))).toEqual([])
+    expect(d.reconciler().view().backends.get(box)).toMatchObject({ wanted: 1, present: 0, error: null })
+    await w.storeOf(source).store.put('notes.txt', new Blob(['my thesis']))
+    await w.server.advance(HOUR)
+    await d.pass()
+    expect(textAt(w.storeOf(box), 'notes.txt')).toBe('my thesis')
   })
 
   test('a trashed content gets no copy', async () => {
@@ -176,6 +198,30 @@ describe('failures', () => {
     await d.fire(240_000)
     expect(puts).toBe(2)
     expect(d.reconciler().view().backends.get(mirror)).toEqual({ wanted: 1, present: 1, misplaced: 0, error: null })
+  })
+
+  // As a proxy that gives up before the server behind it is done.
+  test.for([['copied', false], ['renamed', true]] as const)('a file that is %s is not stored again and again by a storage that takes it and answers an error', async ([, renamed]) => {
+    const w = storageWorld()
+    const d = await w.device()
+    const box = await d.storage.add(dav('Box', false, true))
+    await d.addFile('f1', 'film.mp4', 'a long film', [renamed ? box : FKN_BACKEND])
+    if (renamed) await d.library.commit([{ e: 'file', id: 'f1', g: 'name', v: 'holiday.mp4' }])
+    let tries = 0
+    const late = async <T>(work: Promise<T>): Promise<T> => {
+      const answer = await work
+      if (++tries <= 4) throw platformError('unavailable', 'PUT answered 504')
+      return answer
+    }
+    d.wraps.set(box, backend => ({ ...backend, put: (...args) => late(backend.put(...args)), move: (...args) => late(backend.move!(...args)) }))
+    for (let round = 0; round < 6; round++) {
+      d.reconciler().kick()
+      await d.fire(2_000)
+      await w.server.advance(HOUR + 1)
+    }
+    expect(tries).toBe(5)
+    const name = replicaOn(d.library, 'c-f1', box)?.locator
+    expect(pathsOf(w.storeOf(box))).toEqual([name, renamed ? 'holiday.mp4' : 'film.mp4'])
   })
 
   test('a second failure of the same copy waits twice as long', async () => {

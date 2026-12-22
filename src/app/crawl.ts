@@ -266,6 +266,7 @@ export const createCrawl = (deps: CrawlDeps): CrawlStore => {
       publish()
 
       try {
+        const viewBefore = library.view()
         const rawEntries = await backend.crawl.list()
         if (closed) return
         const viewNow = library.view()
@@ -274,7 +275,8 @@ export const createCrawl = (deps: CrawlDeps): CrawlStore => {
         const crawl: ProviderCrawl = {
           backendId: id,
           crawledAt: deps.now(),
-          entries: filterCrawledEntries(entryNow, viewNow, rawEntries),
+          // A copy that was removed during the listing can still be in it.
+          entries: filterCrawledEntries(entryNow, viewNow, filterCrawledEntries(entryNow, viewBefore, rawEntries)),
         }
         byBackend = new Map(byBackend).set(id, crawl)
         status = new Map(status).set(id, 'idle')
@@ -425,7 +427,7 @@ export const createCrawl = (deps: CrawlDeps): CrawlStore => {
 
         const fileId = makeId()
         const contentId = makeId()
-        const place = await placeFor(library, targetBackendId, { path: [...dirNames, fileName].join('/') })
+        const place = placeFor(library.view(), targetBackendId, { path: [...dirNames, fileName].join('/') })
         const stored = await targetBackend.put({ size: source.size, stream: source.read(0, source.size) }, { place })
         const { backendId: storedBackendId, ...targetReplica } = stored.replica
         const omitDrafts: Draft[] = targetsOf(library.view())

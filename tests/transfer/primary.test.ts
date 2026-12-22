@@ -69,6 +69,28 @@ describe('uploads to the primary', () => {
     expect(pathsOf(w.storeOf(primary))).toEqual([second, 'Docs/a.txt'])
   })
 
+  test('a file is not stored again with every try by a storage that takes it and answers an error', async () => {
+    const w = storageWorld()
+    const d = await w.device()
+    const primary = await d.storage.add(dav('Disk', false))
+    await d.storage.setPrimary(primary)
+    let puts = 0
+    d.wraps.set(primary, backend => ({ ...backend, put: async (...args) => {
+      const stored = await backend.put(...args)
+      if (++puts < 5) throw platformError('unavailable', 'answered 504')
+      return stored
+    } }))
+    const uploads = start(d)
+    await uploads.add(picked([file('a.txt', 'first')]), null)
+    for (let tries = 0; tries < 5 && phases(uploads)[0] !== 'done'; tries++) {
+      await until(uploads, () => ['failed', 'done'].includes(phases(uploads)[0]!))
+      uploads.retry(uploads.view().jobs[0]!.id)
+    }
+    await until(uploads, () => phases(uploads)[0] === 'done')
+    expect([puts, pathsOf(w.storeOf(primary)).length]).toEqual([5, 2])
+    expect(await d.read('a.txt')).toBe('first')
+  })
+
   test('the 4 MiB reserve and the quota pause do not apply to an added primary', async () => {
     const w = storageWorld()
     const d = await w.device()

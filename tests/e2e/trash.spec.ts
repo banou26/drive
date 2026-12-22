@@ -20,6 +20,29 @@ test('without a connection nothing is deleted for good, and the dialog says so',
   await expect(page.getByText('Trash is empty')).toBeVisible()
 })
 
+// Closing it would look like a way to stop that, and nothing does.
+test('the dialog stays while the trash is being emptied', async ({ page }) => {
+  await shell(page)
+  await upload(page, [diskFile('old.txt', 'old')])
+  await expect(uploadRow(page, 'old.txt')).toContainText('Done')
+  await rowMenu(page, 'old.txt', 'Move to trash')
+  await page.getByRole('link', { name: 'Trash' }).click()
+  await page.getByRole('button', { name: 'Empty trash' }).click()
+  const confirm = page.getByRole('dialog', { name: 'Empty trash' })
+  await page.evaluate(() => {
+    const driveFake = (globalThis as unknown as { __driveFake: { hold: (member: string) => () => void } }).__driveFake
+    Object.assign(globalThis, { __release: driveFake.hold('files.list') })
+  })
+  await confirm.getByRole('button', { name: 'Empty trash' }).click()
+  await expect(confirm.getByRole('button', { name: 'Cancel' })).toBeDisabled()
+  await confirm.getByRole('button', { name: 'Close' }).click()
+  await page.keyboard.press('Escape')
+  await expect(confirm).toBeVisible()
+  await page.evaluate(() => (globalThis as unknown as { __release: () => void }).__release())
+  await expect(confirm).toHaveCount(0)
+  await expect(page.getByText('Trash is empty')).toBeVisible()
+})
+
 test('a file trashed 31 days ago is gone from the trash and its bytes are deleted', async ({ page }) => {
   await shell(page)
   await upload(page, [diskFile('old.txt', 'old')])

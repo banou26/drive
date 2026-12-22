@@ -7,13 +7,15 @@ import type { PlatformErrorCode } from '../platform/port'
 import type { LeavingCopy, MisplacedCopy } from './policy'
 import type { Parts } from './purge'
 
-import { openContent } from '../backends/open'
+import { readWhole } from '../backends/open'
+import { tagOf } from '../backends/place'
 import { isPack } from '../domain/photos'
 import { FKN_BACKEND } from '../domain/types'
 import { pool } from '../library/sync'
 import { errorCode, platformError } from '../platform/port'
 import {
-  isNamed, isTaken, leaveCopy, leavingContents, leavingCopies, liveContents, misplacedCopies, missingCopies, placeFor, placeOf, targetsOf,
+  isGone, isNamed, isTaken, leaveCopy, leavingContents, leavingCopies, liveContents, markGone, misplacedCopies, missingCopies, placeFor, placeOf,
+  targetsOf,
 } from './policy'
 
 export type BackendProgress = { wanted: number, present: number, misplaced: number, error: PlatformErrorCode | null }
@@ -70,7 +72,7 @@ export const replicate = async (
   content: Content,
   target: string,
   health?: Health,
-  options?: { clearOmit?: boolean },
+  options?: { clearOmit?: boolean, tag?: string },
 ): Promise<boolean> => {
   const { library } = parts
   const backends = parts.backends()
@@ -86,14 +88,14 @@ export const replicate = async (
   }
   if (!wanting()) return false
   const others = { ...content, replicas: content.replicas.filter(replica => replica.backendId !== target) }
-  const source = await openContent(backends, others, undefined, health).catch(() => {
+  const source = await readWhole(backends, others, health).catch(() => {
     throw platformError('not-found', 'No other copy of this content can be read.')
   })
   const path = placeOf(library.view(), content.id)
-  const place = path ? await placeFor(library, target, path) : undefined
+  const place = path ? placeFor(library.view(), target, { ...path, tag: options?.tag }) : undefined
   // An FKN copy is what a link hands out, so it gets a key of its own and never the one that opens the other copies.
   const key = target === FKN_BACKEND ? undefined : content.key
-  const stored = await backend.put({ size: source.size, stream: source.read(0, source.size) }, { key, place })
+  const stored = await backend.put(source, { key, place })
   await library.sync()
   const latest = wanting()
   if (!latest) {
@@ -113,10 +115,10 @@ export const replicate = async (
 }
 
 /** Copies a readable copy to its place and leaves the old one to the removals, in the commit that names the new one. */
-export const relocate = async ({ library, backends }: Parts, { content, replica, place }: MisplacedCopy): Promise<void> => {
+export const relocate = async ({ library, backends }: Parts, { content, replica, place }: MisplacedCopy, tag?: string): Promise<void> => {
   const backend = backends().get(replica.backendId)
   if (!backend?.move) return
-  const moved = await backend.move(replica, await placeFor(library, replica.backendId, place), content.sha256)
+  const moved = await backend.move(replica, placeFor(library.view(), replica.backendId, { ...place, tag }), content.sha256)
   await library.sync()
   const latest = library.view().contents.get(content.id)?.replicas.find(each => each.backendId === replica.backendId)
   if (latest?.locator !== replica.locator) return drop(library, backend, content, moved)
@@ -153,6 +155,7 @@ export const createReconciler = (options: {
   const backoff = new Map<string, { until: number, delay: number }>()
   const failing = new Map<string, { error: PlatformErrorCode, until: number }>()
   const inFlight = new Map<string, { contentId: Id, backendId: string }>()
+  const seed = crypto.randomUUID()
   let timer: (() => void) | null = null
   let current: Promise<void> | null = null
   let again = false
@@ -220,41 +223,53 @@ export const createReconciler = (options: {
    * tried again later, after the others. Rejects when the storage removes none.
    */
   const erase = async (backendId: string): Promise<void> => {
-    // Another device may have removed one since and stored a new file at its path, or made a file that uses it.
+    // None of these goes before its deletion is stored, nor before a look after that: another device may have removed it
+    // since and stored a new file at its path, or made a file that uses it.
+    const tried = ({ contentId }: LeavingCopy) => Number(backoff.has(keyOf({ contentId, backendId })))
+    const copies = leavingOn(backendId).sort((a, b) => tried(a) - tried(b)).slice(0, REMOVALS)
+    await library.commit([])
     let look = { at: now(), done: library.sync() }
     await look.done
     if (!ready()) return
-    const tried = ({ contentId }: LeavingCopy) => Number(backoff.has(keyOf({ contentId, backendId })))
-    const copies = leavingOn(backendId).sort((a, b) => tried(a) - tried(b)).slice(0, REMOVALS)
-    // Nothing goes before the deletion is stored.
-    await library.commit([])
     const removed: LeavingCopy[] = []
     const failures: unknown[] = []
     const isOut = () => failures.some(error => errorCode(error) === 'unavailable')
     await pool(copies, REMOVERS, async ({ contentId, replica }) => {
-      // The name of a readable copy may be that of a new file by now, when another device has removed this one.
-      if (!replica.encrypted || now() - look.at >= LOOK_MS) look = { at: now(), done: library.sync() }
+      // The name of a readable copy may be that of a new file by now, when another device has removed this one. The first
+      // ones go right after the look above.
+      const isFirst = removed.length + failures.length === 0
+      if ((!replica.encrypted && !isFirst) || now() - look.at >= LOOK_MS) look = { at: now(), done: library.sync() }
       await look.done
       const view = library.view()
+      const content = view.contents.get(contentId)
       if (!ready() || isOut() || !leavingContents(view).has(contentId)) return
       try {
-        if (!isTaken(view, replica)) await parts.backends().get(backendId)?.remove(replica, view.contents.get(contentId)?.sha256)
+        if (!isTaken(view, replica) && !isGone(content, replica)) await parts.backends().get(backendId)?.remove(replica, content?.sha256)
         removed.push({ contentId, replica })
       } catch (error) {
         holdOff(keyOf({ contentId, backendId }))
         failures.push(error ?? 'failed')
       }
     })
-    // Until then the names stay taken. A device that looked just before could remove a new file there for the old copy.
-    // A folder on this device has no other device.
+    // A name is free once its content has ended, and a device that still removes the old copy then would remove a new file
+    // there. So it is stored first that the copy is gone: after that no device begins to remove it, and a removal under way
+    // is over after the wait. A folder on this device has no other device.
     const isShared = library.view().backends.get(backendId)?.kind !== 'local'
-    if (isShared && removed.some(({ replica }) => !replica.encrypted)) await settle()
+    const gone = removed.filter(({ replica }) => isShared && !replica.encrypted)
+    if (gone.length > 0) {
+      await library.commit(gone.map(copy => markGone(copy, true)))
+      await settle()
+    }
+    // A copy that another device has stored meanwhile keeps its content.
+    await library.sync()
     const { contents } = library.view()
-    await library.commit(removed.flatMap(({ contentId: id, replica: { locator } }): Draft[] => {
-      const replicas = contents.get(id)?.replicas ?? []
+    await library.commit(removed.flatMap((copy): Draft[] => {
+      const { contentId: id, replica: { locator } } = copy
+      const content = contents.get(id)
       // One that another device has moved meanwhile goes from its new place in the next round.
-      if (!replicas.some(replica => replica.backendId === backendId && replica.locator === locator)) return []
-      return [replicas.length > 1 ? { e: 'content', id, g: 'replica', k: backendId, v: null } : { e: 'content', id, g: 'dead', v: true }]
+      if (!content?.replicas.some(replica => replica.backendId === backendId && replica.locator === locator)) return []
+      if (content.replicas.length === 1) return [{ e: 'content', id, g: 'dead', v: true }]
+      return [{ e: 'content', id, g: 'replica', k: backendId, v: null }, ...isGone(content, copy.replica) ? [markGone(copy, false)] : []]
     }))
     if (backendId === FKN_BACKEND && removed.length > 0) options.refreshQuota?.()
     // A copy that is not where it should be says nothing of the storage.
@@ -270,12 +285,13 @@ export const createReconciler = (options: {
   const copies = (): Task[] => {
     const view = library.view()
     const backends = parts.backends()
+    // A storage can keep a copy and answer an error all the same. The next try goes over that one, under the same tag.
+    const task = (contentId: Id, backendId: string, run: (tag: string) => Promise<unknown>): Task =>
+      ({ contentId, backendId, run: () => run(tagOf(`${seed}${keyOf({ contentId, backendId })}`)) })
     return [
-      ...missingCopies(view).map(({ content, target }) =>
-        ({ contentId: content.id, backendId: target, run: () => replicate(parts, content, target, options.health) })),
-      ...misplacedCopies(view, backends).map(copy =>
-        ({ contentId: copy.content.id, backendId: copy.replica.backendId, run: () => relocate(parts, copy) })),
-    ].filter(task => backends.has(task.backendId) && !waiting(task))
+      ...missingCopies(view).map(({ content, target }) => task(content.id, target, tag => replicate(parts, content, target, options.health, { tag }))),
+      ...misplacedCopies(view, backends).map(copy => task(copy.content.id, copy.replica.backendId, tag => relocate(parts, copy, tag))),
+    ].filter(each => backends.has(each.backendId) && !waiting(each))
   }
 
   const attempt = async (task: Task) => {

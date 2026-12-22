@@ -473,7 +473,7 @@ describe('the copies of a file deleted for good', () => {
     expect(pathsOf(w.storeOf(box))).toEqual([])
   })
 
-  test('no more of them go once the connection is lost, since nobody can tell what is at their places by then', async () => {
+  test('only the five under way still go once the connection is lost, since nobody can tell what is at the other places by then', async () => {
     const w = storageWorld()
     let lost = false
     const d = await w.device({
@@ -490,7 +490,7 @@ describe('the copies of a file deleted for good', () => {
     }))
     await purge(d.parts, Array.from({ length: 8 }, (_, index) => `f${index}`))
     await d.pass()
-    expect(pathsOf(w.storeOf(box))).toHaveLength(7)
+    expect(pathsOf(w.storeOf(box))).toHaveLength(3)
   })
 
   test('a file stored again under the name of one is left alone by a device still busy with the ones before it', async () => {

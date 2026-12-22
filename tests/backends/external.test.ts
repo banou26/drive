@@ -1,5 +1,6 @@
 // Storage the person added holds either sealed objects, which must open only whole and unaltered, chunk by chunk, or
 // readable files at their tree paths, which must never land on, or be counted as, someone else's file.
+import type { RawStore } from '../../src/backends/raw'
 import type { BackendEntry } from '../../src/domain/types'
 
 import { describe, expect, test } from 'vite-plus/test'
@@ -8,7 +9,8 @@ import { readAll } from '../../src/crypto/bytes'
 import { cipherSize, HEADER_SIZE, newKey, TAG_SIZE } from '../../src/crypto/dkc1'
 import { hashFile } from '../../src/crypto/sha256'
 import { createExternalBackend } from '../../src/backends/external'
-import { placePath, sanitizeSegment, taggedPath } from '../../src/backends/place'
+import { placePath, sanitizeSegment, tagOf, taggedPath } from '../../src/backends/place'
+import { rawError } from '../../src/backends/raw'
 import { createMemoryStore } from '../fake/raw'
 
 const CHUNK = 1024
@@ -128,6 +130,49 @@ describe('a readable backend', () => {
     expect(new TextDecoder().decode(objects.get('Docs/a.txt')?.bytes)).toBe('theirs')
   })
 
+  /** Storage that looks whether a name is free before it writes, but not again once all of the file has come, as most does. */
+  const hasty = () => {
+    const { store, objects } = createMemoryStore()
+    const free = async (path: string, createOnly = false) => {
+      if (createOnly && objects.has(path)) throw rawError('exists', `${path} exists`)
+      await new Promise(resolve => setTimeout(resolve, 1))
+    }
+    const put: RawStore['put'] = (path, data, options) => free(path, options?.createOnly).then(() => store.put(path, data))
+    const copy: RawStore['copy'] = (from, to, options) => free(to, options?.createOnly).then(() => store.copy(from, to))
+    return { store, objects, backend: createExternalBackend(entry(false), { ...store, put, copy }) }
+  }
+
+  test('files of one name that are stored at once get a name each, though the storage takes the last one for all', async () => {
+    const { backend, objects } = hasty()
+    const { replica } = await backend.put(new Blob(['three']), { place: place('Old/cover.jpg') })
+    const stored = await Promise.all([
+      backend.put(new Blob(['one']), { place: place('Photos/cover.jpg') }),
+      backend.put({ size: 3, stream: new Blob(['two']).stream() }, { place: place('Photos/Cover.JPG') }),
+      backend.move!(replica, place('Photos/cover.jpg')).then(moved => ({ replica: moved })),
+    ])
+    expect(stored.map(each => new TextDecoder().decode(objects.get(each.replica.locator)?.bytes))).toEqual(['one', 'two', 'three'])
+    expect(stored[0]?.replica.locator).toBe('Photos/cover.jpg')
+    expect(new Set(stored.map(each => each.replica.locator.toLowerCase())).size).toBe(3)
+  })
+
+  test('a name is free again when the file that was to get it could not be stored', async () => {
+    const { backend, store } = hasty()
+    const broken = { size: 3, stream: new ReadableStream<Uint8Array>({ pull: controller => controller.error(new Error('gone')) }) }
+    await expect(backend.put(broken, { place: place('a.txt') })).rejects.toThrow()
+    expect(await store.size('a.txt')).toBe(null)
+    expect((await backend.put(new Blob(['one']), { place: place('a.txt') })).replica.locator).toBe('a.txt')
+  })
+
+  test('a copy that is stored beside a taken name with a given tag goes over the one a failed try left there', async () => {
+    const { backend, objects, store } = readable()
+    await store.put('a.txt', new Blob(['theirs']))
+    const tag = tagOf('content')
+    for (const text of ['cut', 'mine']) {
+      expect((await backend.put(new Blob([text]), { place: { path: 'a.txt', tag } })).replica.locator).toBe(`a (${tag}).txt`)
+    }
+    expect([...objects].map(([path, { bytes }]) => [path, new TextDecoder().decode(bytes)])).toEqual([['a.txt', 'theirs'], [`a (${tag}).txt`, 'mine']])
+  })
+
   test('removing a copy leaves the file alone that took its path since', async () => {
     const { backend, objects, store } = readable()
     const { replica } = await backend.put(new Blob(['mine']), { place: place('a.txt') })
@@ -152,6 +197,17 @@ describe('a readable backend', () => {
     await store.put('a.txt', new Blob(['mine']))
     await backend.remove(replica, sha256)
     expect(objects.has('a.txt')).toBe(false)
+  })
+
+  test.for([['readable', false], ['encrypted', true]] as const)('in a folder on this device that is another one than the copy was made in, %s or not, nothing opens as that copy', async ([, encrypted]) => {
+    const { store } = createMemoryStore()
+    const backend = createExternalBackend({ id: 'ext1', kind: 'local', name: 'Folder', encrypted, mirror: false }, store)
+    const copy = { backendId: 'ext1', locator: 'notes.txt', encrypted: false, storedSize: 9 }
+    await expect(backend.open(copy, '')).rejects.toMatchObject({ code: 'not-found' })
+    await store.put('notes.txt', new Blob(['milk, eggs and bread']))
+    await expect(backend.open(copy, '')).rejects.toMatchObject({ code: 'not-found' })
+    await store.put('notes.txt', new Blob(['my thesis']))
+    expect(await text((await backend.open(copy, '')).read(3, 9))).toBe('thesis')
   })
 
   test('on other storage a copy is not read to be removed', async () => {
@@ -193,6 +249,7 @@ describe('a readable backend', () => {
     ['Docs/a (0123abcd).txt', 'Docs/a (0123abcd).txt', true],
     ['Docs/noext (0123abcd)', 'Docs/noext', true],
     ['/Mine/anywhere.txt', 'Docs/a.txt', true],
+    ['Docs/Invoice (20231105).pdf', 'Docs/Invoice.pdf', false],
     ['Docs/a (2).txt', 'Docs/a.txt', false],
     ['Docs/a (0123abcd).b.txt', 'Docs/a.b.txt', false],
     ['Docs/a (0123abcd)/b.txt', 'Docs/a/b.txt', false],
@@ -231,6 +288,14 @@ describe('paths', () => {
     ['noext', 'noext (t)'],
   ])('%s is tagged %s', ([path, expected]) => {
     expect(taggedPath(path!, 't')).toBe(expected)
+  })
+
+  // A name with a date in it is a person's own, not a copy that got a tag.
+  test('every content has a tag of its own, always the same, and never one that reads like a date', () => {
+    const tags = Array.from({ length: 200 }, (_, index) => tagOf(`c${index}`))
+    expect(new Set(tags).size).toBe(200)
+    for (const tag of tags) expect(tag).toMatch(/^[a-f][0-9a-f]{7}$/)
+    expect(tagOf('c0')).toBe(tags[0])
   })
 
   test('a segment with only control characters reads as underscores, an empty one as unnamed', () => {

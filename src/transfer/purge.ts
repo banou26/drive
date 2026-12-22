@@ -51,8 +51,7 @@ export const withdraw = async (
   { lasting = false, also = [] }: { lasting?: boolean, also?: readonly Draft[] } = {},
 ): Promise<number> => {
   const omit = (id: Id, v: boolean): Draft => ({ e: 'content', id, g: 'omit', k: backendId, v })
-  const unmarked = ids.filter(id => !library.view().contents.get(id)?.omitted?.includes(backendId))
-  await library.commit(unmarked.map(id => omit(id, true)))
+  await library.commit(ids.map(id => omit(id, true)))
   await library.sync()
   const view = library.view()
   const seen = library.status() === 'ready'
@@ -62,7 +61,7 @@ export const withdraw = async (
   await library.commit([
     ...kept.flatMap(content => content.replicas.filter(replica => replica.backendId === backendId).flatMap((replica): Draft[] =>
       [{ e: 'content', id: content.id, g: 'replica', k: backendId, v: null }, ...leaveCopy(content, replica)])),
-    ...unmarked.filter(id => !marked.has(id)).map(id => omit(id, false)),
+    ...ids.filter(id => !marked.has(id)).map(id => omit(id, false)),
     ...(kept.length > 0 ? also : []),
   ])
   if (!seen) throw platformError('unavailable', 'Storage cannot be reached.')

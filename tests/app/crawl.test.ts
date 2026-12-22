@@ -176,6 +176,25 @@ describe('crawl', () => {
     expect(pathsOf(w.storeOf(box))).toEqual(['a.txt'])
   })
 
+  test('a file deleted for good while its storage is listed does not come back as one that was found there', async () => {
+    const w = storageWorld()
+    const d = await w.device()
+    const nas = await d.storage.add(dav('Nas', false))
+    await d.addFile('f1', 'private.txt', 'one', [nas])
+    await w.storeOf(nas).store.put('found.txt', new Blob(['theirs']))
+    d.wraps.set(nas, backend => ({ ...backend, crawl: { ...backend.crawl!, list: async () => {
+      const found = await backend.crawl!.list()
+      await purge(d.parts, ['f1'])
+      await d.pass()
+      return found
+    } } }))
+    const crawl = createCrawl({ ...d.parts, files: d.platform.files, status: async () => 'ready', now: w.server.time })
+    await crawl.ensure()
+    expect(pathsOf(w.storeOf(nas))).toEqual(['found.txt'])
+    expect(crawl.view().byBackend.get(nas)?.entries.map(({ path }) => path)).toEqual(['found.txt'])
+    crawl.close()
+  })
+
   test('storage.remove drops persisted v2/crawl/ via onRemoved', async () => {
     const w = storageWorld()
     const d = await w.device()

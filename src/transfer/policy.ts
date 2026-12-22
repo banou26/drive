@@ -1,9 +1,8 @@
 import type { Backend, Place } from '../backends/port'
 import type { Draft } from '../domain/ops'
 import type { Content, FileNode, Id, LibraryView, Replica } from '../domain/types'
-import type { Library } from '../library/library'
 
-import { folded, placePath } from '../backends/place'
+import { folded, placePath, taggedPath, tagOf } from '../backends/place'
 import { isPack, packsInUse, packsOf } from '../domain/photos'
 import { isTrashed, pathOf } from '../domain/tree'
 import { FKN_BACKEND, isFile } from '../domain/types'
@@ -95,6 +94,18 @@ export const isLeaving = (content: Content): boolean => content.omitted?.include
 
 export const leave = (contentId: Id): Draft => ({ e: 'content', id: contentId, g: 'omit', k: LEAVING, v: true })
 
+type Spot = Pick<Replica, 'backendId' | 'locator'>
+
+const placeKey = ({ backendId, locator }: Spot) => `${backendId}\0${folded(locator)}`
+
+const goneFrom = (spot: Spot) => `gone-${tagOf(placeKey(spot))}`
+
+/** Whether the copy of a leaving content at this place is removed already, though the name is still taken. */
+export const isGone = (content: Content | undefined, spot: Spot): boolean => content?.omitted?.includes(goneFrom(spot)) ?? false
+
+export const markGone = ({ contentId, replica }: LeavingCopy, v: boolean): Draft =>
+  ({ e: 'content', id: contentId, g: 'omit', k: goneFrom(replica), v })
+
 /** A copy that no content names any more, as a leaving content of its own. */
 export const leaveCopy = ({ size, mime, key, sha256 }: Content, { backendId, ...replica }: Replica): Draft[] => {
   const id = crypto.randomUUID()
@@ -124,8 +135,6 @@ export const leavingCopies = (view: LibraryView): LeavingCopy[] =>
 
 const places = new WeakMap<LibraryView, Map<string, boolean>>()
 
-const placeKey = ({ backendId, locator }: Pick<Replica, 'backendId' | 'locator'>) => `${backendId}\0${folded(locator)}`
-
 /** Every place a content has a copy at, and whether one that stays does. */
 const placesOf = (view: LibraryView): ReadonlyMap<string, boolean> => {
   const cached = places.get(view)
@@ -140,20 +149,20 @@ const placesOf = (view: LibraryView): ReadonlyMap<string, boolean> => {
 }
 
 /** Whether any content has a copy at the very place of this one. */
-export const isNamed = (view: LibraryView, replica: Pick<Replica, 'backendId' | 'locator'>): boolean => placesOf(view).has(placeKey(replica))
+export const isNamed = (view: LibraryView, spot: Spot): boolean => placesOf(view).has(placeKey(spot))
 
 /** Whether one that stays does. */
 export const isTaken = (view: LibraryView, replica: Replica): boolean => placesOf(view).get(placeKey(replica)) ?? false
 
 /**
  * `place` for a new copy on `backendId`, its path taken while any content names it: one that is leaving may be gone from
- * there, and whoever still removes it could not tell the new copy from it. What this device has ended has to be stored
- * before, because until then the others still remove whatever lies there.
+ * there, and whoever still removes it could not tell the new copy from it. A tag whose name is taken is left out.
  */
-export const placeFor = async (library: Library, backendId: string, place: Place): Promise<Place> => {
-  if (library.view().backends.get(backendId)?.encrypted !== false) return place
-  await library.commit([])
-  return { ...place, taken: isNamed(library.view(), { backendId, locator: placePath(place.path) }) }
+export const placeFor = (view: LibraryView, backendId: string, { path, tag }: Place): Place => {
+  if (view.backends.get(backendId)?.encrypted !== false) return { path }
+  const plain = placePath(path)
+  const isTagFree = tag !== undefined && !isNamed(view, { backendId, locator: taggedPath(plain, tag) })
+  return { path, taken: isNamed(view, { backendId, locator: plain }), ...(isTagFree ? { tag } : {}) }
 }
 
 export const misplacedCopies = (view: LibraryView, backends: ReadonlyMap<string, Backend>): MisplacedCopy[] =>

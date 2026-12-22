@@ -1,3 +1,5 @@
+import { createSha256 } from '../crypto/sha256'
+
 /** A name every store accepts: control characters become `_`, NUL goes, and an empty, `.` or `..` name is `unnamed`. */
 export const sanitizeSegment = (segment: string): string => {
   const cleaned = Array.from(segment.replaceAll('\0', ''), char => {
@@ -16,8 +18,15 @@ export const placePath = (path: string): string => {
 /** A path as storage that ignores case takes it, like OneDrive and the disks of macOS and Windows. */
 export const folded = (path: string): string => path.normalize('NFC').toLowerCase()
 
-/** `path` without the 8 hex digits that `taggedPath` put in it. */
-export const untagged = (path: string): string => path.replace(/ \([0-9a-f]{8}\)(?=(\.[^./]+)?$)/, '')
+/** The tag that belongs to `id`. It starts with a letter, since digits alone could be a date that a person has put in a name. */
+export const tagOf = (id: string): string => {
+  const hash = createSha256()
+  hash.update(new TextEncoder().encode(id))
+  return `f${hash.digest().slice(0, 7)}`
+}
+
+/** `path` without the tag that `taggedPath` put in it, 8 hex digits of which one at least is a letter. */
+export const untagged = (path: string): string => path.replace(/ \((?=\d*[a-f])[0-9a-f]{8}\)(?=(\.[^./]+)?$)/, '')
 
 /** `path` with ` (<tag>)` before the extension of its last segment. */
 export const taggedPath = (path: string, tag: string): string => {

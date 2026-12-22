@@ -6,7 +6,7 @@ import type { Parts } from './purge'
 import { exposure } from '../domain/share-manifest'
 import { FKN_BACKEND, isFile } from '../domain/types'
 import { platformError } from '../platform/port'
-import { isTaken, targetsOf } from './policy'
+import { targetsOf } from './policy'
 import { withdraw } from './purge'
 import { drop, replicate } from './reconcile'
 
@@ -35,7 +35,7 @@ export const rekey = async (parts: Parts, contentId: Id, also: readonly Draft[] 
   const wanted = targetsOf(view).includes(FKN_BACKEND) && !content.omitted?.includes(FKN_BACKEND)
   if (!wanted && await withdraw(parts, FKN_BACKEND, [contentId], { also }) > 0) {
     // Not left to the next pass, which may be days away: until then the link would still open.
-    if (!isTaken(library.view(), old)) await backend.remove(old).catch(() => {})
+    await backend.remove(old).catch(() => {})
     return
   }
   const source = await backend.open(old, old.key ?? content.key)

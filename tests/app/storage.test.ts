@@ -149,6 +149,28 @@ describe('evacuate', () => {
     expect(await d.read('a.txt')).toBe('one')
   })
 
+  // It marks the copies first, and the tab can be closed before the rest.
+  test('asked for again after the tab was closed half way, it leaves no mark that keeps a file from being copied there later', async () => {
+    const { w, d: first } = await setup()
+    const nas = await first.storage.add(dav('Nas', false))
+    for (const id of ['f1', 'f2']) await first.addFile(id, `${id}.txt`, id, [FKN_BACKEND, nas])
+    const marked = Promise.withResolvers<void>()
+    const library: Library = { ...first.library, commit: drafts => first.library.commit(drafts).then(() => {
+      first.library.close()
+      marked.resolve()
+      return new Promise<never>(() => {})
+    }) }
+    void createStorage({ library, backends: first.backends }, { relay: first.platform.relay, handles: createMemoryLocalHandles() }).evacuate(nas)
+    await marked.promise
+    const d = await w.device()
+    expect(d.library.view().contents.get('c-f1')?.omitted).toEqual([nas])
+    expect(await d.storage.evacuate(nas)).toEqual({ removed: 2, kept: 0 })
+    await d.pass()
+    await d.storage.setMirror(nas, true)
+    await d.pass()
+    expect(['f1', 'f2'].map(id => replicaOn(d.library, `c-${id}`, nas)?.locator)).toEqual(['f1.txt', 'f2.txt'])
+  })
+
   test('commits at most 200 drops at once', async () => {
     const { d } = await setup()
     const other = await d.storage.add(dav('Other', true))

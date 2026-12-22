@@ -1,7 +1,7 @@
 import type { Readable } from '../crypto/dkc1'
 import type { BackendEntry, Replica } from '../domain/types'
 import type { PlatformErrorCode } from '../platform/port'
-import type { Backend } from './port'
+import type { Backend, Place } from './port'
 import type { RawError, RawStore } from './raw'
 
 import { readAll } from '../crypto/bytes'
@@ -9,7 +9,7 @@ import { decrypt, encrypt, newKey } from '../crypto/dkc1'
 import { createSha256 } from '../crypto/sha256'
 import { crawlLocatorOf } from '../domain/crawl'
 import { errorCode, platformError } from '../platform/port'
-import { folded, placePath, taggedPath, untagged } from './place'
+import { folded, placePath, tagOf, taggedPath, untagged } from './place'
 
 const OBJECTS = 'objects'
 
@@ -92,6 +92,12 @@ export const createExternalBackend = (entry: BackendEntry, raw: RawStore, option
     else if (entry.kind === 'local') throw platformError('not-found', 'This copy is not in the folder chosen here.')
   }
 
+  const openReadable = async ({ locator, storedSize }: Replica, signal?: AbortSignal) => {
+    // A folder on this device can be another one than that of the device which made the copy, with files of its own.
+    if (entry.kind === 'local' && await guard(raw.size(locator)) !== storedSize) throw platformError('not-found', 'This copy is not in the folder chosen here.')
+    return { size: storedSize, read: (start: number, end: number, readSignal?: AbortSignal) => guardStream(raw.read(locator, start, end, readSignal ?? signal)) }
+  }
+
   const toRawPath = (path: string) => crawlLocatorOf(entry, path)
   const crawl: NonNullable<Backend['crawl']> = {
     list: () => guard(raw.list(entry.kind === 'site' ? '/' : '')),
@@ -111,9 +117,7 @@ export const createExternalBackend = (entry: BackendEntry, raw: RawStore, option
         return { replica: stored(locator, sealed.size, true), key }
       },
       open: async (replica, key, signal) => {
-        if (!replica.encrypted) {
-          return { size: replica.storedSize, read: (start, end, readSignal) => guardStream(raw.read(replica.locator, start, end, readSignal ?? signal)) }
-        }
+        if (!replica.encrypted) return openReadable(replica, signal)
         const plain = await guard(decrypt(rawReadable(raw, replica.locator, 0, replica.storedSize, signal), key, { signal }))
         return { size: plain.size, read: (start, end) => guardStream(plain.slice(start, end).stream()) }
       },
@@ -126,8 +130,17 @@ export const createExternalBackend = (entry: BackendEntry, raw: RawStore, option
     }
   }
 
-  // Another tag for every copy, because only its path and size tell one from another.
-  const beside = (path: string) => taggedPath(path, randomName().slice(0, 8))
+  const beside = (path: string, tag = tagOf(randomName())) => taggedPath(path, tag)
+
+  // The storage does not show a file before it is written, and most take a second one of that name for a newer version.
+  const writing = new Set<string>()
+  /** Runs `store` with whether the name is free, which it is for no other copy until that is over. */
+  const claiming = async <T>(place: Place, plain: string, store: (isFree: boolean) => Promise<T>): Promise<T> => {
+    const name = folded(plain)
+    if (place.taken || writing.has(name)) return store(false)
+    writing.add(name)
+    return store(true).finally(() => writing.delete(name))
+  }
 
   return {
     id: entry.id,
@@ -135,17 +148,18 @@ export const createExternalBackend = (entry: BackendEntry, raw: RawStore, option
       if (!place) throw platformError('invalid', 'A readable copy needs the place it belongs at.')
       const plain = placePath(place.path)
       const write = (path: string, createOnly: boolean) => raw.put(path, data, { createOnly, signal, onProgress })
-      // A stream can be sent once, so it is not sent to a taken path first.
-      let locator = !place.taken && (data instanceof Blob || (await guard(raw.size(plain))) === null) ? plain : beside(plain)
-      await guard(write(locator, locator === plain).catch((error: unknown) => {
-        if ((error as RawError).code !== 'exists' || !(data instanceof Blob)) throw error
-        locator = beside(plain)
-        return write(locator, false)
-      }))
-      return { replica: stored(locator, data.size, false), key }
+      return claiming(place, plain, async isFree => {
+        // A stream can be sent once, so it is not sent to a taken path first.
+        let locator = isFree && (data instanceof Blob || (await guard(raw.size(plain))) === null) ? plain : beside(plain, place.tag)
+        await guard(write(locator, locator === plain).catch((error: unknown) => {
+          if ((error as RawError).code !== 'exists' || !(data instanceof Blob)) throw error
+          locator = beside(plain, place.tag)
+          return write(locator, false)
+        }))
+        return { replica: stored(locator, data.size, false), key }
+      })
     },
-    open: async replica =>
-      ({ size: replica.storedSize, read: (start, end, signal) => guardStream(raw.read(replica.locator, start, end, signal)) }),
+    open: (replica, _key, signal) => openReadable(replica, signal),
     remove,
     list: async () => [],
     inPlace: (replica, place) => {
@@ -156,14 +170,16 @@ export const createExternalBackend = (entry: BackendEntry, raw: RawStore, option
     move: async (replica, place, sha256) => {
       if (!await isThere(replica, sha256)) throw platformError('not-found', 'Another file has taken the place of this copy.')
       const plain = placePath(place.path)
-      const taken = place.taken || await guard(raw.copy(replica.locator, plain, { createOnly: true }).then(() => false, (error: unknown) => {
-        if ((error as RawError).code !== 'exists') throw error
-        return true
-      }))
-      if (!taken) return { ...replica, locator: plain }
-      const locator = beside(plain)
-      await guard(raw.copy(replica.locator, locator))
-      return { ...replica, locator }
+      return claiming(place, plain, async isFree => {
+        const isCopied = isFree && await guard(raw.copy(replica.locator, plain, { createOnly: true }).then(() => true, (error: unknown) => {
+          if ((error as RawError).code !== 'exists') throw error
+          return false
+        }))
+        if (isCopied) return { ...replica, locator: plain }
+        const locator = beside(plain, place.tag)
+        await guard(raw.copy(replica.locator, locator))
+        return { ...replica, locator }
+      })
     },
     crawl,
   }
