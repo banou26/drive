@@ -225,6 +225,17 @@ group('other pictures', () => {
     expect(count(await cleaned(file), be32(SECONDS))).toBe(0)
   })
 
+  test('a HEIC that says its Exif is larger than any camera makes cannot be told', async () => {
+    const length = 65 * 1_048_576
+    const type = box('ftyp', ascii('heic'), zeros(4))
+    const meta = (at: number) => box('meta', zeros(4),
+      box('iinf', zeros(4), be16(1), box('infe', [2, 0, 0, 0], be16(1), zeros(2), ascii('Exif'), [0])),
+      box('iloc', zeros(4), [0x44, 0], be16(1), be16(1), be16(0), be16(1), be32(at), be32(length)))
+    const start = type.length + meta(0).length + 8
+    const head = [...type, ...meta(start), ...be32(length + 8), ...ascii('mdat')]
+    expect(await placePatches(padded(head, start + length), start + length)).toBe(null)
+  })
+
   test('a HEIC that goes by a name of its own', async () => {
     const file = inside(1, [...be32(0), ...camera(false)], { brand: 'miaf' })
     expect(count(await cleaned(file), be32(SECONDS))).toBe(0)
@@ -590,6 +601,29 @@ group('any file', () => {
     const start = performance.now()
     expect(await placePatches(readAt(bytes), bytes.length)).toBe(null)
     expect(performance.now() - start).toBeLessThan(4_000)
+  })
+
+  test('with more XMP than is looked at cannot be told, rather than keep a place behind that', async () => {
+    const length = 65 * 1_048_576
+    const file = padded([...ascii('RIFF'), ...le32(length + 12), ...ascii('WEBPXMP '), ...le32(length)], length + 20)
+    expect(await placePatches(file, length + 20)).toBe(null)
+  })
+
+  // Of each part only the first 8 bytes are asked for, but the request for them brings more.
+  test('whose parts lie far apart is given up before most of it was fetched', async () => {
+    const step = 300_000
+    const size = 12 + 2_000 * step
+    const part = [...ascii('JUNK'), ...le32(step - 8)]
+    let fetched = 0
+    const read = (offset: number, length: number) => {
+      const bytes = new Uint8Array(Math.max(0, Math.min(length, size - offset)))
+      fetched += bytes.length
+      if (offset === 0) bytes.set([...ascii('RIFF'), ...le32(size - 8), ...ascii('WEBP'), ...part])
+      else if ((offset - 12) % step === 0) bytes.set(part.slice(0, bytes.length))
+      return Promise.resolve(bytes)
+    }
+    expect(await placePatches(read, size)).toBe(null)
+    expect(fetched).toBeLessThan(300 * 1_048_576)
   })
 
   test('that names one large part many times takes little memory', async () => {

@@ -244,6 +244,19 @@ describe('a link to a folder or an album', () => {
     const before = objects()
     wrapped(d, () => ({ open: () => Promise.reject(platformError('unavailable', 'Down')) }))
     await expect(createShare(parts, { kind: 'folder', target: 'top' })).rejects.toMatchObject({ code: 'unavailable' })
+    // A WebP that says it has 80 MiB of XMP, more than is looked at.
+    const head = Buffer.from('RIFF\0\0\0\0WEBPXMP \0\0\0\x05', 'latin1')
+    wrapped(d, () => ({
+      open: async () => ({
+        size: 20 + 80 * 1_048_576,
+        read: (start, end) => {
+          const bytes = new Uint8Array(end - start)
+          if (start === 0) bytes.set(head)
+          return new Response(bytes).body!
+        },
+      }),
+    }))
+    await expect(shareFile(parts, 'q')).rejects.toThrow('The place could not be removed from "q.heic".')
     d.wraps.clear()
     await d.library.commit([{ e: 'content', id: 'c-q', g: 'media', v: { ...MEDIA, place: [1, 2] } }])
     await expect(createShare(parts, { kind: 'folder', target: 'top' })).rejects.toThrow('The place could not be removed from "q.heic".')

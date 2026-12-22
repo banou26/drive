@@ -216,9 +216,11 @@ describe('the app', () => {
       await making
       await vi.waitFor(() => expect(session.busy()).toBe(false))
     }
+    const release = device.hold('objects.put')
     session.uploads.add([{ file: new File(['x'], 'x.txt'), path: [] }], null)
-    await vi.waitFor(() => expect(session.uploads.busy()).toBe(true))
+    await vi.waitFor(() => expect([session.uploads.busy(), session.library.pending()]).toEqual([true, false]))
     expect(session.busy()).toBe(true)
+    release()
     app.close()
   })
 
