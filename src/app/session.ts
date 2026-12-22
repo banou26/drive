@@ -31,7 +31,7 @@ import { collect } from '../transfer/collect'
 import { createShare, endShare, resumeEnding } from '../transfer/collection-share'
 import { downloadFile, downloadSelection } from '../transfer/download'
 import { createPackReader, createPackWriter } from '../transfer/packs'
-import { purge, sweepTrash } from '../transfer/purge'
+import { purgeTrash, sweepTrash } from '../transfer/purge'
 import { createReconciler } from '../transfer/reconcile'
 import { prepareShare, stopSharing } from '../transfer/reshare'
 import { createUploads } from '../transfer/uploads'
@@ -213,7 +213,7 @@ export const createSession = (options: SessionOptions): Session => {
     now,
   })
   const parts: DownloadParts = { library, backends, save: options.save, health }
-  const reconciler = createReconciler({ parts, locks: options.locks, now, health })
+  const reconciler = createReconciler({ parts, locks: options.locks, now, health, refreshQuota: refresh })
   const storage = createStorage(parts, {
     relay: platform.relay,
     handles,
@@ -276,7 +276,7 @@ export const createSession = (options: SessionOptions): Session => {
       const content = node && isFile(node) ? view.contents.get(node.contentId) : undefined
       return content ? openContent(backends(), content, undefined, health) : Promise.reject(platformError('not-found', 'This file is gone.'))
     },
-    purge: ids => purge(parts, ids),
+    purge: ids => purgeTrash(parts, ids),
     share: id => prepareShare(parts, id, health).then(() => actions.share(id)),
     stopSharing: id => stopSharing(parts, id),
     shares: {
@@ -285,7 +285,7 @@ export const createSession = (options: SessionOptions): Session => {
       url: share => shareUrl(options.origin, share.manifest.locator, share.manifest.key, share.name, share.kind),
       social: platform.social.share,
     },
-    emptyTrash: () => purge(parts, trashRoots(library.view()).map(node => node.id)),
+    emptyTrash: () => purgeTrash(parts, trashRoots(library.view()).map(node => node.id)),
     close: () => {
       clearTimeout(collecting)
       stop()

@@ -111,6 +111,7 @@ describe('evacuate', () => {
     expect(replicaOn(d.library, 'c-f1', FKN_BACKEND)).toBeUndefined()
     expect(replicaOn(d.library, 'c-f2', FKN_BACKEND)).toBeDefined()
     expect(replicaOn(d.library, 'c-f3', FKN_BACKEND)).toBeDefined()
+    await d.pass()
     expect(w.server.objectUrls(ACCOUNT)).not.toContain(dropped)
     expect(w.server.objectUrls(ACCOUNT)).toHaveLength(2)
     expect(await d.read('a.txt')).toBe('both')
@@ -127,13 +128,13 @@ describe('evacuate', () => {
     await d.library.commit(drafts)
     const sizes: number[] = []
     const library: Library = { ...d.library, commit: batch => {
-      sizes.push(batch.length)
+      sizes.push(batch.filter(draft => draft.g === 'replica' && draft.v === null).length)
       return d.library.commit(batch)
     } }
     const storage = createStorage({ library, backends: d.backends }, { relay: d.platform.relay, handles: createMemoryLocalHandles() })
     expect(await storage.evacuate(other)).toEqual({ removed: 201, kept: 0 })
     expect(sizes).toEqual([200, 1])
-    expect([...d.library.view().contents.values()].every(content => content.replicas.length === 1)).toBe(true)
+    expect(drafts.every(({ id }) => d.library.view().contents.get(id)?.replicas.length === 1)).toBe(true)
   })
 })
 

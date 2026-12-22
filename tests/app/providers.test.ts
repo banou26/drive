@@ -163,8 +163,8 @@ describe('providers', () => {
     expect(removed).toEqual([])
   })
 
-  test('keeps replica removed and omit committed if best-effort remote delete rejects after commit', async () => {
-    const { d, providers, removed } = await setup()
+  test('a copy switched off while its storage is out stays switched off, and goes once the storage is back', async () => {
+    const { w, d, providers } = await setup()
     const box = await d.storage.add(dav('Box', true))
     await d.addFile('f1', 'err.txt', 'stay', [FKN_BACKEND, box])
     d.wraps.set(box, (backend: Backend) => ({
@@ -176,7 +176,11 @@ describe('providers', () => {
     expect(replicaOn(d.library, 'c-f1', box)).toBeUndefined()
     expect(d.library.view().contents.get('c-f1')?.omitted).toEqual([box])
     expect(missingCopies(d.library.view())).toEqual([])
-    expect(removed).toEqual([])
+    expect(pathsOf(w.storeOf(box))).toHaveLength(1)
+    d.wraps.delete(box)
+    await d.pass()
+    expect(pathsOf(w.storeOf(box))).toEqual([])
+    expect(await d.read('err.txt')).toBe('stay')
   })
 
   test('view publishes in-flight set and adopt updates, keeps snapshot reference stable, and clears on rejection', async () => {

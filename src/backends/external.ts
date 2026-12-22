@@ -76,7 +76,10 @@ export const createExternalBackend = (entry: BackendEntry, raw: RawStore, option
   const remove = async ({ locator, storedSize, encrypted }: Replica) => {
     if (encrypted) return guard(raw.remove(locator))
     if (raw.removeFile) return guard(raw.removeFile(locator, storedSize, !locator.startsWith('/')))
-    if (await guard(raw.size(locator)) === storedSize) await guard(raw.remove(locator))
+    const size = await guard(raw.size(locator))
+    // The disk may be out, or this folder another one than that of the device which has the copy.
+    if (size === null && entry.kind === 'local') throw platformError('not-found', 'This copy is not in the folder chosen here.')
+    if (size === storedSize) await guard(raw.remove(locator))
   }
 
   const toRawPath = (path: string) => crawlLocatorOf(entry, path)
@@ -143,6 +146,7 @@ export const createExternalBackend = (entry: BackendEntry, raw: RawStore, option
       return replica.locator === plain || replica.locator === tagged
     },
     move: async (replica, place) => {
+      if (await guard(raw.size(replica.locator)) !== replica.storedSize) throw platformError('not-found', 'Another file has taken the place of this copy.')
       const { plain, tagged } = paths(place)
       const taken = await guard(raw.copy(replica.locator, plain, { createOnly: true }).then(() => false, (error: unknown) => {
         if ((error as RawError).code !== 'exists') throw error

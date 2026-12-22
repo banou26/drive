@@ -8,6 +8,9 @@ export const MAX_BUFFERED = 256 * 1_048_576
 
 export type Data = Blob | { size: number, stream: ReadableStream<Uint8Array> }
 
+/** The signal of a request that is answered at once or not at all: a browser itself would wait for ever. */
+export const brief = () => AbortSignal.timeout(60_000)
+
 /** A browser fetch. A `TypeError` is the browser refusing the request (CORS, or no route), so it rejects `blocked`. */
 export const send = async (url: string, init: RequestInit): Promise<Response> => {
   try {

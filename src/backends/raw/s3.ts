@@ -5,7 +5,7 @@ import type { Data } from './http'
 
 import { rawError } from '../raw'
 import { createRelayRead } from '../relay-read'
-import { collect, drain, emptyStream, failure, lazyStream, partsOf, rangeOf, send } from './http'
+import { brief, collect, drain, emptyStream, failure, lazyStream, partsOf, rangeOf, send } from './http'
 import { probe } from './probe'
 import { EMPTY_SHA256, encodeKey, presignGet, sha256Hex, signRequest } from './sigv4'
 import { escapeXml, xmlAll, xmlText } from './xml'
@@ -64,7 +64,7 @@ export const createS3Store = (config: S3Config & { encrypted: boolean }, options
   }
 
   const size = async (path: string) => {
-    const response = await call('HEAD', keyOf(path))
+    const response = await call('HEAD', keyOf(path), { signal: brief() })
     drain(response)
     if (response.status === 404) return null
     if (!response.ok) throw failure(response, 'HEAD')
@@ -181,7 +181,7 @@ export const createS3Store = (config: S3Config & { encrypted: boolean }, options
     },
     size,
     remove: async path => {
-      const response = await call('DELETE', keyOf(path))
+      const response = await call('DELETE', keyOf(path), { signal: brief() })
       drain(response)
       if (!response.ok && response.status !== 404) throw failure(response, 'DELETE')
     },

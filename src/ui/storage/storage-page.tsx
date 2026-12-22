@@ -146,10 +146,7 @@ const StoragePage = () => {
           title="Empty trash"
           sentence="Everything in the trash will be deleted for good."
           confirm="Empty trash"
-          onConfirm={async () => {
-            await session.emptyTrash()
-            await session.quota.refresh().catch(() => {})
-          }}
+          onConfirm={session.emptyTrash}
           onClose={() => setConfirm(false)}
         />
       ) : null}

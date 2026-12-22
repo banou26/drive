@@ -11,7 +11,7 @@ import { createFactFinder } from './facts'
 import { transition } from './job'
 import { takeOver } from './journal'
 import { creation, linking, mayRepeat, placeOfJob, planAdd, repeatOf } from './plan'
-import { targetsOf } from './policy'
+import { isLeaving, targetsOf } from './policy'
 
 export type { Pause, Picked, Presence, Uploads, UploadsOptions, UploadsView } from './upload-types'
 
@@ -131,8 +131,15 @@ export const createUploads = (options: UploadsOptions): Uploads => {
     setPause(code as Exclude<Pause, null>)
   }
 
-  const link = async (job: UploadJob, contentId: Id, duplicate: boolean) => {
-    if (!duplicate) await library.commit(linking(job, library.view(), contentId)).catch(() => {})
+  /** Makes the job's file over a content already stored, or calls `store` when that one is on its way out. */
+  const link = async (job: UploadJob, contentId: Id, duplicate: boolean, store: () => void) => {
+    if (!duplicate) {
+      await library.commit(linking(job, library.view(), contentId)).catch(() => {})
+      // Whoever removes it looks for files that use it after marking it, so one of the two always sees the other.
+      await library.sync()
+      const content = library.view().contents.get(contentId)
+      if (!closed && (library.status() !== 'ready' || !content || isLeaving(content))) return store()
+    }
     flights.delete(job.id)
     facts.forget(job.id)
     if (!closed) apply(job.id, { type: 'linked', duplicate })
@@ -169,13 +176,14 @@ export const createUploads = (options: UploadsOptions): Uploads => {
     apply(job.id, { type: 'start' })
     const known = facts.of(job, source)
     if (!mayRepeat(library.view(), job.size)) return put(job, source, backend, abort)
-    void known.then(({ sha256 }) => {
+    void known.then(async ({ sha256 }) => {
+      if (sha256 && repeatOf(library.view(), job, sha256)) await library.sync()
       if (abort.signal.aborted || closed) {
         flights.delete(job.id)
         return pump()
       }
       const repeat = sha256 ? repeatOf(library.view(), job, sha256) : null
-      if (repeat) void link(job, repeat.contentId, repeat.duplicate)
+      if (repeat) void link(job, repeat.contentId, repeat.duplicate, () => put(job, source, backend, abort))
       else put(job, source, backend, abort)
     })
   }

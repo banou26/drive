@@ -48,10 +48,9 @@ const TrashPage = () => {
     session.actions.restore(chosen.map(row => row.node.id)).catch((error: unknown) => setNotice(messageOf(error)))
   }
 
-  const purge = async (ids: readonly Id[] | 'all') => {
+  const purge = (ids: readonly Id[] | 'all') => {
     dispatch({ type: 'clear' })
-    await (ids === 'all' ? session.emptyTrash() : session.purge(ids))
-    await session.quota.refresh().catch(() => {})
+    return ids === 'all' ? session.emptyTrash() : session.purge(ids)
   }
 
   return (

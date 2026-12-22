@@ -79,6 +79,7 @@ describe('two files on one content, both shared', () => {
     expect(await d.storage.evacuate(FKN_BACKEND)).toEqual({ removed: 0, kept: 1 })
     await d.library.commit([{ e: 'file', id: 'a', g: 'share', v: null }])
     expect(await d.storage.evacuate(FKN_BACKEND)).toEqual({ removed: 1, kept: 0 })
+    await d.pass()
     expect(w.server.objectUrls(ACCOUNT)).toEqual([])
   })
 })

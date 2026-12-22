@@ -145,7 +145,11 @@ const PrivacyPage = () => {
           its files again under a new key.
         </p>
         <h2>Deleting</h2>
-        <p>Files in the trash are deleted for good after 30 days. Deleting a file for good removes its encrypted bytes.</p>
+        <p>
+          Files in the trash are deleted for good after 30 days. Deleting a file for good removes its bytes. A copy on a
+          storage that Drive cannot reach at that moment is removed the next time it can. The small pictures of photos and
+          videos are stored in groups, and that of a deleted file is removed once every file of its group is deleted.
+        </p>
         <h2>Contact</h2>
         <p>
           <a href="mailto:admin@fkn.app">admin@fkn.app</a>

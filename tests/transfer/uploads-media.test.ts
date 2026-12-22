@@ -1,5 +1,7 @@
 // An upload learns its file's hash and media on the way in: the same bytes are never stored twice, and a photo gets its picture.
+import type { FileNode } from '../../src/domain/types'
 import type { MediaTools } from '../../src/media/tools'
+import type { Platform } from '../../src/platform/port'
 import type { PackWriter } from '../../src/transfer/packs'
 
 import { createHash } from 'node:crypto'
@@ -9,8 +11,10 @@ import { describe, expect, test } from 'vite-plus/test'
 
 import { createFknBackend } from '../../src/backends/fkn'
 import { FKN_BACKEND, isFile } from '../../src/domain/types'
+import { platformError } from '../../src/platform/port'
 import { createMemoryJobStore } from '../../src/transfer/journal'
 import { createPackReader, createPackWriter } from '../../src/transfer/packs'
+import { purge } from '../../src/transfer/purge'
 import { createVideoThumbs } from '../../src/transfer/video-thumbs'
 import { ACCOUNT, folder, gate, world } from '../library/helpers'
 import { png } from '../media/bytes'
@@ -159,6 +163,65 @@ describe('the same bytes again', () => {
     expect(setup.put.calls()).toBe(1)
     expect(setup.library.view().contents.size).toBe(2)
     expect(uploads.view().jobs[0]?.duplicate).toBeUndefined()
+  })
+
+  describe('while another device deletes them for good', () => {
+    const setups = async (files?: (files: Platform['files']) => Platform['files']) => {
+      const first = await rig()
+      const uploads = first.start()
+      await uploads.add(picked([text('a.txt', 'same bytes')]), null)
+      await done(uploads)
+      const second = await rig({ shared: first, tabId: 'tab-b', files })
+      const { id, contentId } = named(first.library, 'a.txt')[0] as FileNode
+      return { second, contentId, purging: () => purge({ library: first.library, backends: () => first.backends }, [id]), first }
+    }
+
+    const again = async (second: Awaited<ReturnType<typeof rig>>) => {
+      const uploads = second.start()
+      await uploads.add(picked([text('b.txt', 'same bytes')]), null)
+      await done(uploads)
+      return second.library.view().contents.get((named(second.library, 'b.txt')[0] as FileNode).contentId)
+    }
+
+    test.for([['is removing its copies', false], ['has removed them', true]] as const)('one that %s: stored again', async ([, gone]) => {
+      const { first, second, contentId, purging } = await setups()
+      await purging()
+      if (gone) await first.library.commit([{ e: 'content', id: contentId, g: 'dead', v: true }])
+      expect(second.library.view().contents.has(contentId)).toBe(true)
+      const content = await again(second)
+      expect(content?.replicas).toHaveLength(1)
+      expect(content?.id).not.toBe(contentId)
+      expect(second.put.calls()).toBe(1)
+    })
+
+    test('and began just as the file was made over them: stored again', async () => {
+      let begin: (() => Promise<void>) | null = null
+      const { second, contentId, purging } = await setups(files => ({ ...files, write: async (path, data) => {
+        const deleting = path.startsWith('v2/log/') && begin
+        begin = null
+        if (deleting) await deleting()
+        return files.write(path, data)
+      } }))
+      begin = purging
+      const content = await again(second)
+      expect(content?.replicas).toHaveLength(1)
+      expect(content?.id).not.toBe(contentId)
+    })
+
+    test('and it cannot be told whether it does: stored again', async () => {
+      let lost = false
+      const { second, contentId } = await setups(files => ({
+        ...files,
+        write: async (path, data) => {
+          await files.write(path, data)
+          lost = true
+        },
+        list: () => (lost ? Promise.reject(platformError('unavailable', 'offline')) : files.list()),
+      }))
+      const content = await again(second)
+      expect(content?.id).not.toBe(contentId)
+      expect(second.put.calls()).toBe(1)
+    })
   })
 
   test('a file of a size no content has starts storing before its hash is known', async () => {

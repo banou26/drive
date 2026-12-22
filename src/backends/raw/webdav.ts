@@ -2,7 +2,7 @@ import type { WebDavAuth, WebDavConfig } from '../../domain/types'
 import type { RawEntry, RawStore } from '../raw'
 
 import { rawError } from '../raw'
-import { collect, drain, emptyStream, failure, lazyStream, MAX_BUFFERED, rangeOf, send } from './http'
+import { brief, collect, drain, emptyStream, failure, lazyStream, MAX_BUFFERED, rangeOf, send } from './http'
 import { probe } from './probe'
 import { xmlAll, xmlText } from './xml'
 
@@ -40,8 +40,8 @@ export const createWebDavStore = (config: WebDavConfig): RawStore => {
     }
   }
 
-  const propfind = async (url: string, depth: string) => {
-    const response = await call('PROPFIND', url, { headers: { depth, 'content-type': 'application/xml' }, body: PROPS })
+  const propfind = async (url: string, depth: string, signal?: AbortSignal) => {
+    const response = await call('PROPFIND', url, { headers: { depth, 'content-type': 'application/xml' }, body: PROPS, signal })
     if (response.status !== 207) throw failure(response, 'PROPFIND')
     return xmlAll(await response.text(), 'response').map(item => ({
       path: decodePath(new URL(xmlText(item, 'href') ?? '', config.url).pathname).slice(base.length).replace(/\/$/, ''),
@@ -53,7 +53,7 @@ export const createWebDavStore = (config: WebDavConfig): RawStore => {
 
   // HEAD is no use here: a host that compresses its answers gives the compressed length.
   const size = async (path: string) => {
-    const found = await propfind(urlOf(path), '0').catch((error: unknown) => {
+    const found = await propfind(urlOf(path), '0', brief()).catch((error: unknown) => {
       if ((error as { code?: unknown }).code === 'not-found') return []
       throw error
     })
@@ -101,7 +101,7 @@ export const createWebDavStore = (config: WebDavConfig): RawStore => {
     },
     size,
     remove: async path => {
-      const response = await call('DELETE', urlOf(path))
+      const response = await call('DELETE', urlOf(path), { signal: brief() })
       drain(response)
       if (!response.ok && response.status !== 404) throw failure(response, 'DELETE')
     },

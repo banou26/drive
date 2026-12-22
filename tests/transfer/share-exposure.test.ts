@@ -135,6 +135,7 @@ describe('keeping a link alive', () => {
     expect(fknOf(d, 'c-c')).toBeUndefined()
     expect(fknOf(d, 'c-a')).toBeDefined()
     await endShare(d.parts, id)
+    await d.pass()
     expect(w.server.objectUrls(ACCOUNT)).toEqual([])
     expect(await d.read('a.txt')).toBe('aaa')
   })

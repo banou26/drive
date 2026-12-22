@@ -7,7 +7,7 @@ import { exposure } from '../domain/share-manifest'
 import { FKN_BACKEND, isFile } from '../domain/types'
 import { platformError } from '../platform/port'
 import { targetsOf } from './policy'
-import { replicate } from './reconcile'
+import { drop, replicate } from './reconcile'
 
 /** Makes the FKN copy a share link reaches when the file's content has none. Nothing for a folder or a missing file. */
 export const prepareShare = async (parts: Parts, fileId: Id, health?: Health): Promise<void> => {
@@ -32,13 +32,13 @@ export const rekey = async ({ library, backends }: Parts, contentId: Id, also: r
   if (!content || !backend || !old) throw platformError('not-found', 'This file has no shared copy.')
   if ((!targetsOf(view).includes(FKN_BACKEND) || content.omitted?.includes(FKN_BACKEND)) && content.replicas.some(replica => replica.backendId !== FKN_BACKEND)) {
     await library.commit([{ e: 'content', id: content.id, g: 'replica', k: FKN_BACKEND, v: null }, ...also])
-    await backend.remove(old).catch(() => {})
+    await drop(library, backend, content, old)
     return
   }
   const source = await backend.open(old, old.key ?? content.key)
   const { replica: { backendId, ...replica }, key } = await backend.put({ size: source.size, stream: source.read(0, source.size) })
   await library.commit([{ e: 'content', id: content.id, g: 'replica', k: backendId, v: { ...replica, key } }, ...also])
-  await backend.remove(old).catch(() => {})
+  await drop(library, backend, content, old)
 }
 
 /**

@@ -7,7 +7,7 @@ import { crawledFileId, normalizeCrawlPath } from '../domain/crawl'
 import { exposure } from '../domain/share-manifest'
 import { isTrashed } from '../domain/tree'
 import { FKN_BACKEND, isFile } from '../domain/types'
-import { replicate } from '../transfer/reconcile'
+import { drop, replicate } from '../transfer/reconcile'
 
 /** One in-flight replica add, remove, or adopt operation for a file or crawled item. */
 export type ProviderUpdate = {
@@ -135,8 +135,8 @@ export const createProviders = (deps: Deps): ProviderCommands => {
           { e: 'content', id: content.id, g: 'omit', k: backendId, v: true },
           { e: 'content', id: content.id, g: 'replica', k: backendId, v: null },
         ])
-        const removedRemote = await backend.remove(replica).then(() => true, () => false)
-        if (removedRemote) deps.onRemoved?.(backendId, replica.locator)
+        await drop(library, backend, content, replica)
+        deps.onRemoved?.(backendId, replica.locator)
         if (backendId === FKN_BACKEND) deps.refreshQuota?.()
       }).finally(() => remove(entry))
     },

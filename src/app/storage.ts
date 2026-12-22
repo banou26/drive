@@ -3,6 +3,7 @@ import type { TestResult } from '../backends/raw'
 import type { SiteDeps } from '../backends/registry'
 import type { SiteProvider } from '../backends/site/agent'
 import type { SiteSession } from '../backends/site/session'
+import type { Draft } from '../domain/ops'
 import type { BackendConfig, BackendEntry, Content, Id, Replica } from '../domain/types'
 import type { Platform, SignInOutcome } from '../platform/port'
 import type { Parts } from '../transfer/purge'
@@ -13,9 +14,8 @@ import { FKN_BACKEND } from '../domain/types'
 import { createMemoryLocalHandles } from '../backends/local-handles'
 import { servedProvider, testBackend } from '../backends/registry'
 import { PROVIDERS } from '../backends/site/providers'
-import { pool } from '../library/sync'
 import { isPack } from '../domain/photos'
-import { liveContents, targetsOf } from '../transfer/policy'
+import { leaveCopy, leavingContents, liveContents, targetsOf } from '../transfer/policy'
 
 export type { TestResult }
 
@@ -42,7 +42,7 @@ export type StorageCommands = {
    */
   remove: (id: Id) => Promise<void>
   /**
-   * Drops every copy on `id` that has a copy on another existing storage, in commits of at most 200, then removes them.
+   * Drops every copy on `id` that has a copy on another existing storage. The reconciler removes them.
    * A sole copy is kept, and so is an FKN copy a live link names. Refused for a target of the current settings.
    */
   evacuate: (id: string) => Promise<{ removed: number, kept: number }>
@@ -70,7 +70,6 @@ export type StorageCommands = {
 }
 
 const BATCH = 200
-const REMOVERS = 5
 
 const refuse = (message: string, extra: object = {}) => Promise.reject(Object.assign(new Error(message), extra))
 
@@ -143,20 +142,18 @@ export const createStorage = (parts: Parts, deps: {
       const linked = exposure(view)
       const dropped: Array<{ content: Content, replica: Replica }> = []
       let kept = 0
+      const leaving = leavingContents(view)
       for (const content of view.contents.values()) {
         const replica = content.replicas.find(each => each.backendId === id)
-        if (!replica) continue
+        if (!replica || leaving.has(content.id)) continue
         const elsewhere = content.replicas.some(each => each.backendId !== id && exists(each.backendId))
         if (!elsewhere || (id === FKN_BACKEND && linked.has(content.id))) kept++
         else dropped.push({ content, replica })
       }
       for (let at = 0; at < dropped.length; at += BATCH) {
-        await library.commit(dropped.slice(at, at + BATCH).map(({ content }) => ({ e: 'content', id: content.id, g: 'replica', k: id, v: null })))
+        await library.commit(dropped.slice(at, at + BATCH).flatMap(({ content, replica }): Draft[] =>
+          [{ e: 'content', id: content.id, g: 'replica', k: id, v: null }, ...leaveCopy(content, replica)]))
       }
-      const backend = parts.backends().get(id)
-      await pool(dropped, REMOVERS, async ({ replica }) => {
-        await backend?.remove(replica).catch(() => {})
-      })
       return { removed: dropped.length, kept }
     },
     test: async (entry, folder) => {

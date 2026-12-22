@@ -6,6 +6,7 @@ import type { UploadJob } from './job'
 import { isPack } from '../domain/photos'
 import { childrenOf, isTrashed, pathOf } from '../domain/tree'
 import { FKN_BACKEND, isFile } from '../domain/types'
+import { leavingContents } from './policy'
 
 /** A file the person picked or dropped. `path` names the folders under the target that hold it, outermost first. */
 export type Picked = { file: File, handle?: FileSystemFileHandle, path: string[] }
@@ -119,8 +120,9 @@ export const mayRepeat = (view: LibraryView, size: number): boolean =>
 export const repeatOf = (view: LibraryView, job: UploadJob, sha256: string): { contentId: Id, duplicate: boolean } | null => {
   // A copy in a folder on one device cannot be read from another, so it alone does not stand in for an upload.
   const reachable = (replica: Replica) => replica.backendId === FKN_BACKEND || view.backends.get(replica.backendId)?.kind !== 'local'
+  const going = leavingContents(view)
   const same = [...view.contents.values()]
-    .filter(content => !isPack(content) && content.size === job.size && content.sha256 === sha256 && content.replicas.some(reachable))
+    .filter(content => !isPack(content) && content.size === job.size && content.sha256 === sha256 && !going.has(content.id) && content.replicas.some(reachable))
     .map(content => content.id)
     .sort()
   if (same.length === 0) return null

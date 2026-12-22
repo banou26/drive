@@ -1,12 +1,13 @@
-// Removing bytes cannot be undone, so they go only after the deletion is stored, and only bytes nothing else uses.
+// Removing bytes cannot be undone, so a purge only says which are to go, and only of bytes nothing else uses.
 import type { Draft } from '../../src/domain/ops'
 
 import { describe, expect, test } from 'vite-plus/test'
 
 import { createFknBackend } from '../../src/backends/fkn'
 import { FKN_BACKEND, TRASH_RETENTION_MS } from '../../src/domain/types'
+import { leavingContents } from '../../src/transfer/policy'
 import { purge, sweepTrash } from '../../src/transfer/purge'
-import { ACCOUNT, folder, gate, world } from '../library/helpers'
+import { ACCOUNT, folder, gate, KEY, world } from '../library/helpers'
 import { textOf } from './helpers'
 
 const setup = async () => {
@@ -33,23 +34,20 @@ const setup = async () => {
 }
 
 describe('purge', () => {
-  test('the deletion is stored before any byte is removed', async () => {
+  test('ends the files under a folder, marks what they were made of, and ends what is stored nowhere', async () => {
     const parts = await setup()
-    await parts.library.commit([...folder('d', 'D'), ...await parts.stored('c1', 'one'), ...parts.node('f1', 'one.txt', 'd', 'c1')])
-    const gated = gate(parts.platform.files, 'write', path => path.startsWith('v2/log/'))
-    const library = parts.open(gated.files)
-    await library.sync()
-    expect(library.view().nodes.has('f1')).toBe(true)
-    const purging = purge({ library, backends: parts.backends }, ['d'])
-    await gated.arrived
+    await parts.library.commit([
+      ...folder('d', 'D'),
+      ...await parts.stored('c1', 'one'),
+      ...parts.node('f1', 'one.txt', 'd', 'c1'),
+      { e: 'content', id: 'c2', g: 'blob', v: { size: 3, mime: 'text/plain', key: KEY } },
+      ...parts.node('f2', 'two.txt', 'd', 'c2'),
+    ])
+    await purge(parts, ['d'])
+    const { nodes, contents } = (await parts.look()).view()
+    expect([nodes.size, [...contents.keys()]]).toEqual([0, ['c1']])
+    expect([...leavingContents((await parts.look()).view())]).toEqual(['c1'])
     expect(parts.objects()).toHaveLength(1)
-    expect(library.view().nodes.size).toBe(0)
-    gated.release()
-    await purging
-    expect(parts.objects()).toEqual([])
-    const other = await parts.look()
-    expect(other.view().nodes.size).toBe(0)
-    expect(other.view().contents.size).toBe(0)
   })
 
   test('a content another node still uses keeps its bytes', async () => {
@@ -62,8 +60,7 @@ describe('purge', () => {
     ])
     await purge(parts, ['d'])
     expect(parts.library.view().nodes.has('inside')).toBe(false)
-    expect(parts.library.view().contents.has('shared')).toBe(true)
-    expect(parts.objects()).toHaveLength(1)
+    expect(leavingContents(parts.library.view()).size).toBe(0)
     expect(await textOf(parts.library, parts.backends(), 'out.txt')).toBe('both')
   })
 
@@ -85,9 +82,9 @@ describe('sweepTrash', () => {
     ])
     await sweepTrash(parts, 1_000 + TRASH_RETENTION_MS - 1)
     expect(parts.library.view().nodes.has('old')).toBe(true)
-    expect(parts.objects()).toHaveLength(1)
+    expect(leavingContents(parts.library.view()).size).toBe(0)
     await sweepTrash(parts, 1_000 + TRASH_RETENTION_MS)
     expect(parts.library.view().nodes.has('old')).toBe(false)
-    expect(parts.objects()).toEqual([])
+    expect([...leavingContents(parts.library.view())]).toEqual(['c1'])
   })
 })

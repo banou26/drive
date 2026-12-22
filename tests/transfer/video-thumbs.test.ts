@@ -183,7 +183,7 @@ describe('a video\'s pack on storage', () => {
     expect(pathsOf(rig.w.storeOf(disk))).toContain('.drive/thumbs/vpack1')
   })
 
-  test('a mirror gets a copy of the pack, and purging the video kills the pack and its copies', async () => {
+  test('a mirror gets a copy of the pack, and purging the video removes its copies and then the pack', async () => {
     const rig = await setup(framesOver(6_000))
     await rig.videos.make(await addVideo(rig.d, 'v1', 6_000), FILE)
     const mirror = await rig.d.storage.add(dav('Mirror', true, true))
@@ -191,8 +191,9 @@ describe('a video\'s pack on storage', () => {
     expect(replicaOn(rig.d.library, 'vpack1', mirror)).toBeDefined()
     expect(replicaOn(rig.d.library, 'vpack1', FKN_BACKEND)).toBeDefined()
     await purge(rig.d.parts, ['v1'])
-    expect(rig.d.library.view().contents.has('vpack1')).toBe(false)
+    await rig.d.pass()
     expect(rig.w.server.objectUrls(ACCOUNT)).toEqual([])
     expect(pathsOf(rig.w.storeOf(mirror))).toEqual([])
+    expect(rig.d.library.view().contents.has('vpack1')).toBe(false)
   })
 })

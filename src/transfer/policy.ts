@@ -1,7 +1,8 @@
 import type { Backend, Place } from '../backends/port'
+import type { Draft } from '../domain/ops'
 import type { Content, FileNode, Id, LibraryView, Replica } from '../domain/types'
 
-import { isPack, packsOf } from '../domain/photos'
+import { isPack, packsInUse, packsOf } from '../domain/photos'
 import { isTrashed, pathOf } from '../domain/tree'
 import { FKN_BACKEND, isFile } from '../domain/types'
 
@@ -10,6 +11,8 @@ export { readOrder } from '../backends/open'
 export type MissingCopy = { content: Content, target: string }
 
 export type MisplacedCopy = { content: Content, replica: Replica, place: Place }
+
+export type LeavingCopy = { contentId: Id, replica: Replica }
 
 /** Where every content should be stored: the primary first, then each mirror, then FKN when it mirrors. Each once. */
 export const targetsOf = (view: LibraryView): string[] => {
@@ -43,7 +46,7 @@ export const placeOfPack = (packId: Id): Place => ({ path: `.drive/thumbs/${pack
 
 const referenced = new WeakMap<LibraryView, Set<Id>>()
 
-const referencedContents = (view: LibraryView): Set<Id> => {
+export const referencedContents = (view: LibraryView): ReadonlySet<Id> => {
   const cached = referenced.get(view)
   if (cached) return cached
   const ids = new Set<Id>()
@@ -82,6 +85,54 @@ export const missingCopies = (view: LibraryView): MissingCopy[] => {
   return liveContents(view).flatMap(content => targets
     .filter(target => !content.omitted?.includes(target) && !content.replicas.some(replica => replica.backendId === target))
     .map(target => ({ content, target })))
+}
+
+// An `omit` for no storage at all marks a content as leaving: every copy of it is to be removed, wherever it is.
+const LEAVING = 'leaving'
+
+export const isLeaving = (content: Content): boolean => content.omitted?.includes(LEAVING) ?? false
+
+export const leave = (contentId: Id): Draft => ({ e: 'content', id: contentId, g: 'omit', k: LEAVING, v: true })
+
+/** A copy that no content names any more, as a leaving content of its own. */
+export const leaveCopy = ({ size, mime, key }: Content, { backendId, ...replica }: Replica): Draft[] => {
+  const id = crypto.randomUUID()
+  return [
+    { e: 'content', id, g: 'blob', v: { size, mime, key } },
+    { e: 'content', id, g: 'replica', k: backendId, v: replica },
+    leave(id),
+  ]
+}
+
+const leavings = new WeakMap<LibraryView, Set<Id>>()
+
+/** The contents that are leaving and that no file and no picture needs again. */
+export const leavingContents = (view: LibraryView): ReadonlySet<Id> => {
+  const cached = leavings.get(view)
+  if (cached) return cached
+  const files = referencedContents(view)
+  const packs = packsInUse(view)
+  const left = new Set([...view.contents.values()].filter(content => isLeaving(content) && !files.has(content.id) && !packs.has(content.id)).map(({ id }) => id))
+  leavings.set(view, left)
+  return left
+}
+
+/** Every copy of them, those another device made before it heard of the deletion too. */
+export const leavingCopies = (view: LibraryView): LeavingCopy[] =>
+  [...leavingContents(view)].flatMap(contentId => (view.contents.get(contentId)?.replicas ?? []).map(replica => ({ contentId, replica })))
+
+const places = new WeakMap<LibraryView, Set<string>>()
+
+/** Whether a content that stays has a copy at the very place of this one, stored there once the leaving one was gone. */
+export const isTaken = (view: LibraryView, { backendId, locator }: Replica): boolean => {
+  let taken = places.get(view)
+  if (!taken) {
+    const left = leavingContents(view)
+    taken = new Set([...view.contents.values()].flatMap(({ id, replicas }) =>
+      (left.has(id) ? [] : replicas.map(replica => `${replica.backendId}\0${replica.locator}`))))
+    places.set(view, taken)
+  }
+  return taken.has(`${backendId}\0${locator}`)
 }
 
 export const misplacedCopies = (view: LibraryView, backends: ReadonlyMap<string, Backend>): MisplacedCopy[] =>

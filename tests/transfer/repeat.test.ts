@@ -38,6 +38,12 @@ describe('repeatOf', () => {
     expect(repeatOf(viewWith({}, [...on]), job, HASH) !== null).toBe(linked)
   })
 
+  test('the copies of a file deleted for good, which are about to go, never match', () => {
+    const view = viewWith({ omitted: ['leaving'] }, ['s3', FKN_BACKEND])
+    expect(repeatOf(view, job, HASH)).not.toBeNull()
+    expect(repeatOf({ ...view, nodes: new Map() }, job, HASH)).toBeNull()
+  })
+
   test('other bytes, another size and a pack never match', () => {
     expect(repeatOf(viewWith({}, [FKN_BACKEND]), job, 'b'.repeat(64))).toBeNull()
     expect(repeatOf(viewWith({ size: 8 }, [FKN_BACKEND]), job, HASH)).toBeNull()

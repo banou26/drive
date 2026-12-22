@@ -53,7 +53,7 @@ describe('packs on storage', () => {
     expect(pathsOf(w.storeOf(mirror))).toEqual([])
   })
 
-  test('purging one of two photos keeps the pack, purging the last kills it and removes its copies', async () => {
+  test('purging one of two photos keeps the pack, purging the last removes its copies and then the pack', async () => {
     const { w, d, two, grid } = await packed()
     const mirror = await d.storage.add(dav('Mirror', true, true))
     await d.pass()
@@ -62,12 +62,12 @@ describe('packs on storage', () => {
     expect(d.library.view().contents.has('pack1')).toBe(true)
     expect(w.server.objectUrls(ACCOUNT)).toContain(copies[0])
     expect(await createPackReader({ parts: d.parts }).read(grid(two))).toEqual(new Uint8Array([2, 2, 2]))
+    expect(pathsOf(w.storeOf(mirror))).toContain(copies[1])
     await purge(d.parts, ['f2'])
-    expect(d.library.view().contents.has('pack1')).toBe(false)
-    expect(w.server.objectUrls(ACCOUNT)).not.toContain(copies[0])
-    expect(pathsOf(w.storeOf(mirror))).not.toContain(copies[1])
+    await d.pass()
     expect(w.server.objectUrls(ACCOUNT)).toEqual([])
     expect(pathsOf(w.storeOf(mirror))).toEqual([])
+    expect(d.library.view().contents.has('pack1')).toBe(false)
   })
 
   test('a pack used only by a trashed photo stays until that photo is purged', async () => {

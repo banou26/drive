@@ -1,8 +1,9 @@
 import type { Health } from '../backends/open'
-import type { Content, Id, LibraryView } from '../domain/types'
-import type { Locks } from '../library/library'
+import type { Backend } from '../backends/port'
+import type { Content, Id, LibraryView, Replica } from '../domain/types'
+import type { Library, Locks } from '../library/library'
 import type { PlatformErrorCode } from '../platform/port'
-import type { MisplacedCopy } from './policy'
+import type { LeavingCopy, MisplacedCopy } from './policy'
 import type { Parts } from './purge'
 
 import { openContent } from '../backends/open'
@@ -10,7 +11,9 @@ import { isPack } from '../domain/photos'
 import { FKN_BACKEND } from '../domain/types'
 import { pool } from '../library/sync'
 import { errorCode, platformError } from '../platform/port'
-import { liveContents, misplacedCopies, missingCopies, placeOf, targetsOf } from './policy'
+import {
+  isTaken, leave, leaveCopy, leavingContents, leavingCopies, liveContents, misplacedCopies, missingCopies, placeOf, targetsOf,
+} from './policy'
 
 export type BackendProgress = { wanted: number, present: number, misplaced: number, error: PlatformErrorCode | null }
 
@@ -40,11 +43,21 @@ const KICK_MS = 2_000
 const BACKOFF_MS = 5 * 60_000
 const MAX_BACKOFF_MS = 60 * 60_000
 const SKIP_MS = 60_000
+const REMOVERS = 5
+const REMOVALS = 200
+const LOOK_MS = 1_000
 const BACKEND_CODES: ReadonlySet<string> = new Set(['denied', 'unavailable'])
 
 const timeout: Schedule = (run, ms) => {
   const timer = setTimeout(run, ms)
   return () => clearTimeout(timer)
+}
+
+/** Removes a copy that `content` does not name. One that cannot be removed now is left to a later pass. */
+export const drop = async (library: Library, backend: Backend, content: Content, replica: Replica): Promise<void> => {
+  const { backendId, locator } = replica
+  const named = library.view().contents.get(content.id)?.replicas.some(each => each.backendId === backendId && each.locator === locator)
+  if (!named) await backend.remove(replica).catch(() => library.commit(leaveCopy(content, replica)))
 }
 
 /**
@@ -69,12 +82,14 @@ export const replicate = async (
   // An FKN copy is what a link hands out, so it gets a key of its own and never the one that opens the other copies.
   const key = target === FKN_BACKEND ? undefined : content.key
   const stored = await backend.put({ size: source.size, stream: source.read(0, source.size) }, { key, place })
+  // Another device may have made the same copy meanwhile, or deleted the file.
+  await parts.library.sync()
   const view = parts.library.view()
   const latest = view.contents.get(content.id)
   const gone = target !== FKN_BACKEND && !view.backends.has(target)
   const excluded = !options?.clearOmit && (latest?.omitted?.includes(target) ?? false)
   if (gone || excluded || !latest || !placeOf(view, content.id) || latest.replicas.some(replica => replica.backendId === target)) {
-    await backend.remove(stored.replica).catch(() => {})
+    await drop(parts.library, backend, content, stored.replica)
     return false
   }
   const { backendId, ...replica } = stored.replica
@@ -92,19 +107,21 @@ export const relocate = async (parts: Parts, { content, replica, place }: Mispla
   if (!backend?.move) return
   const moved = await backend.move(replica, place)
   if (moved.locator === replica.locator) return
+  await parts.library.sync()
   const latest = parts.library.view().contents.get(content.id)?.replicas.find(each => each.backendId === replica.backendId)
-  if (latest?.locator !== replica.locator) {
-    if (latest?.locator !== moved.locator) await backend.remove(moved).catch(() => {})
-    return
-  }
+  if (latest?.locator !== replica.locator) return drop(parts.library, backend, content, moved)
   const { backendId, ...v } = moved
   await parts.library.commit([{ e: 'content', id: content.id, g: 'replica', k: backendId, v }])
-  await backend.remove(replica).catch(() => {})
+  await drop(parts.library, backend, content, replica)
 }
 
+/** `contentId` is empty for one that is not about a single content. */
 type Task = { contentId: string, backendId: string, run: () => Promise<unknown> }
 
-/** Makes the stored copies match `targetsOf` and `placeOf` in the background. Its work is derived from the view alone. */
+/**
+ * Makes the stored copies match `targetsOf` and `placeOf` in the background, and removes those that are leaving first.
+ * Its work is derived from the view alone. `refreshQuota` is called once copies on FKN are gone.
+ */
 export const createReconciler = (options: {
   parts: Parts
   locks?: Locks
@@ -112,6 +129,7 @@ export const createReconciler = (options: {
   schedule?: Schedule
   parallel?: number
   health?: Health
+  refreshQuota?: () => void
 }): Reconciler => {
   const { parts, now } = options
   const { library } = parts
@@ -154,30 +172,87 @@ export const createReconciler = (options: {
   }
 
   const ready = () => !closed && library.status() === 'ready'
-  const keyOf = (task: Task) => `${task.contentId}\0${task.backendId}`
-  const waiting = (task: Task) =>
+  const keyOf = ({ contentId, backendId }: Omit<Task, 'run'>) => `${contentId}\0${backendId}`
+  const waiting = (task: Omit<Task, 'run'>) =>
     (backoff.get(keyOf(task))?.until ?? 0) > now() || (failing.get(task.backendId)?.until ?? 0) > now()
+
+  const holdOff = (key: string) => {
+    const delay = Math.min(MAX_BACKOFF_MS, 2 * (backoff.get(key)?.delay ?? BACKOFF_MS / 2))
+    backoff.set(key, { until: now() + delay, delay })
+  }
 
   const settle = (task: Task, error?: unknown) => {
     if (error === undefined) {
       backoff.delete(keyOf(task))
-      if (failing.delete(task.backendId)) publish()
+      // That a storage lets go of a copy does not mean it takes a new one.
+      if (task.contentId !== '' && failing.delete(task.backendId)) publish()
       return
     }
-    const delay = Math.min(MAX_BACKOFF_MS, 2 * (backoff.get(keyOf(task))?.delay ?? BACKOFF_MS / 2))
-    backoff.set(keyOf(task), { until: now() + delay, delay })
+    holdOff(keyOf(task))
     const code = errorCode(error)
-    if (code && BACKEND_CODES.has(code)) {
+    // A copy that cannot be removed says nothing of whether the files a person has are up to date there.
+    if (task.contentId !== '' && code && BACKEND_CODES.has(code)) {
       const prev = failing.get(task.backendId)?.error
       failing.set(task.backendId, { error: code, until: now() + SKIP_MS })
       if (prev !== code) publish()
     }
   }
 
+  const leavingOn = (backendId: string) => leavingCopies(library.view())
+    .filter(({ contentId, replica }) => replica.backendId === backendId && !waiting({ contentId, backendId }))
+
+  /**
+   * Removes the copies that are leaving from one storage, and ends each content with its last copy. One that fails is
+   * tried again later, after the others. Rejects when the storage removes none.
+   */
+  const erase = async (backendId: string): Promise<void> => {
+    // Another device may have removed one since and stored a new file at its path, or made a file that uses it.
+    let look = { at: now(), done: library.sync() }
+    await look.done
+    if (!ready()) return
+    const tried = ({ contentId }: LeavingCopy) => Number(backoff.has(keyOf({ contentId, backendId })))
+    const copies = leavingOn(backendId).sort((a, b) => tried(a) - tried(b)).slice(0, REMOVALS)
+    // Nothing goes before the deletion is stored: a commit resolves once everything said before it is.
+    if (library.pending()) await library.commit(copies.slice(0, 1).map(({ contentId }) => leave(contentId)))
+    const removed: Id[] = []
+    const failures: unknown[] = []
+    const isOut = () => failures.some(error => errorCode(error) === 'unavailable')
+    await pool(copies, REMOVERS, async ({ contentId, replica }) => {
+      // Only its path names a readable copy, so what another device did meanwhile matters for every single one.
+      if (!replica.encrypted) {
+        if (now() - look.at >= LOOK_MS) look = { at: now(), done: library.sync() }
+        await look.done
+      }
+      const view = library.view()
+      if (!ready() || isOut() || !leavingContents(view).has(contentId)) return
+      try {
+        if (!isTaken(view, replica)) await parts.backends().get(backendId)?.remove(replica)
+        removed.push(contentId)
+      } catch (error) {
+        holdOff(keyOf({ contentId, backendId }))
+        failures.push(error ?? 'failed')
+      }
+    })
+    const { contents } = library.view()
+    await library.commit(removed.map(id => (contents.get(id)?.replicas.some(replica => replica.backendId !== backendId)
+      ? { e: 'content', id, g: 'replica', k: backendId, v: null }
+      : { e: 'content', id, g: 'dead', v: true })))
+    if (backendId === FKN_BACKEND && removed.length > 0) options.refreshQuota?.()
+    // A copy that is not where it should be says nothing of the storage.
+    const failure = failures.find(error => errorCode(error) !== 'not-found')
+    if (failure && removed.length === 0) throw failure
+  }
+
+  const removals = (): Task[] =>
+    [...new Set(leavingCopies(library.view()).map(copy => copy.replica.backendId))]
+      .map(backendId => ({ contentId: '', backendId, run: () => erase(backendId) }))
+      .filter(task => parts.backends().has(task.backendId) && !inFlight.has(keyOf(task)) && !waiting(task) && leavingOn(task.backendId).length > 0)
+
   const tasks = (): Task[] => {
     const view = library.view()
     const backends = parts.backends()
     return [
+      ...removals(),
       ...missingCopies(view).map(({ content, target }) =>
         ({ contentId: content.id, backendId: target, run: () => replicate(parts, content, target, options.health) })),
       ...misplacedCopies(view, backends).map(copy =>
@@ -189,8 +264,12 @@ export const createReconciler = (options: {
     try {
       for (let batch = tasks(); batch.length > 0 && ready(); batch = tasks()) {
         const before = library.view()
+        let held = false
         await pool(batch, options.parallel ?? 2, async task => {
-          if (!ready() || waiting(task)) return
+          if (held || !ready() || waiting(task)) return
+          // A long run of copies must not keep what was deleted where it is: the next batch begins with the removals.
+          held = task.contentId !== '' && removals().length > 0
+          if (held) return
           const key = keyOf(task)
           inFlight.set(key, { contentId: task.contentId, backendId: task.backendId })
           publishActive()
@@ -201,7 +280,7 @@ export const createReconciler = (options: {
             publishActive()
           }
         })
-        if (library.view() === before) return
+        if (library.view() === before && removals().length === 0) return
       }
     } finally {
       if (inFlight.size > 0) {
@@ -211,11 +290,13 @@ export const createReconciler = (options: {
     }
   }
 
-  const run = async () => {
+  /** Answers whether the pass came to its end: another tab may hold the lock, and the connection may be lost. */
+  const run = async (): Promise<boolean> => {
     const id = library.libraryId()
-    if (id === null || !ready()) return
-    if (options.locks) await options.locks.tryRun(`drive:reconcile:${id}`, work)
-    else await work()
+    if (id === null || !ready()) return false
+    if (!options.locks) await work()
+    else if (await options.locks.tryRun(`drive:reconcile:${id}`, work) === null) return false
+    return ready()
   }
 
   const fire = () => {
@@ -223,8 +304,9 @@ export const createReconciler = (options: {
     start()
   }
 
-  const wakeForBackoff = () => {
-    const at = Math.min(...[...backoff.values(), ...failing.values()].map(each => each.until).filter(until => until > now()))
+  const wake = (ended: boolean) => {
+    const due = [...backoff.values(), ...failing.values()].map(each => each.until).filter(until => until > now())
+    const at = Math.min(...due, ...(ended ? [] : [now() + BACKOFF_MS]))
     if (!closed && !timer && Number.isFinite(at)) timer = schedule(fire, at - now())
   }
 
@@ -234,13 +316,13 @@ export const createReconciler = (options: {
       again = true
       return
     }
-    current = run().catch(() => {}).finally(() => {
+    current = run().catch(() => false).then(ended => {
       current = null
       if (again) {
         again = false
         start()
       } else {
-        wakeForBackoff()
+        wake(ended)
       }
       publish()
     })
