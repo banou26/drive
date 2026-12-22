@@ -3,7 +3,7 @@ import type { Picked, Thumb } from '../domain/share-manifest'
 import type { FileNode, Id, LibraryView, Replica, Share } from '../domain/types'
 import type { Locks } from '../library/library'
 import type { Parts } from './purge'
-import type { BareCopy } from './reshare'
+import type { LinkCopy } from './reshare'
 
 import { buildManifest, encodeManifest, exposure, filesOfAlbum, filesOfFolder, fknCopy, originalOf } from '../domain/share-manifest'
 import { FKN_BACKEND, SHARE_MAX_FILES } from '../domain/types'
@@ -11,8 +11,7 @@ import { pool } from '../library/sync'
 import { errorCode, platformError } from '../platform/port'
 import { createPackReader } from './packs'
 import { leavingContents } from './policy'
-import { replicate } from './reconcile'
-import { fknOf, mayHavePlace, rekey, storeBareCopy } from './reshare'
+import { copyForLink, fknOf, mayHavePlace, rekey } from './reshare'
 
 /** `paused` once the account's uploads of this hour are used up. */
 export type Progress = (done: number, total: number, paused?: boolean) => void
@@ -64,9 +63,9 @@ const sleep = (ms: number) => new Promise<void>(resolve => setTimeout(resolve, m
 /**
  * Makes a link to a folder or an album as it is now: an FKN copy of every file that has none, or without `places` a bare
  * copy of each that says where it was taken, the link's own pack of pictures, the manifest, then one commit. Once the
- * account's uploads of this hour are used up it goes on by itself when there are some again, and with bare copies made
- * it waits out a storage that is away for some minutes. When a step fails, every object this call stored for the link is
- * removed and nothing is committed; the FKN copies made stay as ordinary copies.
+ * account's uploads of this hour are used up it goes on by itself when there are some again, and with copies made it
+ * waits out a storage that is away for some minutes. When a step fails, every object this call stored for the link is
+ * removed and nothing is committed; the FKN copies that the settings ask for stay as ordinary copies.
  * `alone` runs the last part, which must not run while another link is ending.
  */
 export const createShare = async (
@@ -78,7 +77,7 @@ export const createShare = async (
   const { library } = parts
   const fkn = fknOf(parts)
   const stored: Replica[] = []
-  const bare = new Map<Id, BareCopy>()
+  const copies = new Map<Id, LinkCopy>()
   const ready = new Set<Id>()
 
   const discard = (used: ReadonlySet<string> = new Set()) =>
@@ -93,13 +92,14 @@ export const createShare = async (
 
   const prepare = async ({ contentId, name }: FileNode) => {
     const content = library.view().contents.get(contentId)
-    if (!content) return
-    const copy = places ? null : await storeBareCopy(parts, content, name)
-    if (copy) {
-      stored.push(copy.replica)
-      bare.set(contentId, copy)
-    } else if (!fknCopy(library.view(), contentId)) await replicate(parts, content, FKN_BACKEND, undefined, { omitted: 'keep' })
+    const copy = content && await copyForLink(parts, content, name, places)
+    if (!copy) return
+    stored.push(copy.replica)
+    copies.set(contentId, copy)
   }
+
+  /** Those of `copies` the link needs: a content can have got an FKN copy meanwhile, and has only one. */
+  const needed = () => new Map([...copies].filter(([contentId, { id }]) => id !== contentId || !fknCopy(library.view(), id)))
 
   const patiently = async <T>(run: () => Promise<T>, total: number): Promise<T> => {
     for (let failures = 0; ;) {
@@ -117,22 +117,25 @@ export const createShare = async (
     }
   }
 
-  /** Stores the list and commits the link, or answers `null` when a file has joined that is not ready. */
+  /** Stores the list and commits the link, or answers `null` when it has to be done again for what has changed meanwhile. */
   const finish = async (): Promise<Id | null> => {
     const view = library.view()
     const { picked, name } = pick(view, kind, target)
     if (waiting(view).length > 0) return null
+    const own = needed()
     const pack = await storeLinkPack(parts, fkn, view, picked)
     if (pack.stored) stored.push(pack.stored.replica)
     const packRef = pack.stored && { locator: pack.stored.replica.locator, key: pack.stored.key }
     const madeAt = parts.now()
-    const manifest = buildManifest(view, { kind, name, madeAt, picked, pack: packRef, thumbs: pack.thumbs, bare: places ? null : bare })
+    const manifest = buildManifest(view, { kind, name, madeAt, picked, pack: packRef, thumbs: pack.thumbs, copies: own, places })
     const sealed = await fkn.put(new Blob([encodeManifest(manifest)]))
     stored.push(sealed.replica)
+    await library.sync()
+    if (needed().size < own.size) return null
     const locators = new Map(picked.files.map((file, index) => [file.contentId, manifest.files[index]?.locator ?? '']))
     const id = crypto.randomUUID()
     await library.commit([
-      ...[...bare].flatMap(([contentId, copy]) => (locators.has(contentId) ? copy.drafts : [])),
+      ...[...own].flatMap(([contentId, copy]) => (locators.has(contentId) ? copy.drafts : [])),
       {
         e: 'share',
         id,
@@ -140,7 +143,7 @@ export const createShare = async (
         v: {
           kind, target, name: manifest.name, madeAt, count: manifest.files.length,
           manifest: { locator: sealed.replica.locator, key: sealed.key }, pack: packRef,
-          exposed: [...locators].map(([contentId, locator]) => [bare.get(contentId)?.id ?? contentId, locator]),
+          exposed: [...locators].map(([contentId, locator]) => [own.get(contentId)?.id ?? contentId, locator]),
         },
       },
     ])

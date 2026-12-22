@@ -25,6 +25,10 @@ export const targetsOf = (view: LibraryView): string[] => {
   return targets
 }
 
+/** Whether the settings ask for a copy of the content on `target`, and nobody has switched it off there. */
+export const isWantedOn = (view: LibraryView, { omitted }: Content, target: string): boolean =>
+  targetsOf(view).includes(target) && !omitted?.includes(target)
+
 const placing = new WeakMap<LibraryView, Map<Id, FileNode>>()
 
 const placingFiles = (view: LibraryView): Map<Id, FileNode> => {

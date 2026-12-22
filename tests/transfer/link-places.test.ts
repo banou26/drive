@@ -267,11 +267,11 @@ describe('a link to a folder or an album', () => {
 
   test('hands out what Google Takeout wrote beside a photo without the place in it', async () => {
     const { w, d, parts, listed } = await setup()
-    const beside = '{"title": "p.heic", "geoData": {"latitude": 12.582439, "longitude": 98.134842}}'
+    const beside = '{"title": "p.heic", "photoTakenTime": {}, "geoData": {"latitude": 12.582439, "longitude": 98.134842}}'
     await addPhoto(d, 'j', new TextEncoder().encode(beside), { mime: 'application/json', name: 'p.heic.supplemental-metadata.json' })
     await d.library.commit([{ e: 'file', id: 'j', g: 'parent', v: 'top' }])
     const { locator, key } = await listed(await createShare(parts, { kind: 'folder', target: 'top' }), 'p.heic.supplemental-metadata.json')
-    expect(JSON.parse((await textAnonymously(w, locator, key))!)).toEqual({ title: 'p.heic', geoData: { latitude: 0, longitude: 0 } })
+    expect(JSON.parse((await textAnonymously(w, locator, key))!)).toEqual({ title: 'p.heic', photoTakenTime: {}, geoData: { latitude: 0, longitude: 0 } })
   })
 
   /** Six more photos with a place, and what each new object on FKN waits for. */

@@ -92,15 +92,14 @@ const announce = async (parts: Parts, backend: Backend, content: Content, made: 
 
 /**
  * Copies a content to `target` from its other copies, as long as it is live and has none there. Once the copy is made
- * that is looked at again: the replica is stored, or the copy is removed. Answers the one that was stored. Where a person
- * has switched the storage off for the file, a copy is made only with `omitted`: `clear` switches it on again.
+ * that is looked at again: the replica is stored, or the copy is removed. Answers the one that was stored.
  */
 export const replicate = async (
   parts: Parts,
   content: Content,
   target: string,
   health?: Health,
-  options?: { omitted?: 'keep' | 'clear' },
+  options?: { clearOmit?: boolean },
 ): Promise<Replica | null> => {
   const { library } = parts
   const backends = parts.backends()
@@ -111,7 +110,7 @@ export const replicate = async (
     const view = library.view()
     const latest = view.contents.get(content.id)
     const gone = target !== FKN_BACKEND && !view.backends.has(target)
-    const excluded = !options?.omitted && latest?.omitted?.includes(target)
+    const excluded = !options?.clearOmit && latest?.omitted?.includes(target)
     return gone || excluded || !placeOf(view, content.id) || latest?.replicas.some(replica => replica.backendId === target) ? undefined : latest
   }
   if (!wanting()) return null
@@ -134,7 +133,7 @@ export const replicate = async (
   }
   const { backendId, ...replica } = stored.replica
   const v = stored.key === latest.key ? replica : { ...replica, key: stored.key }
-  const clear = options?.omitted === 'clear' && latest.omitted?.includes(backendId)
+  const clear = options?.clearOmit && latest.omitted?.includes(backendId)
     ? [{ e: 'content', id: content.id, g: 'omit', k: backendId, v: false } as const]
     : []
   return announce(parts, backend, content, stored.replica, [{ e: 'content', id: content.id, g: 'replica', k: backendId, v }, ...clear])

@@ -8,8 +8,8 @@ import { openContent } from '../backends/open'
 import { bareId, exposure, fknCopy, isPhoto, linkedOf, originalOf } from '../domain/share-manifest'
 import { FKN_BACKEND, isFile } from '../domain/types'
 import { patching, placePatches } from '../media/place'
-import { platformError } from '../platform/port'
-import { targetsOf } from './policy'
+import { errorCode, platformError } from '../platform/port'
+import { isWantedOn } from './policy'
 import { withdraw } from './purge'
 import { drop, replicate } from './reconcile'
 
@@ -23,32 +23,35 @@ export const fknOf = (parts: Parts): Backend => {
 export const mayHavePlace = (content: Content): boolean =>
   isPhoto(content) || /^(?:application\/(?:json|octet-stream|rdf\+xml|xml)|text\/xml)?$/.test(content.mime)
 
-/** A new bare copy, stored but in the library only once `drafts` are committed, which must go with the link. */
-export type BareCopy = { id: Id, locator: string, key: string, replica: Replica, drafts: Draft[] }
+/** A copy that only a link needs: a bare one, or that of a content which nothing else keeps on FKN, under the content's own id. */
+export type LinkCopy = { id: Id, locator: string, key: string, replica: Replica, drafts: Draft[] }
 
 /**
- * Stores a bare copy of the content of the file `name` for a link to hand out. `null` when it does not say where it was
- * taken. Rejects when that cannot be told, so nobody shares a place by accident.
+ * Stores on FKN what a link to the file `name` hands out, and answers the copy when only the link needs it. That one is
+ * in the library once its `drafts` are committed, which must go with the link. `null` when the link hands out the FKN copy
+ * the content has, or gets here because the settings ask for one. Rejects when it cannot be told whether the file says
+ * where it was taken, so nobody shares a place by accident.
  */
-export const storeBareCopy = async (parts: Parts, content: Content, name: string, health?: Health): Promise<BareCopy | null> => {
-  if (!mayHavePlace(content)) return null
-  const { size, read } = await openContent(parts.backends(), content, undefined, health)
-  const patches = await placePatches(async (at, length) => new Uint8Array(await new Response(read(at, at + length)).arrayBuffer()), size)
-  if (!patches || (patches.length === 0 && content.media?.place)) throw new Error(`The place could not be removed from "${name}".`)
-  if (patches.length === 0) return null
-  const { replica, key } = await fknOf(parts).put({ size, stream: read(0, size).pipeThrough(patching(patches)) })
-  const id = bareId(content.id)
-  const { backendId, ...v } = replica
-  return {
-    id,
-    locator: replica.locator,
-    key,
-    replica,
-    drafts: [
-      { e: 'content', id, g: 'blob', v: { size, mime: content.mime, key } },
-      { e: 'content', id, g: 'replica', k: backendId, v },
-    ],
+export const copyForLink = async (parts: Parts, content: Content, name: string, places: boolean, health?: Health): Promise<LinkCopy | null> => {
+  const isLooked = !places && mayHavePlace(content)
+  const has = () => fknCopy(parts.library.view(), content.id) !== null
+  if (!isLooked && has()) return null
+  const { size, read } = await openContent(parts.backends(), content, undefined, health).catch((error: unknown) => {
+    throw platformError(errorCode(error) ?? 'not-found', `The file "${name}" cannot be read now.`)
+  })
+  const patches = isLooked ? await placePatches(async (at, length) => new Uint8Array(await new Response(read(at, at + length)).arrayBuffer()), size) : []
+  if (!patches || (isLooked && patches.length === 0 && content.media?.place)) throw new Error(`The place could not be removed from "${name}".`)
+  const isBare = patches.length > 0
+  if (!isBare && has()) return null
+  if (!isBare && isWantedOn(parts.library.view(), content, FKN_BACKEND)) {
+    await replicate(parts, content, FKN_BACKEND, health)
+    return null
   }
+  const { replica, key } = await fknOf(parts).put({ size, stream: read(0, size).pipeThrough(patching(patches)) })
+  const { backendId, ...v } = replica
+  const id = isBare ? bareId(content.id) : content.id
+  const blob: Draft = { e: 'content', id, g: 'blob', v: { size, mime: content.mime, key } }
+  return { id, locator: replica.locator, key, replica, drafts: [...isBare ? [blob] : [], { e: 'content', id, g: 'replica', k: backendId, v: { ...v, key } }] }
 }
 
 /**
@@ -73,18 +76,20 @@ export const shareFile = async (
   }
   const content = unshared()
   if (!content) return
-  const bare = places ? null : await storeBareCopy(parts, content, library.view().nodes.get(fileId)?.name ?? '', health)
+  const made = await copyForLink(parts, content, library.view().nodes.get(fileId)?.name ?? '', places, health)
   const discard = async () => {
-    if (bare) await fknOf(parts).remove(bare.replica).catch(() => {})
+    if (made) await fknOf(parts).remove(made.replica).catch(() => {})
   }
   try {
-    if (!bare && !fknCopy(library.view(), content.id)) await replicate(parts, content, FKN_BACKEND, health, { omitted: 'keep' })
     // That can take minutes, and another tab or device may have shared or deleted the file meanwhile.
     await library.sync()
     if (!unshared()) return await discard()
-    if (!bare && !fknCopy(library.view(), content.id)) throw new Error('This file cannot be shared.')
+    const has = fknCopy(library.view(), content.id) !== null
+    const copy = made?.id === content.id && has ? null : made
+    if (!copy && !has) throw new Error('This file cannot be shared.')
     const at = parts.now()
-    await library.commit([...bare?.drafts ?? [], { e: 'file', id: fileId, g: 'share', v: bare ? { at, copy: bare.id } : at }])
+    await library.commit([...copy?.drafts ?? [], { e: 'file', id: fileId, g: 'share', v: copy && copy.id !== content.id ? { at, copy: copy.id } : at }])
+    if (!copy) await discard()
   } catch (error) {
     await discard()
     throw error
@@ -108,8 +113,8 @@ export const rekey = async (parts: Parts, contentId: Id, also: readonly Draft[] 
     await backend.remove(old)
     return library.commit([{ e: 'content', id: contentId, g: 'dead', v: true }, ...also])
   }
-  const wanted = targetsOf(view).includes(FKN_BACKEND) && !content.omitted?.includes(FKN_BACKEND)
-  if (!wanted && await withdraw(parts, FKN_BACKEND, [contentId], { also }) > 0) {
+  const lasting = content.omitted?.includes(FKN_BACKEND)
+  if (!isWantedOn(view, content, FKN_BACKEND) && await withdraw(parts, FKN_BACKEND, [contentId], { lasting, also }) > 0) {
     // Not left to the next pass, which may be days away: until then the link would still open.
     await backend.remove(old).catch(() => {})
     return

@@ -69,8 +69,8 @@ export const withoutPlace = ({ place: _place, ...media }: Media): Media => media
 export const linkName = (name: string): string => validName(name) ?? safeName(name)
 
 /**
- * The manifest of `picked`. `bare` holds the bare copies by the content each was made of, and is `null` when the link
- * includes places. Every other file needs an FKN copy. `thumbs` places a content's picture in the link's own pack.
+ * The manifest of `picked`. `copies` holds what the link hands out for a content in place of its FKN copy, which every
+ * other one needs. `thumbs` places a content's picture in the link's own pack.
  */
 export const buildManifest = (view: LibraryView, options: {
   kind: ShareManifest['kind']
@@ -79,13 +79,14 @@ export const buildManifest = (view: LibraryView, options: {
   picked: Picked
   pack: ShareManifest['pack']
   thumbs: ReadonlyMap<Id, Thumb>
-  bare: ReadonlyMap<Id, { locator: string, key: string }> | null
+  copies: ReadonlyMap<Id, { locator: string, key: string }>
+  places: boolean
 }): ShareManifest => {
-  const { kind, picked, thumbs, bare } = options
+  const { kind, picked, thumbs, copies, places } = options
   const indexes = new Map(picked.folders.map((folder, index) => [folder.id, index]))
   const folderOf = (id: Id) => indexes.get(parentOf(view, id) ?? '') ?? -1
   const files = picked.files.map((file): ShareFile => {
-    const copy = bare?.get(file.contentId) ?? fknCopy(view, file.contentId)
+    const copy = copies.get(file.contentId) ?? fknCopy(view, file.contentId)
     const content = view.contents.get(file.contentId)
     if (!copy || !content) throw new Error(`"${file.name}" has no copy a link can reach.`)
     const thumb = thumbs.get(content.id)
@@ -96,7 +97,7 @@ export const buildManifest = (view: LibraryView, options: {
       modifiedAt: file.modifiedAt,
       locator: copy.locator,
       key: copy.key,
-      ...(content.media ? { media: bare ? withoutPlace(content.media) : content.media } : {}),
+      ...(content.media ? { media: places ? content.media : withoutPlace(content.media) } : {}),
       ...(thumb ? { thumb } : {}),
     }
   })
@@ -108,7 +109,7 @@ export const buildManifest = (view: LibraryView, options: {
     folders: picked.folders.map((folder, index) => ({ name: linkName(folder.name), parent: index === 0 ? -1 : folderOf(folder.id) })),
     files,
     pack: options.pack,
-    ...(bare ? {} : { places: true }),
+    ...(places ? { places } : {}),
   }
 }
 

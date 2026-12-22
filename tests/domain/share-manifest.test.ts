@@ -63,7 +63,7 @@ const valid = (): ShareManifest => buildManifest(library(), {
   picked: filesOfFolder(library(), 'top'),
   pack: { locator: locator(90), key: KEY },
   thumbs: new Map([['c-f1', { offset: 0, length: 4, tint: '#0a0b0c' }]]),
-  bare: new Map(),
+  copies: new Map(), places: false,
 })
 
 describe('filesOfFolder and buildManifest', () => {
@@ -92,14 +92,14 @@ describe('filesOfFolder and buildManifest', () => {
   test('an album names its live items only', () => {
     const picked = filesOfAlbum(library(), 'a1')
     expect(picked.files.map(each => each.id)).toEqual(['f6', 'f1'])
-    const manifest = buildManifest(library(), { kind: 'album', name: 'Best', madeAt: 1, picked, pack: null, thumbs: new Map(), bare: new Map() })
+    const manifest = buildManifest(library(), { kind: 'album', name: 'Best', madeAt: 1, picked, pack: null, thumbs: new Map(), copies: new Map(), places: false })
     expect(manifest.folders).toEqual([])
     expect(manifest.files.map(each => [each.name, each.folder, each.locator])).toEqual([['f6.jpg', -1, locator(6)], ['f1.jpg', -1, locator(1)]])
   })
 
   test('a file without an FKN copy cannot be listed', () => {
     const view = viewOf([folder('top', null), file('f1', 'top')], [{ ...content('c-f1', 1), replicas: [] }])
-    expect(() => buildManifest(view, { kind: 'folder', name: 'T', madeAt: 1, picked: filesOfFolder(view, 'top'), pack: null, thumbs: new Map(), bare: new Map() })).toThrow()
+    expect(() => buildManifest(view, { kind: 'folder', name: 'T', madeAt: 1, picked: filesOfFolder(view, 'top'), pack: null, thumbs: new Map(), copies: new Map(), places: false })).toThrow()
   })
 })
 
