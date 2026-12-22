@@ -133,5 +133,11 @@ export const storageWorld = () => {
 /** The paths an in-memory store holds. */
 export const pathsOf = (store: ReturnType<typeof createMemoryStore>) => [...store.objects.keys()].sort()
 
+/** What an in-memory store itself holds at `path`, where reading a file may answer from another copy of it. */
+export const textAt = (store: ReturnType<typeof createMemoryStore>, path: string) => {
+  const object = store.objects.get(path)
+  return object ? new TextDecoder().decode(object.bytes) : null
+}
+
 export const replicaOn = (library: Library, contentId: string, backendId: string) =>
   library.view().contents.get(contentId)?.replicas.find(replica => replica.backendId === backendId)

@@ -12,7 +12,7 @@ import { leave } from '../../src/transfer/policy'
 import { purge, purgeTrash, sweepTrash } from '../../src/transfer/purge'
 import { createMemoryStore } from '../fake/raw'
 import { ACCOUNT, gate, KEY } from '../library/helpers'
-import { dav, pathsOf, storageWorld } from './storage-rig'
+import { dav, pathsOf, storageWorld, textAt } from './storage-rig'
 
 const MINUTE = 60_000
 const HOUR = 60 * MINUTE
@@ -146,7 +146,7 @@ describe('the copies of a file deleted for good', () => {
     await d.addFile('f2', 'a.txt', 'two', [box])
     expect(away.library.view().contents.has('c-f1')).toBe(true)
     await away.pass()
-    expect(await d.read('a.txt')).toBe('two')
+    expect(textAt(w.storeOf(box), 'a.txt')).toBe('two')
 
     w.storeOf(box).state.fail = 'unavailable'
     await purge(d.parts, ['f2'])
@@ -154,7 +154,7 @@ describe('the copies of a file deleted for good', () => {
     w.storeOf(box).objects.delete('a.txt')
     await d.addFile('f3', 'a.txt', 'new', [box])
     await d.pass()
-    expect(await d.read('a.txt')).toBe('new')
+    expect(textAt(w.storeOf(box), 'a.txt')).toBe('new')
     expect([...d.library.view().contents.keys()]).toEqual(['c-f3'])
   })
 
@@ -434,7 +434,11 @@ describe('the copies of a file deleted for good', () => {
     expect(d.library.view().contents.size).toBe(0)
   })
 
-  test.for([['another tab was at work and was closed', true], ['the connection was lost', false]] as const)('%s: they go a few minutes later', async ([, busy]) => {
+  test.for([
+    ['another tab was at work and was closed', true, false],
+    ['the connection was lost', false, false],
+    ['the connection was lost before the pass', false, true],
+  ] as const)('%s: they go a few minutes later', async ([, busy, before]) => {
     const w = storageWorld()
     let blocked = false
     const d = await w.device({
@@ -445,6 +449,7 @@ describe('the copies of a file deleted for good', () => {
     await d.addFile('f1', 'a.txt', 'one', [box])
     await purge(d.parts, ['f1'])
     blocked = true
+    if (before) await d.library.sync()
     await d.pass()
     expect(pathsOf(w.storeOf(box))).toEqual(['a.txt'])
     blocked = false
@@ -452,6 +457,29 @@ describe('the copies of a file deleted for good', () => {
     await d.library.sync()
     await d.fire(5 * MINUTE)
     expect(pathsOf(w.storeOf(box))).toEqual([])
+  })
+
+  test('no more of them go once the connection is lost, since nobody can tell what is at their places by then', async () => {
+    const w = storageWorld()
+    let lost = false
+    const d = await w.device({
+      files: files => ({ ...files, list: () => (lost ? Promise.reject(platformError('unavailable', 'offline')) : files.list()) }),
+    })
+    const box = await d.storage.add(dav('Box', false))
+    for (let index = 0; index < 8; index++) await d.addFile(`f${index}`, `${index}.txt`, `${index}`, [box])
+    d.wraps.set(box, backend => ({
+      ...backend,
+      remove: async replica => {
+        if (!lost) {
+          lost = true
+          await w.server.advance(1_000)
+        }
+        await backend.remove(replica)
+      },
+    }))
+    await purge(d.parts, Array.from({ length: 8 }, (_, index) => `f${index}`))
+    await d.pass()
+    expect(pathsOf(w.storeOf(box))).toHaveLength(3)
   })
 
   test('a file stored again under the name of one is left alone by a device still busy with the ones before it', async () => {

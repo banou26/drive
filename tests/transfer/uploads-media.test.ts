@@ -176,11 +176,11 @@ describe('the same bytes again', () => {
       return { second, contentId, purging: () => purge({ library: first.library, backends: () => first.backends }, [id]), first }
     }
 
-    const again = async (second: Awaited<ReturnType<typeof rig>>) => {
+    const again = async (second: Awaited<ReturnType<typeof rig>>, name = 'b.txt') => {
       const uploads = second.start()
-      await uploads.add(picked([text('b.txt', 'same bytes')]), null)
+      await uploads.add(picked([text(name, 'same bytes')]), null)
       await done(uploads)
-      return second.library.view().contents.get((named(second.library, 'b.txt')[0] as FileNode).contentId)
+      return second.library.view().contents.get((named(second.library, name)[0] as FileNode).contentId)
     }
 
     test.for([['is removing its copies', false], ['has removed them', true]] as const)('one that %s: stored again', async ([, gone]) => {
@@ -191,6 +191,13 @@ describe('the same bytes again', () => {
       const content = await again(second)
       expect(content?.replicas).toHaveLength(1)
       expect(content?.id).not.toBe(contentId)
+      expect(second.put.calls()).toBe(1)
+    })
+
+    test('under the same name in the same folder: stored again, and not taken for one that is there', async () => {
+      const { second, purging } = await setups()
+      await purging()
+      expect((await again(second, 'a.txt'))?.replicas).toHaveLength(1)
       expect(second.put.calls()).toBe(1)
     })
 

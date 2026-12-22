@@ -4,8 +4,8 @@ import type { Draft } from '../../src/domain/ops'
 import { describe, expect, test } from 'vite-plus/test'
 
 import { createFknBackend } from '../../src/backends/fkn'
-import { FKN_BACKEND, TRASH_RETENTION_MS } from '../../src/domain/types'
-import { leavingContents } from '../../src/transfer/policy'
+import { FKN_BACKEND, PACK_MIME, TRASH_RETENTION_MS } from '../../src/domain/types'
+import { isLeaving, leavingContents } from '../../src/transfer/policy'
 import { purge, sweepTrash } from '../../src/transfer/purge'
 import { ACCOUNT, folder, gate, KEY, world } from '../library/helpers'
 import { textOf } from './helpers'
@@ -17,10 +17,10 @@ const setup = async () => {
   const library = shared.open(writes.files)
   await library.sync()
   const backends = new Map([[FKN_BACKEND, createFknBackend(platform.objects)]])
-  const stored = async (contentId: string, text: string): Promise<Draft[]> => {
+  const stored = async (contentId: string, text: string, mime = 'text/plain'): Promise<Draft[]> => {
     const { replica: { backendId, ...replica }, key } = await backends.get(FKN_BACKEND)!.put(new Blob([text]))
     return [
-      { e: 'content', id: contentId, g: 'blob', v: { size: text.length, mime: 'text/plain', key } },
+      { e: 'content', id: contentId, g: 'blob', v: { size: text.length, mime, key } },
       { e: 'content', id: contentId, g: 'replica', k: backendId, v: replica },
     ]
   }
@@ -50,17 +50,19 @@ describe('purge', () => {
     expect(parts.objects()).toHaveLength(1)
   })
 
-  test('a content another node still uses keeps its bytes', async () => {
+  test('a content another node still uses keeps its bytes, and neither it nor its pictures are marked', async () => {
     const parts = await setup()
     await parts.library.commit([
       ...folder('d', 'D'),
       ...await parts.stored('shared', 'both'),
+      ...await parts.stored('pack', 'pictures', PACK_MIME),
+      { e: 'content', id: 'shared', g: 'thumbs', v: { grid: { pack: 'pack', offset: 0, length: 8 }, tint: '#102030' } },
       ...parts.node('inside', 'in.txt', 'd', 'shared'),
       ...parts.node('outside', 'out.txt', null, 'shared'),
     ])
     await purge(parts, ['d'])
     expect(parts.library.view().nodes.has('inside')).toBe(false)
-    expect(leavingContents(parts.library.view()).size).toBe(0)
+    expect([...parts.library.view().contents.values()].filter(isLeaving)).toEqual([])
     expect(await textOf(parts.library, parts.backends(), 'out.txt')).toBe('both')
   })
 
