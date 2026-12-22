@@ -41,6 +41,7 @@ export const createSiteStore = (session: Pick<SiteSession, 'call' | 'read' | 'up
     read: (path, start, end, signal) => guardStream(session.read(path, start, end, signal)),
     size: path => guard(session.call('size', [path])),
     remove: path => guard(session.call('remove', [path])).then(() => {}),
+    removeFile: (path, size, forGood) => guard(session.call('removeFile', [path, size, forGood])).then(() => {}),
     copy: (from, to, { createOnly = false } = {}) => guard(session.call('copy', [from, to, createOnly])).then(() => {}),
     list: prefix => guard(session.call('list', [prefix])),
   }

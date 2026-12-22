@@ -82,6 +82,8 @@ export const createOnedriveService = (options: OnedriveOptions = {}) => {
     copy303: false,
     /** Optional virtual host (e.g. Mirage) for copy monitor Location. */
     copyMonitorHost: '',
+    /** The paths of what was moved to the recycle bin, in that order. */
+    recycled: [] as string[],
     before: null as null | ((request: MockRequest) => void | Promise<void>),
     after: null as null | ((request: MockRequest, response: MockResponse) => void | Promise<void>),
   }
@@ -404,6 +406,12 @@ export const createOnedriveService = (options: OnedriveOptions = {}) => {
       }
       if (action === '/permanentDelete' && request.method === 'POST') {
         if (target.id === ROOT) return error(400, 'invalidRequest')
+        removeTree(target.id)
+        return answer(204)
+      }
+      if (action === '' && request.method === 'DELETE') {
+        if (target.id === ROOT) return error(400, 'invalidRequest')
+        state.recycled.push(pathOf(target))
         removeTree(target.id)
         return answer(204)
       }

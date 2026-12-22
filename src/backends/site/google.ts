@@ -319,6 +319,12 @@ export const googleAgent: SiteAgent = (port, options) => {
       await removeAll((await filesAt(path)).map(item => item.id))
       return null
     },
+    removeFile: async (path: string, size: number, forGood: boolean) => {
+      const item = (await filesAt(path)).find(each => Number(each.fileSize) === size)
+      if (item && forGood) await removeAll([item.id])
+      else if (item) await accepted(await send(`${API}/files/${encodeURIComponent(item.id)}/trash`, { method: 'POST' }, true), 'a removal')
+      return null
+    },
     copy: async (from: string, to: string, createOnly: boolean) => {
       const [source] = await filesAt(from)
       if (!source) throw failure('not-found', `${from} is not in Google Drive.`)

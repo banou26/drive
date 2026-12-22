@@ -561,7 +561,39 @@ describe('answers OneDrive does not read', () => {
 })
 
 describe('root-anchored crawl', () => {
-  test('lists, reads, and removes third-party files outside the Drive folder while keeping Backend.list scoped to objects/', async () => {
+  test('a file from outside the Drive folder is moved to the recycle bin, unless another has taken its place', async () => {
+    const rig = await onedriveRig()
+    const backend = createExternalBackend(
+      { id: 'od1', kind: 'site', name: 'OneDrive', provider: 'onedrive', jar: 'persistent', folder: FOLDER, encrypted: true, mirror: false },
+      rig.store,
+    )
+    rig.onedrive.seed('Scans/scan.pdf', new TextEncoder().encode('the lease'))
+    const taken = (storedSize: number) => ({ backendId: 'od1', locator: '/Scans/scan.pdf', encrypted: false, storedSize })
+    await backend.remove(taken(12))
+    expect([rig.onedrive.files(), rig.onedrive.state.recycled]).toEqual([['Scans/scan.pdf'], []])
+    await backend.remove(taken(9))
+    expect([rig.onedrive.files(), rig.onedrive.state.recycled]).toEqual([[], ['Scans/scan.pdf']])
+    rig.onedrive.seed('Scans/scan.pdf', new TextEncoder().encode('the lease'))
+    rig.onedrive.state.after = (request, response) => {
+      if (request.method === 'DELETE') response.status = 404
+    }
+    await expect(backend.remove(taken(9))).rejects.toMatchObject({ code: 'not-found' })
+  })
+
+  test('a copy Drive made goes for good, unless another file has taken its place', async () => {
+    const rig = await onedriveRig()
+    const backend = createExternalBackend(
+      { id: 'od1', kind: 'site', name: 'OneDrive', provider: 'onedrive', jar: 'persistent', folder: FOLDER, encrypted: false, mirror: false },
+      rig.store,
+    )
+    const { replica } = await backend.put(new Blob(['the lease']), { place: { path: 'Scans/scan.pdf', tag: 'f1' } })
+    await backend.remove({ ...replica, storedSize: 12 })
+    expect(rig.onedrive.files()).toEqual([`${FOLDER}/Scans/scan.pdf`])
+    await backend.remove(replica)
+    expect([rig.onedrive.files(), rig.onedrive.state.recycled]).toEqual([[], []])
+  })
+
+  test('lists and reads third-party files outside the Drive folder while keeping Backend.list scoped to objects/', async () => {
     const rig = await onedriveRig()
     await rig.store.put('objects/od1-managed', new Blob(['managed']))
     rig.onedrive.seed('Taxes/2025.txt', new TextEncoder().encode('onedrive-notes'))
@@ -581,8 +613,5 @@ describe('root-anchored crawl', () => {
 
     const source = await crawl.open('Taxes/2025.txt', 14)
     expect(await text(source.read(0, 14))).toBe('onedrive-notes')
-
-    await crawl.remove('Taxes/2025.txt')
-    expect(rig.onedrive.files()).toEqual([`${FOLDER}/objects/od1-managed`, 'external.txt'])
   })
 })

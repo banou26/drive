@@ -126,9 +126,9 @@ const PrivacyPage = () => {
           storage. With encryption off, they pass through FKN's servers readable.
         </p>
         <p>
-          A file that Drive deletes from Google Drive or OneDrive is deleted there for good at once. It does not go to that
-          service's trash or recycle bin. On Google Drive this also happens to the older copy when a file is stored again;
-          on OneDrive an overwritten copy can stay in its recycle bin or version history.
+          What Drive stored in Google Drive or OneDrive is deleted there for good and does not go to that service's trash
+          or recycle bin. A file that was there before Drive does. On Google Drive the older copy also goes for good when
+          a file is stored again; on OneDrive an overwritten copy can stay in its recycle bin or version history.
         </p>
         <h2>Share links</h2>
         <p>

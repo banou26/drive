@@ -309,9 +309,14 @@ export const createGoogleService = (options: GoogleOptions = {}) => {
       if (!folder && state.full) return error(403, 'storageQuotaExceeded', headers)
       return json(200, metadata(make({ title: fields.title, mimeType: fields.mimeType, parents, bytes: folder ? null : new Uint8Array() })), headers)
     }
-    const file = /^\/files\/([^/]+)(\/copy)?$/.exec(path)
+    const file = /^\/files\/([^/]+)(\/copy|\/trash)?$/.exec(path)
     const item = file ? live(decodeURIComponent(file[1] ?? '')) : undefined
     if (file && item && item.id !== ROOT) {
+      if (file[2] === '/trash') {
+        if (request.method !== 'POST') return answer(405)
+        item.trashed = true
+        return json(200, metadata(item), headers)
+      }
       if (file[2] && request.method === 'POST') {
         const fields = fieldsOf(request.body)
         const parents = parentsOf(fields)
@@ -468,7 +473,7 @@ export const createGoogleService = (options: GoogleOptions = {}) => {
     return parent && parent.id !== ROOT ? `${pathOf(parent)}/${item.title}` : item.title
   }
 
-  const files = () => [...items.values()].filter(item => !item.trashed && item.mimeType !== FOLDER && item.id !== ROOT)
+  const files = (trashed = false) => [...items.values()].filter(item => item.trashed === trashed && item.mimeType !== FOLDER && item.id !== ROOT)
 
   return {
     handle,
@@ -478,6 +483,8 @@ export const createGoogleService = (options: GoogleOptions = {}) => {
     newSession,
     /** Every file not in the trash by its path from the root, sorted, a path once per file of that title. */
     files: () => files().map(pathOf).sort(),
+    /** The files in the trash by the path they were at, sorted. */
+    trash: () => files(true).map(pathOf).sort(),
     /** Every folder not in the trash by its path from the root, sorted. */
     folders: () => [...items.values()].filter(item => item.id !== ROOT && !item.trashed && item.mimeType === FOLDER).map(pathOf).sort(),
     bytes: (path: string) => files().filter(item => pathOf(item) === path).map(item => item.bytes ?? new Uint8Array()),

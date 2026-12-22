@@ -128,6 +128,18 @@ describe('a readable backend', () => {
     expect(new TextDecoder().decode(objects.get('Docs/a (f1).txt')?.bytes)).toBe('newer')
   })
 
+  test('removing a copy leaves the file alone that took its path since', async () => {
+    const { backend, objects, store } = readable()
+    const { replica } = await backend.put(new Blob(['mine']), { place: place('a.txt', 'f1') })
+    await store.put('a.txt', new Blob(['written by hand since']))
+    await backend.remove(replica)
+    expect(objects.has('a.txt')).toBe(true)
+    await store.put('a.txt', new Blob(['mine']))
+    await backend.remove(replica)
+    await backend.remove(replica)
+    expect(objects.has('a.txt')).toBe(false)
+  })
+
   test('needs a place', async () => {
     const { backend } = readable()
     await expect(backend.put(new Blob(['x']))).rejects.toMatchObject({ code: 'invalid' })

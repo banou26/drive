@@ -76,15 +76,20 @@ export const memoryAgent: SiteAgent = (port, options) => {
     return found.flat()
   }
 
+  const remove = async (file: Listed | null) => {
+    if (file) await request(`/files/${file.id}`, { method: 'DELETE' }).catch((error: Failure) => {
+      if (error.code !== 'not-found') throw error
+    })
+    return null
+  }
+
   const ops: Record<string, (...args: never[]) => Promise<unknown>> = {
     whoami: async () => (await (await request('/me')).json()).name,
     size: async (path: string) => (await fileAt(path))?.size ?? null,
-    remove: async (path: string) => {
+    remove: async (path: string) => remove(await fileAt(path)),
+    removeFile: async (path: string, size: number) => {
       const file = await fileAt(path)
-      if (file) await request(`/files/${file.id}`, { method: 'DELETE' }).catch((error: Failure) => {
-        if (error.code !== 'not-found') throw error
-      })
-      return null
+      return remove(file?.size === size ? file : null)
     },
     copy: async (from: string, to: string, createOnly: boolean) => {
       const file = await fileAt(from)

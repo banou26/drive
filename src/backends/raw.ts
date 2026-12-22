@@ -28,6 +28,11 @@ export type RawStore = {
   size: (path: string) => Promise<number | null>
   /** Resolves for an object already gone. */
   remove: (path: string) => Promise<void>
+  /**
+   * Only where the service has a trash of its own: removes the file of `size` bytes at `path`, and no other of its name,
+   * for good or into that trash. Resolves when there is none of that size.
+   */
+  removeFile?: (path: string, size: number, forGood: boolean) => Promise<void>
   /** A copy made by the store itself where it can. With `createOnly` an existing target rejects `exists`. */
   copy: (from: string, to: string, options?: { createOnly?: boolean }) => Promise<void>
   list: (prefix: string) => Promise<RawEntry[]>

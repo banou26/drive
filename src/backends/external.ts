@@ -71,14 +71,19 @@ const randomName = () => Array.from(crypto.getRandomValues(new Uint8Array(16)), 
 export const createExternalBackend = (entry: BackendEntry, raw: RawStore, options: { chunkSize?: number } = {}): Backend => {
   const stored = (locator: string, storedSize: number, encrypted: boolean): Replica =>
     ({ backendId: entry.id, locator, encrypted, storedSize })
-  const remove = (replica: Replica) => guard(raw.remove(replica.locator))
+  // Only its path tells a readable copy, and another file may be there by now: one of another size is left alone. A path
+  // from the root is that of a file the person had there before Drive, which goes to the service's trash.
+  const remove = async ({ locator, storedSize, encrypted }: Replica) => {
+    if (encrypted) return guard(raw.remove(locator))
+    if (raw.removeFile) return guard(raw.removeFile(locator, storedSize, !locator.startsWith('/')))
+    if (await guard(raw.size(locator)) === storedSize) await guard(raw.remove(locator))
+  }
 
   const toRawPath = (path: string) => crawlLocatorOf(entry, path)
   const crawl: NonNullable<Backend['crawl']> = {
     list: () => guard(raw.list(entry.kind === 'site' ? '/' : '')),
     open: async (path, size, signal) =>
       ({ size, read: (start, end, readSignal) => guardStream(raw.read(toRawPath(path), start, end, readSignal ?? signal)) }),
-    remove: path => guard(raw.remove(toRawPath(path))),
   }
 
   if (entry.encrypted) {

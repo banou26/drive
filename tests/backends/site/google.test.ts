@@ -542,7 +542,45 @@ describe('answers Drive does not read', () => {
 })
 
 describe('root-anchored crawl', () => {
-  test('lists, reads, and removes third-party files outside the Drive folder while keeping Backend.list scoped to objects/', async () => {
+  // Google keeps any number of files of one name in a folder, and only one of them is the one Drive took over.
+  test('a file from outside the Drive folder is moved to the trash alone, whatever else has its name', async () => {
+    const rig = await googleRig()
+    const backend = createExternalBackend(
+      { id: 'gd1', kind: 'site', name: 'Google', provider: 'google-drive', jar: 'persistent', folder: FOLDER, encrypted: true, mirror: false },
+      rig.store,
+    )
+    const seed = (words: string) => rig.google.seed('Scans/scan.pdf', { bytes: new TextEncoder().encode(words) })
+    seed('an older one')
+    seed('the passport')
+    seed('the lease, scanned later')
+    const taken = (storedSize: number) => ({ backendId: 'gd1', locator: '/Scans/scan.pdf', encrypted: false, storedSize })
+    await backend.remove(taken(5))
+    expect(rig.google.files()).toHaveLength(3)
+    await backend.remove(taken(12))
+    expect(rig.google.trash()).toEqual(['Scans/scan.pdf'])
+    expect(rig.google.bytes('Scans/scan.pdf').map(bytes => new TextDecoder().decode(bytes))).toEqual(['an older one', 'the lease, scanned later'])
+    rig.google.state.after = (request, response) => {
+      if (request.method === 'POST' && request.url.includes('/trash')) response.status = 404
+    }
+    await expect(backend.remove(taken(24))).rejects.toMatchObject({ code: 'not-found' })
+  })
+
+  test('a copy Drive made goes for good and alone, whatever the person keeps under its name beside it', async () => {
+    const rig = await googleRig()
+    const backend = createExternalBackend(
+      { id: 'gd1', kind: 'site', name: 'Google', provider: 'google-drive', jar: 'persistent', folder: FOLDER, encrypted: false, mirror: false },
+      rig.store,
+    )
+    const { replica } = await backend.put(new Blob(['the passport']), { place: { path: 'Scans/scan.pdf', tag: 'f1' } })
+    const path = `${FOLDER}/${replica.locator}`
+    rig.google.seed(path, { bytes: new TextEncoder().encode('moved here by hand, from 2020'), created: 1 })
+    rig.google.seed(path, { bytes: new TextEncoder().encode('added by hand later on') })
+    await backend.remove(replica)
+    expect(rig.google.bytes(path).map(bytes => new TextDecoder().decode(bytes)).sort()).toEqual(['added by hand later on', 'moved here by hand, from 2020'])
+    expect(rig.google.trash()).toEqual([])
+  })
+
+  test('lists and reads third-party files outside the Drive folder while keeping Backend.list scoped to objects/', async () => {
     const rig = await googleRig()
     await rig.store.put('objects/gd1-managed', new Blob(['managed']))
     rig.google.seed('Taxes/2025.txt', { bytes: new TextEncoder().encode('tax-notes') })
@@ -562,8 +600,5 @@ describe('root-anchored crawl', () => {
 
     const source = await crawl.open('Taxes/2025.txt', 9)
     expect(await text(source.read(0, 9))).toBe('tax-notes')
-
-    await crawl.remove('Taxes/2025.txt')
-    expect(rig.google.files()).toEqual([`${FOLDER}/objects/gd1-managed`, 'root-note.txt'])
   })
 })

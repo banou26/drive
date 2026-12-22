@@ -21,7 +21,7 @@ test('the privacy page says what is kept of storage a person adds', async ({ pag
     'It is not your browser\'s own session: signing in to that service in a browser tab does not sign Drive in.',
     'That service is reached through FKN\'s servers, so it sees an FKN address and not yours. What you upload and download there counts toward a daily volume: a free FKN account moves 5 GB a day at full speed and is slowed after that until the next day (UTC).',
     'With encryption off, they pass through FKN\'s servers readable.',
-    'A file that Drive deletes from Google Drive or OneDrive is deleted there for good at once. It does not go to that service\'s trash or recycle bin. On Google Drive this also happens to the older copy when a file is stored again; on OneDrive an overwritten copy can stay in its recycle bin or version history.',
+    'What Drive stored in Google Drive or OneDrive is deleted there for good and does not go to that service\'s trash or recycle bin. A file that was there before Drive does. On Google Drive the older copy also goes for good when a file is stored again; on OneDrive an overwritten copy can stay in its recycle bin or version history.',
   ]) await expect(page.getByText(sentence), sentence).toBeVisible()
   await expect(page.getByText('Without the extension')).toHaveCount(0)
   await expect(page.getByText('daily relay volume')).toHaveCount(0)

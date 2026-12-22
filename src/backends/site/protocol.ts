@@ -17,6 +17,8 @@ export const isPageLost = (error: unknown) => (error as { lost?: unknown } | nul
 
 /**
  * What each operation takes and answers. `open` answers no value: it starts a ranged read that each `pull` advances.
+ * `removeFile` removes the newest file of `size` bytes at `path`, for good or into the service's own trash, and does
+ * nothing when there is none.
  * `begin` answers the service's upload handle, which `write`, `commit`, `abort` and `offset` name. `offset` answers how
  * many bytes the service holds for an upload, and rejects `not-found` once it no longer knows it. `ping` answers at once,
  * to tell a page that still runs the agent from one that was replaced.
@@ -30,6 +32,7 @@ export type SiteOps = {
   whoami: { args: [], value: string }
   size: { args: [path: string], value: number | null }
   remove: { args: [path: string], value: null }
+  removeFile: { args: [path: string, size: number, forGood: boolean], value: null }
   copy: { args: [from: string, to: string, createOnly: boolean], value: null }
   list: { args: [prefix: string], value: RawEntry[] }
   open: { args: [path: string, start: number, end: number], value: never }

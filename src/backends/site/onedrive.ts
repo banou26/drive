@@ -429,6 +429,14 @@ export const onedriveAgent: SiteAgent = (port, options) => {
       if (response.status !== 404) await accepted(response, 'a removal')
       return null
     },
+    removeFile: async (path: string, size: number, forGood: boolean) => {
+      const api = await baseOf()
+      const item = await metaOf(api, path)
+      if (!item?.file || item.size !== size) return null
+      const url = `${api}/drive/items/${encodeURIComponent(item.id)}`
+      await accepted(await (forGood ? send(`${url}/permanentDelete`, { method: 'POST' }) : send(url, { method: 'DELETE' })), 'a removal')
+      return null
+    },
     copy: async (from: string, to: string, createOnly: boolean) => {
       const api = await baseOf()
       const src = await metaOf(api, from)

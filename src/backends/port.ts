@@ -38,10 +38,9 @@ export type Backend = {
   inPlace?: (replica: Replica, place: Place) => boolean
   /** Only on such a backend: copies a copy to where `place` puts it and answers the new one. The caller removes the old. */
   move?: (replica: Replica, place: Place) => Promise<Replica>
-  /** Separate read/list/remove access to unencrypted third-party files outside Drive's own managed objects. */
+  /** Separate read and list access to unencrypted third-party files outside Drive's own managed objects. */
   crawl?: {
     list: () => Promise<CrawledObject[]>
     open: (path: string, size: number, signal?: AbortSignal) => Promise<ByteSource>
-    remove: (path: string) => Promise<void>
   }
 }
