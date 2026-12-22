@@ -8,7 +8,7 @@
 # `check` installs dependencies and runs their scripts, so it gets no id-token. `publish` installs
 # nothing from the lockfile: it signs and publishes the artifact `check` built.
 #
-# While banou26/drive is a private repository, npm publishes without a provenance attestation.
+# From a public repository npm adds a provenance attestation by itself.
 name: Publish
 
 on:
@@ -93,6 +93,8 @@ jobs:
     needs: check
     if: needs.check.outputs.changed == 'true'
     runs-on: ubuntu-24.04
+    # Only main may use it, and FKN_RELEASE_KEY belongs in it.
+    environment: release
     timeout-minutes: 45
     permissions:
       id-token: write
