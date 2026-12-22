@@ -2,7 +2,7 @@ import type { Decode } from '../../src/media/describe'
 import type { MediaTools } from '../../src/media/tools'
 
 import { describe } from '../../src/media/describe'
-import { hashFile } from '../../src/media/sha256'
+import { hashFile } from '../../src/crypto/sha256'
 
 /** The size a PNG's IHDR names, as the worker's decoder would answer it. */
 export const pngSize: Decode = async file => {

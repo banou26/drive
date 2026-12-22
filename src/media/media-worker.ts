@@ -2,7 +2,7 @@ import type { Decode } from './describe'
 import type { Reply, Request } from './tools'
 
 import { describe } from './describe'
-import { hashFile } from './sha256'
+import { hashFile } from '../crypto/sha256'
 import { makePicture, makeThumb, shrink } from './thumb'
 
 const running = new Map<number, AbortController>()

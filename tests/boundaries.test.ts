@@ -92,8 +92,8 @@ test('src/library imports only src/library, src/domain and src/platform/port', (
   expect(leaving('src/library', ['src/library', 'src/domain'], ['src/platform/port'])).toEqual([])
 })
 
-test('src/media imports only src/media and src/domain', () => {
-  expect(leaving('src/media', ['src/media', 'src/domain'], [])).toEqual([])
+test('src/media imports only src/media, src/domain and src/crypto', () => {
+  expect(leaving('src/media', ['src/media', 'src/domain', 'src/crypto'], [])).toEqual([])
 })
 
 test('src/site.ts imports nothing', () => {

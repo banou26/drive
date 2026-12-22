@@ -300,7 +300,7 @@ export default defineConfig(() => {
           files: ['src/media/**'],
           rules: {
             'no-restricted-imports': restrictedImports([
-              { group: ['*', '!./**', '!../domain/**'], message: 'src/media imports only src/media and src/domain.' },
+              { group: ['*', '!./**', '!../domain/**', '!../crypto/**'], message: 'src/media imports only src/media, src/domain and src/crypto.' },
             ]),
           },
         },
