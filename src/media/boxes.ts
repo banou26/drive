@@ -42,13 +42,20 @@ export const children = (bytes: Uint8Array, start: number, end: number): Box[] =
 export const child = (bytes: Uint8Array, box: Box | undefined, type: string) =>
   box && children(bytes, box.start, box.end).find(each => each.type === type)
 
-/** The body of the first top level box of `type`, reading only the box headers before it. `null` without one or over `max` bytes. */
-export const readTopBox = async (read: ReadAt, size: number, type: string, max: number): Promise<Uint8Array | null> => {
+/** The top level boxes one after another, reading only their headers. */
+export async function* topBoxes(read: ReadAt, size: number): AsyncGenerator<Box> {
   for (let at = 0, count = 0; at + 8 <= size && count < MAX_BOXES; count++) {
     const box = boxAt(await read(at, Math.min(16, size - at)), at, size)
-    if (!box) return null
-    if (box.type === type) return box.end - box.start > max ? null : read(box.start, box.end - box.start)
+    if (!box) return
+    yield box
     at = box.end
+  }
+}
+
+/** The body of the first top level box of `type`, reading only the box headers before it. `null` without one or over `max` bytes. */
+export const readTopBox = async (read: ReadAt, size: number, type: string, max: number): Promise<Uint8Array | null> => {
+  for await (const box of topBoxes(read, size)) {
+    if (box.type === type) return box.end - box.start > max ? null : read(box.start, box.end - box.start)
   }
   return null
 }

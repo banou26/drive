@@ -1,7 +1,7 @@
 import type { Box, ReadAt } from './boxes'
 import type { Exif } from './exif'
 
-import { child, children, readTopBox, typeOf, u16, u32, u64 } from './boxes'
+import { child, children, topBoxes, typeOf, u16, u32, u64 } from './boxes'
 import { readTiff } from './exif'
 
 const MAX_META = 4 * 1_048_576
@@ -9,8 +9,13 @@ const MAX_EXIF = 1_048_576
 const MAX_PIXELS = 100_000_000
 
 const readMeta = async (read: ReadAt, size: number) => {
-  const meta = await readTopBox(read, size, 'meta', MAX_META)
-  return meta ? { bytes: meta, boxes: children(meta, 4, meta.length) } : null
+  for await (const { type, start, end } of topBoxes(read, size)) {
+    if (type !== 'meta') continue
+    if (end - start > MAX_META) break
+    const bytes = await read(start, end - start)
+    return { at: start, bytes, boxes: children(bytes, 4, bytes.length) }
+  }
+  return null
 }
 
 type Meta = NonNullable<Awaited<ReturnType<typeof readMeta>>>
@@ -20,22 +25,26 @@ const find = (meta: Meta, type: string) => meta.boxes.find(box => box.type === t
 const uint = (bytes: Uint8Array, at: number, size: number) =>
   size === 0 ? 0 : size === 4 ? u32(bytes, at) : size === 8 ? u64(bytes, at) : undefined
 
-const itemOfType = (meta: Meta, type: string): number | undefined => {
+/** The items of a type. One is `packed` when it is compressed, which only a `mime` one can be. */
+const itemsOfType = (meta: Meta, type: string): Array<{ id: number, packed: boolean }> => {
   const { bytes } = meta
   const iinf = find(meta, 'iinf')
-  if (!iinf) return undefined
+  if (!iinf) return []
   const first = iinf.start + (bytes[iinf.start] === 0 ? 6 : 8)
-  for (const infe of children(bytes, first, iinf.end)) {
+  return children(bytes, first, iinf.end).flatMap(infe => {
     const version = bytes[infe.start] ?? 0
-    if (infe.type !== 'infe' || version < 2) continue
+    if (infe.type !== 'infe' || version < 2) return []
     const wide = version >= 3
     const id = wide ? u32(bytes, infe.start + 4) : u16(bytes, infe.start + 4)
-    if (typeOf(bytes, infe.start + (wide ? 10 : 8)) === type) return id
-  }
-  return undefined
+    const at = infe.start + (wide ? 10 : 8)
+    if (id === undefined || typeOf(bytes, at) !== type) return []
+    // Its name, what it is, and how it is packed.
+    const [, , packed] = String.fromCharCode(...bytes.subarray(at + 4, Math.min(infe.end, at + 1_000))).split('\0')
+    return [{ id, packed: type === 'mime' && !!packed }]
+  })
 }
 
-/** Where an item lies in the file, as `[offset, length]` extents. Only items stored at file offsets are found. */
+/** Where an item lies in the file, as `[offset, length]` extents, `null` for one that is put together from others. */
 const extentsOf = (meta: Meta, item: number): Array<[number, number]> | null => {
   const { bytes } = meta
   const iloc = find(meta, 'iloc')
@@ -63,15 +72,18 @@ const extentsOf = (meta: Meta, item: number): Array<[number, number]> | null => 
       if (base === undefined || offset === undefined || length === undefined) return null
       found.push([base + offset, length])
     }
-    if (id === item) return method === 0 ? found : null
+    if (id !== item) continue
+    if (method === 0) return found
+    const idat = find(meta, 'idat')
+    return method === 1 && idat ? found.map(([offset, length]) => [meta.at + idat.start + offset, length]) : null
   }
   return null
 }
 
 const exifOf = async (read: ReadAt, size: number): Promise<Exif> => {
   const meta = await readMeta(read, size)
-  const item = meta ? itemOfType(meta, 'Exif') : undefined
-  const extents = meta && item !== undefined ? extentsOf(meta, item) : null
+  const item = meta ? itemsOfType(meta, 'Exif')[0] : undefined
+  const extents = meta && item ? extentsOf(meta, item.id) : null
   const total = extents?.reduce((sum, [, length]) => sum + length, 0) ?? 0
   if (!extents || total < 4 || total > MAX_EXIF || extents.some(([offset, length]) => offset + length > size)) return {}
   const data = new Uint8Array(total)
@@ -85,6 +97,14 @@ const exifOf = async (read: ReadAt, size: number): Promise<Exif> => {
 
 /** What a HEIF file's `Exif` item says. Reads the top level box headers, `meta` and that item alone. Never throws. */
 export const readHeifExif = (read: ReadAt, size: number): Promise<Exif> => exifOf(read, size).catch(() => ({}))
+
+export type MetadataItem = { type: 'Exif' | 'mime', packed: boolean, extents: Array<[number, number]> | null }
+
+/** A HEIF file's Exif and XMP items, each with where it lies in the file, see `extentsOf`. */
+export const readMetadataItems = async (read: ReadAt, size: number): Promise<MetadataItem[]> => {
+  const meta = await readMeta(read, size)
+  return meta ? (['Exif', 'mime'] as const).flatMap(type => itemsOfType(meta, type).map(({ id, packed }) => ({ type, packed, extents: extentsOf(meta, id) }))) : []
+}
 
 const primaryProperties = (meta: Meta): Box[] => {
   const { bytes } = meta

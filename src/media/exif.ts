@@ -13,7 +13,8 @@ export const EXIF_BYTES = 131_072
 
 const MAX_CAMERA = 100
 const MAX_TEXT = 256
-const TYPE_SIZES: Record<number, number> = { 1: 1, 2: 1, 3: 2, 4: 4, 5: 8, 7: 1, 9: 4, 10: 8 }
+/** Bytes a value of each TIFF type takes. */
+export const TYPE_SIZES: Record<number, number> = { 1: 1, 2: 1, 3: 2, 4: 4, 5: 8, 7: 1, 9: 4, 10: 8 }
 
 type Tiff = { bytes: Uint8Array, start: number, end: number, little: boolean }
 

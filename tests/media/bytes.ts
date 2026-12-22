@@ -15,8 +15,8 @@ export const shortTag = (tag: number, value: number, little: boolean): Tag => ({
 export const rationalTag = (tag: number, values: Array<[number, number]>, little: boolean): Tag =>
   ({ tag, type: 5, count: values.length, data: values.flatMap(([top, bottom]) => [...u32(top, little), ...u32(bottom, little)]) })
 
-/** A TIFF block: IFD0, an EXIF IFD and a GPS IFD, each with the tags given, out of line values after them. */
-export const tiff = (little: boolean, ifds: { root: Tag[], exif?: Tag[], gps?: Tag[] }): number[] => {
+/** A TIFF block: IFD0, an EXIF IFD and a GPS IFD, each with the tags given, out of line values after them, all behind `pixels` bytes. */
+export const tiff = (little: boolean, ifds: { root: Tag[], exif?: Tag[], gps?: Tag[] }, pixels = 0): number[] => {
   const tables: Array<{ name: string, tags: Tag[] }> = [{ name: 'root', tags: [...ifds.root] }]
   if (ifds.exif) tables.push({ name: 'exif', tags: ifds.exif })
   if (ifds.gps) tables.push({ name: 'gps', tags: ifds.gps })
@@ -24,13 +24,13 @@ export const tiff = (little: boolean, ifds: { root: Tag[], exif?: Tag[], gps?: T
   if (ifds.gps) tables[0]!.tags.push({ tag: 0x8825, type: 4, count: 1, data: [] })
   const sizeOf = (tags: Tag[]) => 2 + tags.length * 12 + 4
   const starts: Record<string, number> = {}
-  let at = 8
+  let at = 8 + pixels
   for (const table of tables) {
     starts[table.name] = at
     at += sizeOf(table.tags)
   }
   const extra: number[] = []
-  const out: number[] = [...(little ? ascii('II') : ascii('MM')), ...u16(42, little), ...u32(8, little)]
+  const out: number[] = [...(little ? ascii('II') : ascii('MM')), ...u16(42, little), ...u32(8 + pixels, little), ...Array<number>(pixels).fill(9)]
   for (const table of tables) {
     out.push(...u16(table.tags.length, little))
     for (const tag of table.tags) {
