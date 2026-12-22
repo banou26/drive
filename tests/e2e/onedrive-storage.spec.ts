@@ -125,7 +125,7 @@ test('an expired OAuth token silently refreshes in the hidden frame without disr
   expect(onedrive.state.log.filter(line => line === 'GET onedrive.live.com/').length).toBeGreaterThan(before)
 })
 
-test('putting one path again and again leaves expected files in OneDrive', async ({ page }) => {
+test('each file put at one path is kept in OneDrive, the first under its name and the others beside it', async ({ page }) => {
   await shell(page)
   await readable(page)
   const written = await within(page.evaluate(async name => {
@@ -141,9 +141,10 @@ test('putting one path again and again leaves expected files in OneDrive', async
     return true
   }, READABLE), 'three puts', 30_000)
   expect(written).toBe(true)
-  expect(onedrive.files()).toEqual(['Readable/notes/o (t).txt', 'Readable/notes/o.txt'])
-  expect(Buffer.from(onedrive.bytes('Readable/notes/o (t).txt')[0] ?? []).toString()).toBe('third time')
-  expect(Buffer.from(onedrive.bytes('Readable/notes/o.txt')[0] ?? []).toString()).toBe('first')
+  const beside = expect.stringMatching(/^Readable\/notes\/o \([0-9a-f]{8}\)\.txt$/)
+  expect(onedrive.files()).toEqual([beside, beside, 'Readable/notes/o.txt'])
+  const texts = onedrive.files().map(path => Buffer.from(onedrive.bytes(path)[0] ?? []).toString())
+  expect([texts.slice(0, 2).sort(), texts[2]]).toEqual([['second', 'third time'], 'first'])
 })
 
 test('a file deleted for good is removed permanently from OneDrive', async ({ page }) => {

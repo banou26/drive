@@ -112,7 +112,7 @@ test('an encrypted file and a readable one in a folder reach Google Drive and co
   expect(framesAt(page, USERCONTENT).length).toBeGreaterThan(0)
 })
 
-test('putting one path again and again leaves one file in Google Drive, of the last bytes', async ({ page }) => {
+test('each file put at one path is kept in Google Drive, the first under its name and the others beside it', async ({ page }) => {
   await shell(page)
   await readable(page)
   const written = await within(page.evaluate(async name => {
@@ -128,9 +128,10 @@ test('putting one path again and again leaves one file in Google Drive, of the l
     return true
   }, READABLE), 'three puts', 30_000)
   expect(written).toBe(true)
-  expect(google.files()).toEqual(['Readable/notes/o (t).txt', 'Readable/notes/o.txt'])
-  expect(Buffer.from(google.bytes('Readable/notes/o (t).txt')[0] ?? []).toString()).toBe('third time')
-  expect(Buffer.from(google.bytes('Readable/notes/o.txt')[0] ?? []).toString()).toBe('first')
+  const beside = expect.stringMatching(/^Readable\/notes\/o \([0-9a-f]{8}\)\.txt$/)
+  expect(google.files()).toEqual([beside, beside, 'Readable/notes/o.txt'])
+  const texts = google.files().map(path => Buffer.from(google.bytes(path)[0] ?? []).toString())
+  expect([texts.slice(0, 2).sort(), texts[2]]).toEqual([['second', 'third time'], 'first'])
 })
 
 test('a file deleted for good is removed from Google Drive', async ({ page }) => {

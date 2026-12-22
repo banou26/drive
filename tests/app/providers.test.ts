@@ -148,6 +148,30 @@ describe('providers', () => {
     expect(await d.read('a.txt')).toBe('one')
   })
 
+  test('nothing is switched off while it cannot be seen what other devices did', async () => {
+    const { w, d } = await setup()
+    let out = false
+    const box = await d.storage.add(dav('Box', false))
+    await d.addFile('f1', 'a.txt', 'one', [FKN_BACKEND, box])
+    const away = await w.device({ files: files => ({ ...files, list: () => (out ? Promise.reject(platformError('unavailable', 'offline')) : files.list()) }) })
+    out = true
+    await expect(createProviders(away.parts).set('f1', box, false)).rejects.toThrow('Storage cannot be reached.')
+    const { omitted, replicas } = away.library.view().contents.get('c-f1')!
+    expect([omitted, replicas.map(({ backendId }) => backendId).sort()]).toEqual([undefined, [FKN_BACKEND, box].sort()])
+  })
+
+  test('a copy that another device made on storage while it was removed from Drive is none that stays', async () => {
+    const { w, d, providers } = await setup()
+    const box = await d.storage.add(dav('Box', false))
+    await d.addFile('f1', 'a.txt', 'one', [FKN_BACKEND])
+    const away = await w.device()
+    await d.storage.remove(box)
+    await away.library.commit([{ e: 'content', id: 'c-f1', g: 'replica', k: box, v: { locator: 'a.txt', encrypted: false, storedSize: 3 } }])
+    await d.library.sync()
+    await expect(providers.set('f1', FKN_BACKEND, false)).rejects.toThrow('at least one storage')
+    expect(await d.read('a.txt')).toBe('one')
+  })
+
   test('one switched off without a connection is looked at again once there is one, and stays when it is the last', async () => {
     const { w, d, providers } = await setup()
     let out = false

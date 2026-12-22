@@ -69,12 +69,17 @@ describe('sharing a file kept elsewhere', () => {
   })
 
   test('ending the link stores the FKN copy again when another device has let go of the other copy', async () => {
-    const { w, d, primary, share } = await setup(false)
+    const { w, d, primary, share, sharedAt } = await setup(false)
     await share()
     const old = replicaOn(d.library, 'c-f1', FKN_BACKEND)!
     const away = await w.device()
     await createProviders(away.parts).set('f1', primary, false)
+    d.wraps.set(FKN_BACKEND, backend => ({ ...backend, put: () => Promise.reject(platformError('unavailable', 'offline')) }))
+    await expect(stopSharing(d.parts, 'f1')).rejects.toThrow('offline')
+    expect(sharedAt()).not.toBe(null)
+    d.wraps.clear()
     await stopSharing(d.parts, 'f1')
+    expect(sharedAt()).toBe(null)
     const now = replicaOn(d.library, 'c-f1', FKN_BACKEND)!
     expect(now.locator).not.toBe(old.locator)
     await d.pass()
