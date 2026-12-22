@@ -64,6 +64,11 @@ describe('selectors', () => {
     expect(subtreeOf(view, ['mid', 'top', 'leaf', 'nope']).sort()).toEqual(['a', 'b', 'leaf', 'mid', 'top'])
     expect(subtreeOf(view, ['mid'])).toEqual(['mid', 'leaf'])
   })
+
+  test('subtreeOf takes a folder of 200,000 files', () => {
+    const files = Array.from({ length: 200_000 }, (_, index) => file(`f${index}`, 'photos'))
+    expect(subtreeOf(viewOf([folder('photos', null), ...files]), ['photos'])).toHaveLength(200_001)
+  })
 })
 
 describe('trash', () => {

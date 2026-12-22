@@ -83,7 +83,7 @@ export const subtreeOf = (view: LibraryView, ids: readonly Id[]): Id[] => {
     const id = queue[index]
     if (id === undefined || seen.has(id)) continue
     seen.add(id)
-    queue.push(...childrenOf(view, id).map(child => child.id))
+    for (const child of childrenOf(view, id)) queue.push(child.id)
   }
   return [...seen]
 }

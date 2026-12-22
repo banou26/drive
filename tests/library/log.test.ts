@@ -29,3 +29,12 @@ test('a failed flush is retried with its exact batch at seq 1, and a commit made
   await b.sync()
   expect(plain(b.view())).toEqual(plain(a.view()))
 })
+
+test('a commit of 200,000 ops, as deleting that many files at once makes, is stored', async () => {
+  const { device, open, bytes } = world()
+  const library = open(device().files, { writer: 'writerA01' })
+  await library.sync()
+  await library.commit(Array.from({ length: 200_000 }, (_, index) => ({ e: 'file', id: `f${index}`, g: 'dead', v: true })))
+  const stored = await decodeSegment(bytes(segmentPath('writerA01', 1)) ?? new Uint8Array())
+  expect(typeof stored === 'object' && stored.ops.length).toBe(200_000)
+})

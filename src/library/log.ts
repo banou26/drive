@@ -96,7 +96,7 @@ export const createLog = (
     push: ops =>
       new Promise<void>((resolve, reject) => {
         if (closed) return reject(new Error('The library is closed.'))
-        queued.ops.push(...ops)
+        for (const op of ops) queued.ops.push(op)
         queued.waiters.push({ resolve, reject })
         schedule(options.flushDelay)
       }),
