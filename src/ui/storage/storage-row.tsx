@@ -18,7 +18,7 @@ import { messageOf } from '../shared/message'
 import Meter from '../shared/meter'
 import { describeStorage, signInLine, testLine } from './describe'
 
-const rowStyle = css`
+export const rowStyle = css`
   display: flex;
   align-items: flex-start;
   gap: 8px;
@@ -26,7 +26,7 @@ const rowStyle = css`
   border-bottom: 1px solid var(--border);
 `
 
-const mainStyle = css`
+export const mainStyle = css`
   display: grid;
   flex: 1;
   gap: 8px;
@@ -35,7 +35,7 @@ const mainStyle = css`
   font-size: 14px;
 `
 
-const nameStyle = css`
+export const nameStyle = css`
   display: flex;
   flex-wrap: wrap;
   align-items: baseline;
@@ -52,7 +52,7 @@ const nameStyle = css`
   }
 `
 
-const lineStyle = css`
+export const lineStyle = css`
   display: flex;
   flex-wrap: wrap;
   align-items: center;

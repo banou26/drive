@@ -8,7 +8,7 @@ import { fknCopy, linkName, originalOf } from '../domain/share-manifest'
 import { expiredTrash, isTrashed, subtreeOf } from '../domain/tree'
 import { FKN_BACKEND, isFile } from '../domain/types'
 import { platformError } from '../platform/port'
-import { isLeaving, leave, leaveCopy, referencedContents } from './policy'
+import { isLeaving, isPassing, leave, leaveCopy, pass, referencedContents } from './policy'
 
 /** The library, the backends its current view names, what is random but the same each time the app opens on this device, and the clock. */
 export type Parts = { library: Library, backends: () => ReadonlyMap<string, Backend>, seed?: string, now?: () => number }
@@ -85,6 +85,7 @@ export const withdraw = async (
   await library.commit([
     ...kept.flatMap(content => content.replicas.filter(replica => replica.backendId === backendId).flatMap((replica): Draft[] =>
       [{ e: 'content', id: content.id, g: 'replica', k: backendId, v: null }, ...leaveCopy(content, replica)])),
+    ...kept.filter(content => backendId === FKN_BACKEND && isPassing(content)).map(({ id }) => pass(id, false)),
     ...ids.filter(id => !marked.has(id)).map(id => omit(id, false)),
     ...(kept.length > 0 ? also : []),
   ])

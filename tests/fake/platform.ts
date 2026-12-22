@@ -97,6 +97,7 @@ export const createFakePlatform = (server: FakeServer, options: FakeDeviceOption
   const failures = new Map<Member, PlatformErrorCode>()
   const relay = { calls: [] as { url: string, headers: Record<string, string> }[], refused: false }
   const holds = new Map<Member, Promise<void>>()
+  const waiting = new Map<Member, number>()
 
   const saveDevice = () => options.persist?.({ ...device }) ?? Promise.resolve()
 
@@ -112,7 +113,9 @@ export const createFakePlatform = (server: FakeServer, options: FakeDeviceOption
     const account = device.account
     const failure = failures.get(member)
     failures.delete(member)
+    waiting.set(member, (waiting.get(member) ?? 0) + 1)
     await holds.get(member)
+    waiting.set(member, (waiting.get(member) ?? 0) - 1)
     if (failure) throw fail(failure, `${member} failed`)
     if (pinned && device.account !== account) throw fail('account-changed', MESSAGES.accountChanged)
     return run(account)
@@ -261,7 +264,7 @@ export const createFakePlatform = (server: FakeServer, options: FakeDeviceOption
           const { files } = server.account(name)
           const limits = server.state.limits
           const previous = files.get(path)
-          if (data.length > limits.maxFileBytes) throw fail('invalid', MESSAGES.tooLarge)
+          if (data.length > limits.maxFileBytes) throw fail('too-large', MESSAGES.tooLarge)
           if (!previous && files.size >= limits.maxFiles) throw fail('object-cap', MESSAGES.fileCap)
           if (server.usedBytes(name) - (previous?.data.length ?? 0) + data.length > limits.quotaBytes) {
             throw fail('quota', MESSAGES.quota)
@@ -293,7 +296,7 @@ export const createFakePlatform = (server: FakeServer, options: FakeDeviceOption
           const size = data instanceof Blob ? data.size : putOptions.size
           if (typeof size !== 'number' || !Number.isSafeInteger(size) || size < 0) throw fail('invalid', MESSAGES.badSize)
           if (putOptions.key !== undefined && !isKey(putOptions.key)) throw fail('invalid', MESSAGES.badKey)
-          if (size > MAX_OBJECT_BYTES) throw fail('invalid', MESSAGES.objectTooLarge)
+          if (size > MAX_OBJECT_BYTES) throw fail('too-large', MESSAGES.objectTooLarge)
           const name = storing(account)
           const limits = server.state.limits
           if (server.ownObjects(name).length >= limits.maxObjects) throw fail('object-cap', MESSAGES.objectCap)
@@ -387,6 +390,8 @@ export const createFakePlatform = (server: FakeServer, options: FakeDeviceOption
     failNext: (member: Member, code: PlatformErrorCode) => {
       failures.set(member, code)
     },
+    /** How many calls of a held member wait. */
+    held: (member: Member) => waiting.get(member) ?? 0,
     hold: (member: Member): (() => void) => {
       let release = () => {}
       holds.set(member, new Promise<void>(resolve => {

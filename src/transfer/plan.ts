@@ -18,6 +18,40 @@ const IGNORED = new Set(['.ds_store', 'thumbs.db', 'desktop.ini'])
 
 const MAX_MIME = 255
 
+/** The type a file is stored as. */
+export const mimeOf = ({ type }: { type?: string }): string =>
+  (type && type.length <= MAX_MIME ? type : 'application/octet-stream')
+
+export const newFolder = (id: Id, name: string, parent: Id | null, born: number): Draft[] => [
+  { e: 'folder', id, g: 'born', v: born },
+  { e: 'folder', id, g: 'name', v: name },
+  { e: 'folder', id, g: 'parent', v: parent },
+]
+
+/** Finds folders by their names under `parentId`, a live one each, and gives those that are missing an id. `drafts` makes them. */
+export const foldersUnder = (view: LibraryView, parentId: Id | null, context: { now: number, newId: () => Id }) => {
+  const drafts: Draft[] = []
+  const made = new Map<string, Id>()
+  return {
+    drafts,
+    at: (path: readonly string[]): Id | null => {
+      let parent = parentId
+      for (const name of path) {
+        const key = `${parent ?? ''}/${name}`
+        let id = made.get(key) ?? childrenOf(view, parent)
+          .find(node => !isFile(node) && node.name === name && !isTrashed(view, node.id))?.id
+        if (id === undefined) {
+          id = context.newId()
+          drafts.push(...newFolder(id, name, parent, context.now))
+        }
+        made.set(key, id)
+        parent = id
+      }
+      return parent
+    },
+  }
+}
+
 /** The folders `picked` needs under `parentId` (an existing live folder of the same name is reused) and one job per file. */
 export const planAdd = (
   view: LibraryView,
@@ -25,27 +59,7 @@ export const planAdd = (
   parentId: Id | null,
   context: { owner: string, now: number, newId: () => Id },
 ): { drafts: Draft[], planned: Planned[] } => {
-  const drafts: Draft[] = []
-  const made = new Map<string, Id>()
-  const folderFor = (path: readonly string[]): Id | null => {
-    let parent = parentId
-    for (const name of path) {
-      const key = `${parent ?? ''}/${name}`
-      let id = made.get(key) ?? childrenOf(view, parent)
-        .find(node => !isFile(node) && node.name === name && !isTrashed(view, node.id))?.id
-      if (id === undefined) {
-        id = context.newId()
-        drafts.push(
-          { e: 'folder', id, g: 'born', v: context.now },
-          { e: 'folder', id, g: 'name', v: name },
-          { e: 'folder', id, g: 'parent', v: parent },
-        )
-      }
-      made.set(key, id)
-      parent = id
-    }
-    return parent
-  }
+  const folders = foldersUnder(view, parentId, context)
   const planned = picked
     .filter(pick => !IGNORED.has(pick.file.name.toLowerCase()))
     .map((pick): Planned => {
@@ -55,10 +69,10 @@ export const planAdd = (
         owner: context.owner,
         nodeId: context.newId(),
         contentId: context.newId(),
-        parentId: folderFor(pick.path),
+        parentId: folders.at(pick.path),
         name: file.name,
         size: file.size,
-        mime: file.type && file.type.length <= MAX_MIME ? file.type : 'application/octet-stream',
+        mime: mimeOf(file),
         modifiedAt: file.lastModified,
         addedAt: context.now,
         phase: 'queued',
@@ -69,12 +83,12 @@ export const planAdd = (
       }
       return pick.handle ? { job, file, handle: pick.handle } : { job, file }
     })
-  return { drafts, planned }
+  return { drafts: folders.drafts, planned }
 }
 
 export type Committable = UploadJob & { stored: Stored }
 
-const liveFolder = (view: LibraryView, id: Id) => {
+export const liveFolder = (view: LibraryView, id: Id) => {
   const node = view.nodes.get(id)
   return node !== undefined && !isFile(node) && !isTrashed(view, id)
 }

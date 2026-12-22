@@ -14,6 +14,7 @@ import type { Presence, Uploads } from '../transfer/uploads'
 import type { VideoFrames } from '../transfer/video-thumbs'
 import type { Actions } from './actions'
 import type { Albums } from './albums'
+import type { AppCommands } from './apps'
 import type { CrawlStore } from './crawl'
 import type { ProviderCommands } from './providers'
 import type { StorageCommands } from './storage'
@@ -38,6 +39,7 @@ import { createUploads } from '../transfer/uploads'
 import { createVideoThumbs } from '../transfer/video-thumbs'
 import { createActions } from './actions'
 import { createAlbums } from './albums'
+import { createApps } from './apps'
 import { createCrawl } from './crawl'
 import { createProviders } from './providers'
 import { createStorage } from './storage'
@@ -58,6 +60,8 @@ export type Session = {
   quota: QuotaStore
   actions: Actions
   albums: Albums
+  /** The FKN apps the person lets add files. */
+  apps: AppCommands
   /** The session's media tools, closed with it. */
   media: MediaTools
   /** The bytes of one small picture. */
@@ -241,6 +245,7 @@ export const createSession = (options: SessionOptions): Session => {
   const providers = createProviders({ ...parts, refreshQuota: refresh, onRemoved: crawl.dropPath, adopt: crawl.adopt })
   const actions = createActions(library, { now })
   const albums = createAlbums(library, { now })
+  const apps = createApps(library, { now })
   const thumbs = createPackReader({ parts, health })
   const backfill = createBackfill({ parts, media: options.media, packs, videos, locks: options.locks, health })
   let uploading = false
@@ -289,6 +294,7 @@ export const createSession = (options: SessionOptions): Session => {
     quota,
     actions,
     albums,
+    apps,
     media: options.media,
     thumb: thumbs.read,
     download: { file: id => downloadFile(parts, id), selection: ids => downloadSelection(parts, ids) },

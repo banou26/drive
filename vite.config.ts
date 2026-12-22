@@ -18,7 +18,7 @@ const restrictedImports = (patterns: Pattern[]): ['error', { patterns: Pattern[]
 
 const LIB_ONLY_IN_FKN: Pattern = {
   regex: '^(@fkn/lib|@banou/fkn-3p-auth|@banou/social)(/|$)',
-  message: 'Only src/platform/fkn.ts imports @fkn/lib and the packages built on it (@banou/fkn-3p-auth, @banou/social).',
+  message: 'Only src/platform imports @fkn/lib and the packages built on it (@banou/fkn-3p-auth, @banou/social).',
 }
 const NO_TESTS: Pattern = { regex: '(^|/)tests/', message: 'Shipping code does not import from tests/.' }
 
@@ -203,7 +203,7 @@ export default defineConfig(() => {
           rules: { 'no-restricted-imports': restrictedImports([LIB_ONLY_IN_FKN, NO_TESTS]) },
         },
         {
-          files: ['src/platform/fkn.ts'],
+          files: ['src/platform/fkn.ts', 'src/platform/fkn-files.ts', 'src/package/index.ts'],
           rules: { 'no-restricted-imports': restrictedImports([NO_TESTS]) },
         },
         {
@@ -271,8 +271,8 @@ export default defineConfig(() => {
           rules: {
             'no-restricted-imports': restrictedImports([
               {
-                group: ['*', '!./**', '!../backends/**', '!../library/**', '!../domain/**', '!../media/**', '!../platform/port', '!../sw/protocol'],
-                message: 'src/transfer imports only src/transfer, src/backends, src/library, src/domain, src/media, src/platform/port and src/sw/protocol.',
+                group: ['*', '!./**', '!../backends/**', '!../library/**', '!../domain/**', '!../crypto/**', '!../media/**', '!../platform/port', '!../sw/protocol'],
+                message: 'src/transfer imports only src/transfer, src/backends, src/library, src/domain, src/crypto, src/media, src/platform/port and src/sw/protocol.',
               },
             ]),
           },

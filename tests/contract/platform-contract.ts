@@ -210,7 +210,7 @@ export const platformContract = (name: string, make: () => ContractSubject | Pro
       test('one file is at most 100,000,000 bytes', { timeout: HEAVY }, async () => {
         const { platform } = await make()
         const base = dir()
-        expect(await codeOf(platform.files.write(`${base}/over`, new Uint8Array(100_000_001)))).toBe('invalid')
+        expect(await codeOf(platform.files.write(`${base}/over`, new Uint8Array(100_000_001)))).toBe('too-large')
         await platform.files.write(`${base}/limit`, new Uint8Array(100_000_000))
         expect((await platform.files.list()).find(item => item.path === `${base}/limit`)?.size).toBe(100_000_000)
         await platform.files.remove(`${base}/limit`)

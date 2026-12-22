@@ -17,6 +17,7 @@ const art = [pkg.fkn?.background, pkg.fkn?.cover, ...(pkg.fkn?.screenshots ?? []
 const EXPECTED = [
   'LICENSE',
   'README.md',
+  'dist/index.d.ts',
   'dist/index.js',
   ...(signed ? ['fkn.json'] : []),
   'package.json',
@@ -33,13 +34,15 @@ check(pkg.main === 'dist/index.js', `package.json main is ${pkg.main}`)
 
 const entry = read('dist/index.js')
 check(entry.trim() !== '', 'dist/index.js is missing or empty: run npm run build:package')
-for (const [pattern, what] of [
-  [/\bimport\s*[\w${*"'`]/, 'a static import'],
-  [/\bexport\b[^;]*\bfrom\s*["'`]/, 'an export from'],
-  [/\bimport\s*\(/, 'a dynamic import()'],
-  [/\bnew URL\(/, 'a new URL('],
-]) check(!pattern.test(entry), `dist/index.js contains ${what}`)
-check(!entry.includes('@fkn/lib'), 'dist/index.js names @fkn/lib')
+// The publish job has no dependencies installed, and there the file is the one checked here before.
+if (!signed) {
+  const { parseSync } = await import('vite-plus')
+  const { staticImports, dynamicImports, staticExports, importMetas } = parseSync('index.js', entry).module
+  check(staticImports.length === 0, 'dist/index.js contains a static import')
+  check(dynamicImports.length === 0, 'dist/index.js contains a dynamic import()')
+  check(staticExports.length === 0, 'dist/index.js contains an export')
+  check(importMetas.length === 0, 'dist/index.js contains import.meta')
+}
 
 const report = (json => (Array.isArray(json) ? json[0] : Object.values(json ?? {})[0]))(
   JSON.parse(execFileSync('npm', ['pack', '--dry-run', '--json', '--ignore-scripts'], { cwd: root, encoding: 'utf8' })),

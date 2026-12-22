@@ -5,6 +5,7 @@ import type { Library } from '../library/library'
 import { validName } from '../domain/name'
 import { isTrashed, parentOf, subtreeOf } from '../domain/tree'
 import { isFile } from '../domain/types'
+import { newFolder } from '../transfer/plan'
 
 export { validName }
 
@@ -42,11 +43,7 @@ export const createActions = (library: Library, options: { now: () => number, ne
       if (valid === null) return refuse('That name cannot be used.')
       if (!liveFolder(library.view(), parentId)) return refuse('That folder is gone.')
       const id = newId()
-      await library.commit([
-        { e: 'folder', id, g: 'born', v: options.now() },
-        { e: 'folder', id, g: 'name', v: valid },
-        { e: 'folder', id, g: 'parent', v: parentId },
-      ])
+      await library.commit(newFolder(id, valid, parentId, options.now()))
       return id
     },
     rename: (id, name) => {

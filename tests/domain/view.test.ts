@@ -219,6 +219,16 @@ describe('project', () => {
     expect(viewOf([{ e: 'share', id: 's1', g: 'info', v: info }, { e: 'share', id: 's1', g: 'dead', v: true }]).shares.size).toBe(0)
   })
 
+  test('an app is there while it is allowed, and its folder is known again once it is allowed again', () => {
+    const allow = (v: number | null): Draft => ({ e: 'app', id: 'app1', g: 'allow', v })
+    const folder: Draft = { e: 'app', id: 'app1', g: 'folder', v: 'd1' }
+    expect(viewOf([allow(5)]).apps.get('app1')).toEqual({ id: 'app1', allowedAt: 5, folder: null })
+    expect(viewOf([allow(5), folder]).apps.get('app1')).toEqual({ id: 'app1', allowedAt: 5, folder: 'd1' })
+    expect(viewOf([allow(5), folder, allow(null)]).apps.size).toBe(0)
+    expect(viewOf([folder]).apps.size).toBe(0)
+    expect(viewOf([allow(5), folder, allow(null), allow(6)]).apps.get('app1')).toEqual({ id: 'app1', allowedAt: 6, folder: 'd1' })
+  })
+
   test('an album change leaves the nodes and contents maps as they were', () => {
     const registers = emptyRegisters()
     const first = project(emptyView(), registers, apply(registers, stamped([...folder('d1'), blob])))

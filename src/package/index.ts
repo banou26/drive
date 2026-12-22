@@ -1,105 +1,41 @@
-import icon from '../../public/drive.svg?raw'
+import { onConnect, onVisibilityChange } from '@fkn/lib/packages'
 
-const CSS = `
-:root {
-  color-scheme: light dark;
-  --bg: #f6f7f9;
-  --text: #14161a;
-  --control: #e6e9ef;
-  --control-hover: #d9dee7;
-  --border-strong: #c0c7d4;
-  --accent: #1a66e6;
-  --accent-hover: #1557c7;
-  --accent-ink: #ffffff;
-  --focus: #1a66e6;
-}
-@media (prefers-color-scheme: dark) {
-  :root {
-    --bg: #0f0f0f;
-    --text: #f2f2f2;
-    --control: #242424;
-    --control-hover: #2e2e2e;
-    --border-strong: #3d3d3d;
-    --accent: #4c8dff;
-    --accent-hover: #649eff;
-    --accent-ink: #0f0f0f;
-    --focus: #6ca2ff;
-  }
-}
-body {
-  margin: 0;
-  background: var(--bg);
-  color: var(--text);
-  font-family: system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
-  line-height: 1.45;
-  -webkit-font-smoothing: antialiased;
-}
-main {
-  box-sizing: border-box;
-  min-height: 100vh;
-  padding: 24px 16px;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  gap: 16px;
-}
-main svg {
-  width: 72px;
-  height: 72px;
-}
-h1 {
-  margin: 0;
-  font-size: 24px;
-  font-weight: 600;
-}
-nav {
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: center;
-  gap: 8px;
-}
-a {
-  display: inline-flex;
-  align-items: center;
-  height: 36px;
-  padding: 0 16px;
-  border: 1px solid var(--border-strong);
-  border-radius: 6px;
-  background: var(--control);
-  color: inherit;
-  font-size: 14px;
-  text-decoration: none;
-  transition: background 120ms;
-}
-a:hover {
-  background: var(--control-hover);
-}
-a:first-child {
-  border-color: transparent;
-  background: var(--accent);
-  color: var(--accent-ink);
-}
-a:first-child:hover {
-  background: var(--accent-hover);
-}
-a:focus-visible {
-  outline: 2px solid var(--focus);
-  outline-offset: 2px;
-}
-@media (prefers-reduced-motion: reduce) {
-  a {
-    transition: none;
-  }
-}
-`
+import type { App } from '../app/follow'
+import type { Files } from './files'
 
-const link = (label: string, href: string) => `<a href="${href}" target="_blank" rel="noopener noreferrer">${label}</a>`
+import { followAccount } from '../app/follow'
+import { createFknBackend, roomIn } from '../backends/fkn'
+import { browserChannel, browserLocks } from '../library/browser'
+import { createLibrary } from '../library/library'
+import { createFknFiles } from '../platform/fkn-files'
+import { askerOf, DRIVE_FILES, filesFor } from './files'
+import { askPerson, clearPage, drawLauncher } from './page'
 
-document.documentElement.lang = 'en'
-document.title = 'Drive'
-document.head.insertAdjacentHTML('beforeend', `<style>${CSS}</style>`)
-document.body.insertAdjacentHTML(
-  'beforeend',
-  `<main>${icon.replace('<svg', '<svg aria-hidden="true"')}<h1>Drive</h1><nav>${link('Open Drive', 'https://drive.fkn.app/')}${link('Open Photos', 'https://photos.fkn.app/')}</nav></main>`,
-)
+const platform = createFknFiles()
+let app: App<Files> | null = null
+
+/** Drive's files, opened for the first app that connects and not in a tab that shows the launcher. */
+const files = () => {
+  app ??= followAccount(platform, account => {
+    const library = createLibrary({ files: platform.files, channel: browserChannel, locks: browserLocks })
+    return { account, library, fkn: createFknBackend(platform.objects), room: async () => roomIn(await platform.files.quota()), close: library.close }
+  })
+  return app
+}
+
+const asking = new Map<string, Promise<boolean>>()
+
+/** An app that asks again while its question is drawn waits for the same answer. */
+const question = (name: string) => {
+  const answer = asking.get(name) ?? askPerson(name, onVisibilityChange).finally(() => asking.delete(name))
+  asking.set(name, answer)
+  return answer
+}
+
+drawLauncher()
+onConnect(info => {
+  const asker = askerOf(info)
+  if (!asker || info.protocol !== DRIVE_FILES) throw new Error(`Drive answers the apps it knows, on ${DRIVE_FILES}.`)
+  if (!app) clearPage()
+  return filesFor(files(), asker, { question })
+})

@@ -14,9 +14,10 @@ import { FKN_BACKEND } from '../domain/types'
 import { pool } from '../library/sync'
 import { errorCode, platformError } from '../platform/port'
 import {
-  hasCopy, isGone, isNamed, isTaken, leaveCopy, leavingContents, leavingCopies, liveContents, markGone, misplacedCopies, missingCopies, placeFor,
-  placeOf, targetsOf,
+  hasCopy, isGone, isNamed, isTaken, leaveCopy, leavingContents, leavingCopies, liveContents, markGone, misplacedCopies, missingCopies, passedContents,
+  placeFor, placeOf, targetsOf,
 } from './policy'
+import { withdraw } from './purge'
 
 export type BackendProgress = { wanted: number, present: number, misplaced: number, error: PlatformErrorCode | null }
 
@@ -357,6 +358,8 @@ export const createReconciler = (options: {
     try {
       while (ready()) {
         const before = library.view()
+        const passed = passedContents(before).slice(0, REMOVALS)
+        if (passed.length > 0) await withdraw(parts, FKN_BACKEND, passed.map(({ id }) => id))
         // The removals go on beside the copies: neither a long run of these nor a storage that never answers holds up the other.
         const beside: Promise<unknown>[] = []
         const remove = () => void beside.push(...removals().map(attempt))

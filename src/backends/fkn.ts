@@ -1,4 +1,4 @@
-import type { Platform } from '../platform/port'
+import type { Platform, Quota } from '../platform/port'
 import type { Backend, StoredCopy } from './port'
 
 import { FKN_BACKEND } from '../domain/types'
@@ -9,6 +9,12 @@ const RECORD_OVERHEAD = 28
 /** What an object of `size` bytes counts against the quota: 28 bytes per 1 MiB record, at least one record. */
 export const sealedSize = (size: number): number =>
   size + RECORD_OVERHEAD * Math.max(1, Math.ceil(size / RECORD_BYTES))
+
+// Kept free for the small writes that record deletions.
+const RESERVE = 4 * 1_048_576
+
+/** How many bytes objects may still take. */
+export const roomIn = ({ remaining }: Quota): number => Math.max(0, remaining - RESERVE)
 
 /** FKN object storage. The platform seals every object itself, so a replica here is always `encrypted`. */
 export const createFknBackend = (objects: Platform['objects']): Backend => ({

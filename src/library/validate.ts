@@ -145,6 +145,8 @@ const RULES: Record<Op['g'], { entities: Entity[], value: (value: unknown, e: En
   ending: { entities: ['share'], value: isBoolean },
   cover: { entities: ['album'], value: orNull(isId) },
   item: { entities: ['album'], value: orNull(isCount) },
+  allow: { entities: ['app'], value: orNull(isCount) },
+  folder: { entities: ['app'], value: isId },
   dead: { entities: ['folder', 'file', 'content', 'backend', 'album', 'share'], value: value => value === true },
 }
 

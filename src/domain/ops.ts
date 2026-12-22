@@ -10,6 +10,7 @@ import type { BackendConfig, Id, Media, Replica, Share, Stamp, StorageSettings, 
  * that the person chose to include places.
  * An album exists once `info` is set; an `item` is keyed by the file's id and holds when it was added.
  * A share exists once `info` is set and is written once; `ending` and `dead` are its only later changes.
+ * An app may add files while `allow` holds when the person let it. `folder` outlives that, for when they let it again.
  * A batch that creates an entity carries all of them, and a batch is never split across segments.
  */
 export type Op =
@@ -30,6 +31,8 @@ export type Op =
   | { s: Stamp, e: 'album', id: Id, g: 'item', k: Id, v: number | null }
   | { s: Stamp, e: 'share', id: Id, g: 'info', v: Omit<Share, 'id' | 'ending'> }
   | { s: Stamp, e: 'share', id: Id, g: 'ending', v: boolean }
+  | { s: Stamp, e: 'app', id: Id, g: 'allow', v: number | null }
+  | { s: Stamp, e: 'app', id: Id, g: 'folder', v: Id }
   | { s: Stamp, e: 'backend', id: Id, g: 'config', v: BackendConfig }
   | { s: Stamp, e: 'settings', id: typeof SETTINGS_ID, g: 'storage', v: StorageSettings }
   | { s: Stamp, e: 'folder' | 'file' | 'content' | 'backend' | 'album' | 'share', id: Id, g: 'dead', v: true }

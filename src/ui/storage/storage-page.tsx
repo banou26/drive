@@ -9,6 +9,7 @@ import { usageOf } from '../files/listing'
 import Button from '../shared/button'
 import ConfirmDialog from '../shared/confirm-dialog'
 import { formatSize } from '../shared/format'
+import AllowedApps from './allowed-apps'
 import StorageDialog from './storage-dialog'
 import StorageRow from './storage-row'
 
@@ -121,6 +122,7 @@ const StoragePage = () => {
           <StorageRow key={entry.id} entry={entry} status={statuses.get(entry.id) ?? 'ready'} onEdit={setEditing} onStatus={refresh} />
         ))}
       </ul>
+      <AllowedApps />
       <dl css={listStyle}>
         <dt>Files</dt>
         <dd>{usage.files}</dd>

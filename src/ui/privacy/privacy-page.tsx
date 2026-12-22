@@ -130,6 +130,13 @@ const PrivacyPage = () => {
           or recycle bin. A file that was there before Drive does. On Google Drive the older copy also goes for good when
           a file is stored again; on OneDrive an overwritten copy can stay in its recycle bin or version history.
         </p>
+        <h2>Other FKN apps</h2>
+        <p>
+          Ripple can ask to save files to your Drive. If you allow it, it can add files to a folder of its own and sees
+          whether those are still there, and nothing else of your Drive. That you allowed it is kept in your encrypted
+          library, and you can take it back on the Storage page. Its files are encrypted in your browser and stored in your
+          FKN account. If you keep your files on other storage, Drive moves them there the next time it is open.
+        </p>
         <h2>Share links</h2>
         <p>
           A share link holds the address of a file's encrypted bytes and, after the #, the key that opens them and the

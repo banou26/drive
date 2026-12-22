@@ -1,6 +1,6 @@
 import type { Registers } from './merge'
 import type { Entity, Op } from './ops'
-import type { Album, BackendEntry, Content, Id, LibraryView, Node, Share, StorageSettings } from './types'
+import type { Album, AllowedApp, BackendEntry, Content, Id, LibraryView, Node, Share, StorageSettings } from './types'
 
 import { registersOf } from './merge'
 import { entityKey, registerKey, SETTINGS_ID } from './ops'
@@ -11,7 +11,7 @@ type ValueOf<E extends Entity, G extends Op['g']> = Extract<Op, { g: G }> extend
   : never
 
 export const emptyView = (): LibraryView =>
-  ({ rev: 0, nodes: new Map(), contents: new Map(), backends: new Map(), albums: new Map(), shares: new Map(), storage: DEFAULT_STORAGE })
+  ({ rev: 0, nodes: new Map(), contents: new Map(), backends: new Map(), albums: new Map(), shares: new Map(), apps: new Map(), storage: DEFAULT_STORAGE })
 
 const read = <E extends Entity, G extends Op['g']>(registers: Registers, e: E, id: Id, g: G): ValueOf<E, G> | undefined =>
   registers.live.get(registerKey({ e, id, g }))?.v as ValueOf<E, G> | undefined
@@ -86,6 +86,11 @@ const shareOf = (registers: Registers, id: Id): Share | undefined => {
   return info && { id, ...info, ending: read(registers, 'share', id, 'ending') ?? false }
 }
 
+const appOf = (registers: Registers, id: Id): AllowedApp | undefined => {
+  const allowedAt = read(registers, 'app', id, 'allow') ?? null
+  return allowedAt === null ? undefined : { id, allowedAt, folder: read(registers, 'app', id, 'folder') ?? null }
+}
+
 const backendOf = (registers: Registers, id: Id): BackendEntry | undefined => {
   const config = read(registers, 'backend', id, 'config')
   return config && { ...config, id }
@@ -113,6 +118,7 @@ export const project = (previous: LibraryView, registers: Registers, touched: It
   let backends: Map<Id, BackendEntry> | null = null
   let albums: Map<Id, Album> | null = null
   let shares: Map<Id, Share> | null = null
+  let apps: Map<Id, AllowedApp> | null = null
   let settings = false
   for (const key of touched) {
     const [e, id = ''] = key.split('\0')
@@ -120,13 +126,14 @@ export const project = (previous: LibraryView, registers: Registers, touched: It
     else if (e === 'backend') backends = update(previous.backends, backends, id, backendOf(registers, id))
     else if (e === 'album') albums = update(previous.albums, albums, id, albumOf(registers, id))
     else if (e === 'share') shares = update(previous.shares, shares, id, shareOf(registers, id))
+    else if (e === 'app') apps = update(previous.apps, apps, id, appOf(registers, id))
     else if (e === 'settings') settings = true
     // A folder and a file sharing one id read as the folder, so every device draws the same node.
     else nodes = update(previous.nodes, nodes, id, nodeOf(registers, 'folder', id) ?? nodeOf(registers, 'file', id))
   }
   const storage = backends || settings ? storageOf(registers, backends ?? previous.backends) : previous.storage
   const storageChanged = !sameStorage(storage, previous.storage)
-  if (!nodes && !contents && !backends && !albums && !shares && !storageChanged) return previous
+  if (!nodes && !contents && !backends && !albums && !shares && !apps && !storageChanged) return previous
   return {
     rev: previous.rev + 1,
     nodes: nodes ?? previous.nodes,
@@ -134,6 +141,7 @@ export const project = (previous: LibraryView, registers: Registers, touched: It
     backends: backends ?? previous.backends,
     albums: albums ?? previous.albums,
     shares: shares ?? previous.shares,
+    apps: apps ?? previous.apps,
     storage: storageChanged ? storage : previous.storage,
   }
 }

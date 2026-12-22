@@ -148,6 +148,12 @@ export const SHARE_MAX_FILES = 20_000
 /** A named set of files. `items` maps a file's id to when it was added; a file that is gone or trashed is skipped on reading. */
 export type Album = { id: Id, name: string, createdAt: number, cover: Id | null, items: ReadonlyMap<Id, number> }
 
+/**
+ * An FKN app the person lets add files. `id` is what follows `fkn:app:` in its app id, and `folder` the folder its files
+ * go to, `null` until the first one.
+ */
+export type AllowedApp = { id: Id, allowedAt: number, folder: Id | null }
+
 export type S3Config = {
   kind: 's3'
   name: string
@@ -204,6 +210,7 @@ export type LibraryView = {
   backends: ReadonlyMap<Id, BackendEntry>
   albums: ReadonlyMap<Id, Album>
   shares: ReadonlyMap<Id, Share>
+  apps: ReadonlyMap<Id, AllowedApp>
   /** A `primary` that names no existing backend reads as `FKN_BACKEND`. */
   storage: StorageSettings
 }

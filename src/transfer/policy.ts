@@ -92,8 +92,23 @@ export const missingCopies = (view: LibraryView): MissingCopy[] => {
     .map(target => ({ content, target })))
 }
 
-// An `omit` for no storage at all marks a content as leaving: every copy of it is to be removed, wherever it is.
+// An `omit` for no storage at all says something of the content itself. `leaving`: every copy of it is to be removed,
+// wherever it is. `passing`: an app saved it, and its FKN copy is there only until the storages of the settings have one.
 const LEAVING = 'leaving'
+const PASSING = 'passing'
+
+export const isPassing = (content: Content): boolean => content.omitted?.includes(PASSING) ?? false
+
+export const pass = (contentId: Id, v: boolean): Draft => ({ e: 'content', id: contentId, g: 'omit', k: PASSING, v })
+
+/** The contents whose FKN copy has done its part: every storage of the settings has one, and no link opens it. */
+export const passedContents = (view: LibraryView): Content[] =>
+  liveContents(view).filter(content => {
+    if (!isPassing(content) || exposure(view).has(content.id)) return false
+    const wanted = targetsOf(view).filter(target => !content.omitted?.includes(target))
+    const held = new Set(content.replicas.map(replica => replica.backendId))
+    return held.has(FKN_BACKEND) && !wanted.includes(FKN_BACKEND) && wanted.length > 0 && wanted.every(target => held.has(target))
+  })
 
 export const isLeaving = (content: Content): boolean => content.omitted?.includes(LEAVING) ?? false
 

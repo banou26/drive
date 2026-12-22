@@ -20,6 +20,11 @@
     "app": "fkn:app:1rf2zo5zdc2lxnsepun2ybzgyuq4v3va2pyzaaak4eykpjgq4hluq",
     "signed": true,
     "url": "https://drive.fkn.app/",
+    "embed": [
+      "fkn:app:1c7clnsv53zt7dr7q7rcbt455hxauykaxl4gibkuoao24dfmk2eqq",
+      "npm:@banou/ripple",
+      "https://torrent.fkn.app"
+    ],
     "background": "store/background.webp",
     "cover": "store/cover.webp",
     "screenshots": [
@@ -32,7 +37,7 @@
   },
   "main": "dist/index.js",
   "files": [
-    "dist/index.js",
+    "dist",
     "fkn.json",
     "public/drive.webmanifest",
     "public/drive.svg",

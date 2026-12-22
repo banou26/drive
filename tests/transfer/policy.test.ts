@@ -9,7 +9,7 @@ import { createFknBackend } from '../../src/backends/fkn'
 import { createHealth } from '../../src/backends/open'
 import { DEFAULT_STORAGE } from '../../src/domain/types'
 import { emptyView } from '../../src/domain/view'
-import { isNamed, isTaken, liveContents, misplacedCopies, missingCopies, placeOf, readOrder, targetsOf } from '../../src/transfer/policy'
+import { isNamed, isTaken, liveContents, misplacedCopies, missingCopies, passedContents, placeOf, readOrder, targetsOf } from '../../src/transfer/policy'
 import { createMemoryStore } from '../fake/raw'
 
 const folder = (id: string, name: string, parentId: string | null = null, trashedAt: number | null = null): FolderNode =>
@@ -50,6 +50,33 @@ describe('targetsOf', () => {
     ['a primary that no longer exists reads as FKN', viewOf({ backends: [entry('b1', { mirror: true })], storage: { primary: 'gone', fknMirror: true } }), ['fkn', 'b1']],
   ] as const)('%s', ([, view, targets]) => {
     expect(targetsOf(view)).toEqual(targets)
+  })
+})
+
+describe('passedContents', () => {
+  const passed = (replicas: string[], omitted: string[], parts: Partial<Parameters<typeof viewOf>[0]> = {}, shared: number | null = null) => {
+    const view = viewOf({
+      backends: [entry('b1'), entry('b2', { mirror: true })],
+      storage: { primary: 'b1' },
+      nodes: [{ ...file('f1', 'a.txt', 'c1'), sharedAt: shared }],
+      contents: [{ ...content('c1', ...replicas.map(id => replica(id))), omitted }],
+      ...parts,
+    })
+    return passedContents(view).map(({ id }) => id)
+  }
+
+  test.for<[string, string[], string[]]>([
+    ['the FKN copy goes once every storage has one', passed(['fkn', 'b1', 'b2'], ['passing']), ['c1']],
+    ['it stays while one of them has none', passed(['fkn', 'b1'], ['passing']), []],
+    ['a storage the file is kept off does not count', passed(['fkn', 'b1'], ['b2', 'passing']), ['c1']],
+    ['one that no app saved stays, also when it is switched off there', passed(['fkn', 'b1', 'b2'], ['fkn']), []],
+    ['it stays while a link opens it', passed(['fkn', 'b1', 'b2'], ['passing'], {}, 5), []],
+    ['it stays once the settings want one on FKN', passed(['fkn', 'b1', 'b2'], ['passing'], { storage: { primary: 'b1', fknMirror: true } }), []],
+    ['nothing goes when there is none any more', passed(['b1', 'b2'], ['passing']), []],
+    ['nothing goes when the file is kept off every other storage', passed(['fkn', 'b1'], ['b1', 'b2', 'passing']), []],
+    ['a file in the trash is left as it is', passed(['fkn', 'b1', 'b2'], ['passing'], { nodes: [file('f1', 'a.txt', 'c1', null, 5)] }), []],
+  ])('%s', ([, found, wanted]) => {
+    expect(found).toEqual(wanted)
   })
 })
 

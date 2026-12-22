@@ -104,7 +104,7 @@ describe('an encrypted backend', () => {
     state.fail = 'denied'
     await expect(backend.list()).rejects.toMatchObject({ code: 'denied' })
     state.fail = 'too-large'
-    await expect(backend.put(new Blob(['a']))).rejects.toMatchObject({ code: 'invalid', message: expect.stringContaining('256 MiB') })
+    await expect(backend.put(new Blob(['a']))).rejects.toMatchObject({ code: 'too-large', message: expect.stringContaining('256 MiB') })
   })
 })
 

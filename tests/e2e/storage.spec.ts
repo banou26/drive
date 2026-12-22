@@ -1,6 +1,11 @@
 // The Storage screen and the privacy page without any server of their own: the storage journeys against real servers
 // are in tests/e2e-storage, run by `npm run test:e2e:storage`.
+import type { Session } from '../../src/app/session'
+
+import { APPS } from '../../src/domain/apps'
 import { boot, expect, shell, test } from './fixture'
+
+type Running = { __driveApp: { state: () => { session: Session } } }
 
 const storage = async (page: Parameters<typeof shell>[0]) => {
   await shell(page)
@@ -26,6 +31,36 @@ test('the privacy page says what is kept of storage a person adds', async ({ pag
   ]) await expect(page.getByText(sentence), sentence).toBeVisible()
   await expect(page.getByText('Without the extension')).toHaveCount(0)
   await expect(page.getByText('daily relay volume')).toHaveCount(0)
+})
+
+test('the privacy page says what another app may do', async ({ page }) => {
+  await boot(page, '/privacy')
+  await expect(page.getByRole('heading', { name: 'Other FKN apps', level: 2 })).toBeVisible()
+  await expect(page.getByText('If you allow it, it can add files to a folder of its own and sees whether those are still there, and nothing else of your Drive. That you allowed it is kept in your encrypted library, and you can take it back on the Storage page.')).toBeVisible()
+})
+
+test('an app that may add files is listed with its folder, until the person removes it', async ({ page }) => {
+  await storage(page)
+  await expect(page.getByRole('heading', { name: 'Apps' })).toHaveCount(0)
+  const id = [...APPS.keys()][0]!
+  await page.evaluate(id => (globalThis as unknown as Running).__driveApp.state().session.apps.allow(id), id)
+  const ripple = page.getByRole('listitem', { name: 'Ripple', exact: true })
+  await expect(ripple).toContainText('Can add files')
+
+  await page.evaluate(id => (globalThis as unknown as Running).__driveApp.state().session.library.commit([
+    { e: 'folder', id: 'own', g: 'born', v: 1 }, { e: 'folder', id: 'own', g: 'name', v: 'From Ripple' }, { e: 'folder', id: 'own', g: 'parent', v: null },
+    { e: 'app', id, g: 'folder', v: 'own' },
+  ]), id)
+  await expect(ripple).toContainText('Adds files to From Ripple')
+  await ripple.getByRole('link', { name: 'From Ripple' }).click()
+  await expect(page).toHaveURL(/\/files\/own$/)
+
+  await page.goBack()
+  await ripple.getByRole('button', { name: 'Remove Ripple' }).click()
+  await expect(ripple).toHaveCount(0)
+  await expect(page.getByRole('heading', { name: 'Apps' })).toHaveCount(0)
+  await page.getByRole('link', { name: 'Files', exact: true }).first().click()
+  await expect(page.getByText('From Ripple')).toBeVisible()
 })
 
 test('the Storage screen lists FKN Storage as the default', async ({ page }) => {

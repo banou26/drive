@@ -19,13 +19,13 @@ const CODES: Record<RawError['code'], PlatformErrorCode> = {
   exists: 'invalid',
   blocked: 'unavailable',
   unavailable: 'unavailable',
-  'too-large': 'invalid',
+  'too-large': 'too-large',
 }
 
 const translate = (error: unknown): unknown => {
   const code = (error as { code?: unknown } | null)?.code
   const message = error instanceof Error ? error.message : String(error)
-  if (code === 'too-large') return platformError('invalid', 'This storage takes a file sent as a stream only up to 256 MiB.')
+  if (code === 'too-large') return platformError('too-large', 'This storage takes a file sent as a stream only up to 256 MiB.')
   if (typeof code === 'string' && Object.hasOwn(CODES, code)) return platformError(CODES[code as RawError['code']], message)
   if (errorCode(error) || (error as { name?: unknown } | null)?.name === 'AbortError') return error
   return platformError('unavailable', message)

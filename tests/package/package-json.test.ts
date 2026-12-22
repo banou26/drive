@@ -4,6 +4,8 @@ import { resolve } from 'node:path'
 
 import { expect, test } from 'vite-plus/test'
 
+import { APPS } from '../../src/domain/apps'
+
 const pkg = JSON.parse(readFileSync(resolve(import.meta.dirname, '../../package.json'), 'utf8'))
 
 test('the package is public, MIT, and names its repository and site', () => {
@@ -27,6 +29,10 @@ test('releases are signed for the Drive app, which opens at drive.fkn.app', () =
     signed: true,
     url: 'https://drive.fkn.app/',
   })
+})
+
+test('only Ripple may add it, under each address it runs at', () => {
+  expect(pkg.fkn.embed).toEqual([`fkn:app:${[...APPS.keys()][0]}`, 'npm:@banou/ripple', 'https://torrent.fkn.app'])
 })
 
 test('the published package depends on nothing', () => {

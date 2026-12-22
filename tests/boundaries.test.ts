@@ -28,7 +28,7 @@ const show = (list: Edge[]) => list.map(edge => `${edge.file} -> ${edge.specifie
 const within = (path: string, dir: string) => path === dir || path.startsWith(`${dir}/`)
 
 test('the scan sees the imports it checks', () => {
-  expect(show(edges)).toContain('src/platform/fkn.ts -> @fkn/lib/account')
+  expect(show(edges)).toContain('src/platform/fkn-files.ts -> @fkn/lib/account')
   expect(show(edges)).toContain('src/platform/index.ts -> ../../tests/fake/browser')
   expect(show(edges)).toContain('src/sw/sw.ts -> ./protocol')
   expect(show(edges)).toContain('src/domain/ops.ts -> ./types')
@@ -47,8 +47,9 @@ test('the scan sees the imports it checks', () => {
   expect(show(edges)).toContain('src/media/media-worker.ts -> ./describe')
 })
 
-test('@fkn/lib is imported only by src/platform/fkn.ts', () => {
-  expect(show(edges.filter(edge => /^@fkn\/lib(\/|$)/.test(edge.specifier) && edge.file !== 'src/platform/fkn.ts'))).toEqual([])
+test('@fkn/lib is imported only by src/platform, and by the package for the apps that connect to it', () => {
+  const lib = edges.filter(edge => /^@fkn\/lib(\/|$)/.test(edge.specifier) && !within(edge.file, 'src/platform'))
+  expect(show(lib)).toEqual(['src/package/index.ts -> @fkn/lib/packages'])
 })
 
 test('@banou/fkn-3p-auth is imported only by src/platform/fkn.ts, both its entries', () => {
@@ -123,10 +124,10 @@ test('outside src/platform, only src/backends/relay-read.ts calls the relay, onl
   ])
 })
 
-test('src/transfer imports only src/transfer, src/backends, src/library, src/domain, src/media, src/platform/port and src/sw/protocol', () => {
+test('src/transfer imports only src/transfer, src/backends, src/library, src/domain, src/crypto, src/media, src/platform/port and src/sw/protocol', () => {
   expect(leaving(
     'src/transfer',
-    ['src/transfer', 'src/backends', 'src/library', 'src/domain', 'src/media'],
+    ['src/transfer', 'src/backends', 'src/library', 'src/domain', 'src/crypto', 'src/media'],
     ['src/platform/port', 'src/sw/protocol'],
   )).toEqual([])
 })

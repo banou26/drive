@@ -9,10 +9,11 @@ export type PlatformErrorCode =
   | 'denied'
   | 'quota'
   | 'object-cap'
+  | 'too-large'
   | 'rate'
   | 'unavailable'
 
-/** Every rejection that leaves the port. `rate` is the hourly upload allowance, `object-cap` the stored object count. */
+/** Every rejection that leaves the port. `rate` is the hourly upload allowance, `object-cap` the stored object count, `too-large` the size of one file. */
 export type PlatformError = Error & { code: PlatformErrorCode }
 
 export const platformError = (code: PlatformErrorCode, message: string): PlatformError =>
@@ -27,7 +28,7 @@ export const errorCode = (error: unknown): PlatformErrorCode | null => {
 
 const PLATFORM_ERROR_CODES: ReadonlySet<PlatformErrorCode> = new Set([
   'not-found', 'not-connected', 'locked', 'retired', 'account-changed', 'invalid',
-  'integrity', 'denied', 'quota', 'object-cap', 'rate', 'unavailable',
+  'integrity', 'denied', 'quota', 'object-cap', 'too-large', 'rate', 'unavailable',
 ])
 
 export type AccountInfo = {

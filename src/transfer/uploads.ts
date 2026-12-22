@@ -4,7 +4,7 @@ import type { JobEvent, UploadJob } from './job'
 import type { Committable } from './plan'
 import type { Pause, Uploads, UploadsOptions, UploadsView } from './upload-types'
 
-import { sealedSize } from '../backends/fkn'
+import { roomIn, sealedSize } from '../backends/fkn'
 import { FKN_BACKEND, isFile } from '../domain/types'
 import { errorCode } from '../platform/port'
 import { createFactFinder } from './facts'
@@ -16,8 +16,6 @@ import { isLeaving, placeFor, targetsOf } from './policy'
 export type { Pause, Picked, Presence, Uploads, UploadsOptions, UploadsView } from './upload-types'
 
 const PARALLEL = 3
-// Room kept free for the small writes that record deletions.
-const RESERVE = 4 * 1_048_576
 const RATE_PAUSE_MS = 5 * 60_000
 const PROGRESS_MS = 100
 const PAUSES: ReadonlySet<string> = new Set(['quota', 'rate', 'object-cap'])
@@ -198,7 +196,7 @@ export const createUploads = (options: UploadsOptions): Uploads => {
       if (!backend) return
       const quota = backend.id === FKN_BACKEND ? options.quota() : null
       const flying = [...flights].reduce((sum, [id, flight]) => sum + (flight.backendId === FKN_BACKEND ? sealedSize(find(id)?.size ?? 0) : 0), 0)
-      if (quota && sealedSize(job.size) + flying > quota.remaining - RESERVE) return setPause('quota')
+      if (quota && sealedSize(job.size) + flying > roomIn(quota)) return setPause('quota')
       start(job, source, backend)
     }
   }
