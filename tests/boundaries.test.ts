@@ -5,7 +5,8 @@ import { dirname, join, relative, resolve } from 'node:path'
 import { expect, test } from 'vite-plus/test'
 
 const ROOT = resolve(import.meta.dirname, '..')
-const STATIC = /(?:^|[\s;])(?:import|export)\s+(?:type\s+)?(?:[^'"]*?\sfrom\s+)?['"]([^'"]+)['"]/g
+// Single quotes only, as every import has: `removed from "${name}"` in a message is none.
+const STATIC = /(?:^|[\s;])(?:import|export)\s+(?:type\s+)?(?:[^'"]*?\sfrom\s+)?'([^'"]+)'/g
 const DYNAMIC = /\bimport\(\s*['"]([^'"]+)['"]\s*\)/g
 
 type Edge = { file: string, specifier: string, target: string }
