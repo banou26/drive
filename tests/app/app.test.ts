@@ -2,14 +2,16 @@
 import type { App } from '../../src/app/app'
 import type { Platform } from '../../src/platform/port'
 
-import { describe, expect, test } from 'vite-plus/test'
+import { describe, expect, test, vi } from 'vite-plus/test'
 
 import { createApp } from '../../src/app/app'
+import { FKN_BACKEND } from '../../src/domain/types'
+import { createLibrary } from '../../src/library/library'
 import { platformError } from '../../src/platform/port'
 import { createMemoryJobStore } from '../../src/transfer/journal'
 import { createFakePlatform } from '../fake/platform'
 import { createFakeServer } from '../fake/server'
-import { folder, tick, until } from '../library/helpers'
+import { file, folder, tick, until } from '../library/helpers'
 import { fakeMedia } from '../media/fake'
 
 const untilApp = (app: App, check: () => boolean) =>
@@ -135,6 +137,28 @@ describe('the app', () => {
     await app.sync()
     await session.library.sync()
     expect(counts).toEqual({ quota: 1, list: 1, all: 2, journals: 1, holds: 1 })
+    app.close()
+  })
+
+  test('what was restored on another device is not deleted for good, and the room is asked for once a deleted file is gone', async () => {
+    const { app, server, counts, ready } = setup()
+    const session = await ready()
+    const { replica: { backendId, ...replica } } = await session.backends().get(FKN_BACKEND)!.put(new Blob(['one']))
+    await session.library.commit([
+      ...folder('restored'),
+      { e: 'folder', id: 'restored', g: 'trash', v: 1 },
+      ...file('f1'),
+      { e: 'content', id: 'c-f1', g: 'replica', k: backendId, v: replica },
+      { e: 'file', id: 'f1', g: 'trash', v: 1 },
+    ])
+    const away = createLibrary({ files: createFakePlatform(server, { account: 'alice' }).files, now: server.time, flushDelay: 0 })
+    await away.sync()
+    await away.commit([{ e: 'folder', id: 'restored', g: 'trash', v: null }])
+    away.close()
+    await session.purge(['restored', 'f1'])
+    expect([...session.library.view().nodes.keys()]).toEqual(['restored'])
+    expect(counts.quota).toBe(1)
+    await vi.waitFor(() => expect([counts.quota, server.objectUrls('alice')]).toEqual([2, []]), 4_000)
     app.close()
   })
 

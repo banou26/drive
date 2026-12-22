@@ -5,6 +5,7 @@ import { afterEach, describe, expect, test, vi } from 'vite-plus/test'
 import { createActions } from '../../src/app/actions'
 import { parseShare } from '../../src/domain/share-codec'
 import { FKN_BACKEND, isFile } from '../../src/domain/types'
+import { platformError } from '../../src/platform/port'
 import { prepareShare, stopSharing } from '../../src/transfer/reshare'
 import { linkOf } from '../../src/ui/sharing/share-link'
 import { createFakePlatform } from '../fake/platform'
@@ -76,5 +77,18 @@ describe('sharing a file kept elsewhere', () => {
     expect(now.locator).not.toBe(old.locator)
     expect(now.key).toMatch(/^[A-Za-z0-9_-]{43}$/)
     expect(w.server.objectUrls(ACCOUNT)).toEqual([now.locator])
+  })
+
+  test.for([['dropped', false], ['stored again', true]] as const)('the copy a link opened goes later when it cannot be removed as it is %s', async ([, fknMirror]) => {
+    const { w, d, share } = await setup(fknMirror)
+    await share()
+    const old = replicaOn(d.library, 'c-f1', FKN_BACKEND)!
+    d.wraps.set(FKN_BACKEND, backend => ({ ...backend, remove: () => Promise.reject(platformError('unavailable', 'no')) }))
+    await stopSharing(d.parts, 'f1')
+    expect(w.server.objectUrls(ACCOUNT)).toContain(old.locator)
+    await (await w.device()).pass()
+    const kept = replicaOn(d.library, 'c-f1', FKN_BACKEND)
+    expect(w.server.objectUrls(ACCOUNT)).toEqual(kept ? [kept.locator] : [])
+    expect(kept !== undefined).toBe(fknMirror)
   })
 })
