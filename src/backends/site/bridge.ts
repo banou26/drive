@@ -16,6 +16,7 @@ export type Link = { port: MessagePort, handlers: Map<number, Handler>, dead: bo
 type Simple = Exclude<SiteOp, 'open' | 'begin' | 'write' | 'commit' | 'abort' | 'offset' | 'ping'>
 
 export type Upload = (path: string, data: Blob | { size: number, stream: ReadableStream<Uint8Array> }, options?: {
+  createOnly?: boolean
   signal?: AbortSignal
   onProgress?: (loaded: number) => void
 }) => Promise<void>

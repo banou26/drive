@@ -13,7 +13,7 @@ import { siteError } from './protocol'
 export const googleAgent: SiteAgent = (port, options) => {
   type Item = { id: string, title: string, mimeType: string, fileSize?: string, createdDate: string }
   type Failure = { code: string, message: string }
-  type Handle = { path: string, title: string, parent: string, total: number, location: string | null }
+  type Handle = { path: string, title: string, parent: string, total: number, createOnly: boolean, location: string | null }
 
   const DRIVE = 'https://drive.google.com'
   const API = 'https://clients6.google.com/drive/v2internal'
@@ -238,11 +238,14 @@ export const googleAgent: SiteAgent = (port, options) => {
       if (!response.ok && response.status !== 404) throw await refusal(response, 'a removal')
     }))
 
-  // Only what is older than `id`: two pages racing on one path each keep the newer file, never neither.
-  const removeOlder = async (path: string, id: string) => {
+  // Only what is older than `id`: two pages racing on one path each keep the newer file, never neither. At a path that
+  // was free, one of another size is another file, which the person or another device put there meanwhile.
+  const removeOlder = async ({ path, createOnly }: Handle, id: string) => {
     const found = await filesAt(path)
     const kept = found.find(item => item.id === id)
-    if (kept) await removeAll(found.filter(item => oldest(item, kept) < 0).map(item => item.id))
+    if (!kept) return
+    const older = found.filter(item => oldest(item, kept) < 0 && (!createOnly || item.fileSize === kept.fileSize))
+    await removeAll(older.map(item => item.id))
   }
 
   const walk = async (rootParents: string[], rootPrefix: string): Promise<{ path: string, size: number, modified: number }[]> => {
@@ -341,9 +344,9 @@ export const googleAgent: SiteAgent = (port, options) => {
       const parents = await folderSet(rooted ? sub : [...base, ...sub])
       return parents.length === 0 ? [] : walk(parents, sub.join('/'))
     },
-    begin: async (path: string, total: number) => {
+    begin: async (path: string, total: number, createOnly: boolean) => {
       const { title, dirs } = where(path)
-      if (total === 0) return JSON.stringify({ path, title, parent: (await ensure(dirs))[0] ?? '', total, location: null } satisfies Handle)
+      if (total === 0) return JSON.stringify({ path, title, parent: (await ensure(dirs))[0] ?? '', total, createOnly, location: null } satisfies Handle)
       return into(dirs, async parent => {
         const response = await accepted(await send(UPLOAD, {
           method: 'POST',
@@ -352,7 +355,7 @@ export const googleAgent: SiteAgent = (port, options) => {
         }, true), 'a new upload')
         const location = response.headers.get('location')
         if (!location) throw unavailable('Google Drive started no upload.')
-        return JSON.stringify({ path, title, parent, total, location } satisfies Handle)
+        return JSON.stringify({ path, title, parent, total, createOnly, location } satisfies Handle)
       })
     },
     write: async (upload: string, offset: number, data: Uint8Array) => {
@@ -367,7 +370,7 @@ export const googleAgent: SiteAgent = (port, options) => {
       const file = await (await accepted(response, 'this upload')).json() as { id: string }
       finished.set(handle.location, file.id)
       // Done again by `commit`; here too, so a page replaced before it leaves no older file behind.
-      await removeOlder(handle.path, file.id).catch(() => {})
+      await removeOlder(handle, file.id).catch(() => {})
       return null
     },
     offset: async (upload: string) => {
@@ -395,7 +398,7 @@ export const googleAgent: SiteAgent = (port, options) => {
         if (response.status === 308) throw unavailable('This upload is not complete.')
         id = (await (await accepted(response, 'this upload')).json()).id as string
       }
-      await removeOlder(handle.path, id)
+      await removeOlder(handle, id)
       if (handle.location) finished.delete(handle.location)
       return null
     },

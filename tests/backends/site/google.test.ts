@@ -173,6 +173,18 @@ describe('the path model', () => {
     second.session.close()
   })
 
+  test('a file the person adds under the same name while a new one is stored stays beside it', async () => {
+    const rig = await googleRig()
+    let added = false
+    rig.google.state.after = request => {
+      if (added || !isChunk(request)) return
+      added = true
+      rig.google.seed(`${FOLDER}/a.txt`, { bytes: new TextEncoder().encode('added by hand'), created: 1 })
+    }
+    await rig.store.put('a.txt', new Blob(['stored']), { createOnly: true })
+    expect(rig.google.bytes(`${FOLDER}/a.txt`).map(bytes => new TextDecoder().decode(bytes)).sort()).toEqual(['added by hand', 'stored'])
+  })
+
   test('one page making many files in a new folder at once makes that folder once', async () => {
     const rig = await googleRig()
     await Promise.all(Array.from({ length: 6 }, (_, index) => rig.store.put(`burst/deeper/${index}.txt`, new Blob([String(index)]))))

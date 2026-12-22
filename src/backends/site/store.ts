@@ -36,7 +36,7 @@ export const createSiteStore = (session: Pick<SiteSession, 'call' | 'read' | 'up
   const store: Omit<RawStore, 'test'> = {
     put: async (path, data, { createOnly, signal, onProgress } = {}) => {
       if (createOnly && await guard(session.call('size', [path])) !== null) throw rawError('exists', `${path} exists`)
-      await guard(session.upload(path, data, { signal, onProgress }))
+      await guard(session.upload(path, data, { createOnly, signal, onProgress }))
     },
     read: (path, start, end, signal) => guardStream(session.read(path, start, end, signal)),
     size: path => guard(session.call('size', [path])),

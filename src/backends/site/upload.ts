@@ -42,7 +42,7 @@ type Wire = {
  * upload, every byte was acknowledged and a file of the upload's size is at `path`, its commit landed; otherwise a Blob starts again from `begin` and
  * a stream rejects.
  */
-export const createUpload = ({ chunkSize = UPLOAD_CHUNK, retried, request }: Wire): Upload => (path, data, { signal, onProgress } = {}) => {
+export const createUpload = ({ chunkSize = UPLOAD_CHUNK, retried, request }: Wire): Upload => (path, data, { createOnly = false, signal, onProgress } = {}) => {
   const fresh = () => chunks(data instanceof Blob ? data.stream() : data.stream, chunkSize)
   let source = fresh()
   let handle: string | null = null
@@ -101,7 +101,7 @@ export const createUpload = ({ chunkSize = UPLOAD_CHUNK, retried, request }: Wir
   const send = async (target: Link) => {
     await resume(target)
     if (done) return
-    handle ??= await request(target, 'begin', [path, data.size]) as string
+    handle ??= await request(target, 'begin', [path, data.size, createOnly]) as string
     try {
       for (;;) {
         signal?.throwIfAborted()

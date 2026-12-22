@@ -19,9 +19,10 @@ export const isPageLost = (error: unknown) => (error as { lost?: unknown } | nul
  * What each operation takes and answers. `open` answers no value: it starts a ranged read that each `pull` advances.
  * `removeFile` removes the newest file of `size` bytes at `path`, for good or into the service's own trash, and does
  * nothing when there is none.
- * `begin` answers the service's upload handle, which `write`, `commit`, `abort` and `offset` name. `offset` answers how
- * many bytes the service holds for an upload, and rejects `not-found` once it no longer knows it. `ping` answers at once,
- * to tell a page that still runs the agent from one that was replaced.
+ * `begin` answers the service's upload handle, which `write`, `commit`, `abort` and `offset` name. With `createOnly` the
+ * path was free a moment ago: a service that keeps several files of one name leaves another one that came since. `offset`
+ * answers how many bytes the service holds for an upload, and rejects `not-found` once it no longer knows it. `ping`
+ * answers at once, to tell a page that still runs the agent from one that was replaced.
  * An upload handle is all an agent has to go on after its page was replaced, so it carries whatever `offset`, `write`
  * and `commit` need: a fresh agent knows nothing of the one before it.
  * `locate` and `unlock` exist only on an agent whose provider has a `reader`: `locate` answers a reference to a file
@@ -36,7 +37,7 @@ export type SiteOps = {
   copy: { args: [from: string, to: string, createOnly: boolean], value: null }
   list: { args: [prefix: string], value: RawEntry[] }
   open: { args: [path: string, start: number, end: number], value: never }
-  begin: { args: [path: string, size: number], value: string }
+  begin: { args: [path: string, size: number, createOnly: boolean], value: string }
   write: { args: [upload: string, offset: number, data: Uint8Array], value: null }
   commit: { args: [upload: string], value: null }
   abort: { args: [upload: string], value: null }
