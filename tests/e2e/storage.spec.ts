@@ -36,7 +36,7 @@ test('the privacy page says what is kept of storage a person adds', async ({ pag
 test('the privacy page says what another app may do', async ({ page }) => {
   await boot(page, '/privacy')
   await expect(page.getByRole('heading', { name: 'Other FKN apps', level: 2 })).toBeVisible()
-  await expect(page.getByText('If you allow it, it can add files to a folder of its own and sees whether those are still there, and nothing else of your Drive. That you allowed it is kept in your encrypted library, and you can take it back on the Storage page.')).toBeVisible()
+  await expect(page.getByText('If you allow it, it can add files to a folder of its own and sees whether those are still there and how much room is left, and nothing else of your Drive. That you allowed it is kept in your encrypted library, and you can take it back on the Storage page.')).toBeVisible()
 })
 
 test('an app that may add files is listed with its folder, until the person removes it', async ({ page }) => {
