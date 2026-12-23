@@ -331,6 +331,53 @@ group('other pictures', () => {
     expect(await placePatches(readAt(file), file.length)).toEqual([])
   })
 
+  // A GIF takes its XMP in pieces of up to 255 bytes, as macOS writes it, or in one part with a tail that leads out of it.
+  const pieces = (body: readonly number[]) => {
+    const found: number[] = []
+    for (let at = 0; at < body.length; at += 255) found.push(Math.min(255, body.length - at), ...body.slice(at, at + 255))
+    return [...found, 0]
+  }
+  const TAIL = [1, ...Array.from({ length: 256 }, (_, index) => 255 - index), 0]
+  const xmpPart = (body: readonly number[]) => [0x21, 0xff, 11, ...ascii('XMP DataXMP'), ...body]
+  const gif = (part: readonly number[], pixels: readonly number[] = [1, 2, 3]) => new Uint8Array([
+    ...ascii('GIF89a'), 2, 0, 2, 0, 0x80, 0, 0, ...zeros(6), 0x21, 0xf9, 4, ...zeros(5), ...part,
+    0x2c, ...zeros(8), 0x81, ...zeros(12), 2, ...pieces(pixels), 0x3b,
+  ])
+  // The name of a field goes over the end of the first piece.
+  const SPLIT = XMP.replace('<rdf:', `${' '.repeat(250 - XMP.indexOf('GPSLatitude'))}<rdf:`)
+
+  test.for([
+    ['in pieces', pieces(ascii(SPLIT))],
+    ['in one part', [...ascii(SPLIT), ...TAIL]],
+  ] as const)('a GIF whose XMP is %s loses its places from it', async ([how, body]) => {
+    const file = gif(xmpPart(body))
+    const clean = await cleaned(file)
+    const [start, length] = [textOf(file).indexOf('XMP DataXMP') + 11, body.length]
+    const text = textOf(clean).slice(start, start + length)
+    const joined = how === 'in pieces' ? Array.from(text).filter((_, index) => index % 256 > 0).join('') : text
+    expect(joined).not.toMatch(PLACED)
+    expect(joined).toContain('hdrgm:Version="1.0"')
+    const isRest = (index: number) => index < start || index >= start + length || (how === 'in pieces' && (index - start) % 256 === 0)
+    expect(clean.filter((_, index) => isRest(index))).toEqual(file.filter((_, index) => isRest(index)))
+  })
+
+  test('a GIF without a place is left alone, and so are pixels that read like one', async () => {
+    const plain = '<x:xmpmeta xmp:Rating="5"/>'
+    for (const file of [gif([]), gif(xmpPart(pieces(ascii(plain)))), gif([], xmpPart([...ascii(XMP), ...TAIL]))]) {
+      expect(await placePatches(readAt(file), file.length)).toEqual([])
+    }
+  })
+
+  test('a GIF of very many pieces can be told', async () => {
+    const [head, size] = [gif([]).slice(0, -6), 80 * 1_048_576]
+    const read = async (offset: number, length: number) => {
+      const bytes = new Uint8Array(Math.min(length, size - offset)).fill(0xff)
+      if (offset < head.length) bytes.set(head.subarray(offset, offset + bytes.length))
+      return bytes
+    }
+    expect(await placePatches(read, size)).toEqual([])
+  })
+
   // A signed record of how a picture was made. Nobody can change a part of it, so it goes whole.
   const signed = (place: string) => [...be32(200), ...ascii('jumb'), ...be32(30), ...ascii(`jumdc2pa{${place}"exif:Make":"Nikon"}`)]
   const GPS_CLAIM = signed('"exif:GPSLatitude":"35,39.365N",')
@@ -350,7 +397,9 @@ group('other pictures', () => {
     const file = (body: number[]) => new Uint8Array(inEvery(body)[kind as keyof ReturnType<typeof inEvery>])
     expect(textOf(await cleaned(file(GPS_CLAIM)))).not.toMatch(/35,39|GPSLatitude|exif:Make/)
     expect(textOf(await cleaned(file(signed('"photoshop:City":"Rawai",'))))).not.toMatch(NAMES)
-    expect(await placePatches(readAt(file(signed(''))), file(signed('')).length)).toEqual([])
+    expect(textOf(await cleaned(file(signed('"gps":{"lat":35.39},'))))).not.toMatch(/35.39/)
+    // Those of a camera have a small picture in them, whose bytes can be anything.
+    for (const none of [signed(''), signed('"thumbnail":"\x8fGpS\x02",')]) expect(await placePatches(readAt(file(none)), file(none).length)).toEqual([])
   })
 
   test('a JPEG loses them from every segment they take', async () => {
@@ -596,8 +645,12 @@ group('what Google Takeout writes beside a photo', () => {
     expect(JSON.parse(new TextDecoder().decode(clean))).toEqual(album(' '.repeat(15), ' '.repeat(6), 0))
   })
 
-  test('that is nothing but the start of a place again and again is done at once', async () => {
-    const file = new TextEncoder().encode(`{"photoTakenTime":{${'"geoData":{"latitude":1,'.repeat(40_000)}`)
+  test.for([
+    ['the start of a place', '"geoData":{"latitude":1,'.repeat(40_000)],
+    ['the start of a text', '\\"'.repeat(80_000)],
+    ['the start of a text, cut short', `${'\\"'.repeat(80_000)}\\`],
+  ])('that is nothing but %s again and again is done at once', async ([, text]) => {
+    const file = new TextEncoder().encode(`{"photoTakenTime":{${text}`)
     const start = performance.now()
     expect(await placePatches(readAt(file), file.length)).toEqual([])
     expect(performance.now() - start).toBeLessThan(2_000)

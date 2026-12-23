@@ -22,6 +22,7 @@ const MAX_GPS_VALUE = 4_096
 const MAX_TOP_BOXES = 100
 const MAX_LATE_CHUNKS = 100
 const MAX_STRAY = 4_096
+const PIECES = 4_096
 const EXIF_HEADER = 'Exif\0\0'
 // What a file made of boxes begins with: an MP4, MOV, HEIF or JPEG XL.
 const FIRST_BOXES = new Set(['ftyp', 'moov', 'mdat', 'wide', 'free', 'skip', 'JXL '])
@@ -39,11 +40,13 @@ const XMP_PLACE = new RegExp(`\\b${FIELD}\\s*=\\s*(?:"[^"]*"|'[^']*')|<(${FIELD}
 const IPTC_PLACES = new Set([26, 27, 90, 92, 95, 100, 101])
 // How long each part behind the picture is, in the XMP of a motion photo.
 const BEHIND = /\b(?:\w{0,20}Item:Length|\w{1,20}:MicroVideoOffset)(?:\s*=\s*["']|>)(\d{1,15})/g
-const NAMED_PLACE = new RegExp(`gps|latitude|longt?itude|${NAMES}`, 'i')
+// A record has pictures in it too, in whose bytes three letters are found by chance.
+const NAMED_PLACE = new RegExp(`gps[a-z]{4}|"gps"|latitude|longt?itude|${NAMES}`, 'i')
 // A position as phones write it into a video, "+35.6586+139.7454/".
 const ISO_6709 = /[+-]\d{2,6}(?:\.\d{1,12})?[+-]\d{3,7}(?:\.\d{1,12})?(?:[+-]\d{1,6}(?:\.\d{1,12})?)?(?:CRS[\w-]{1,20})?\//g
-// An object of a JSON with no other in it. The strings outside of one are found too, since they can have braces.
-const FLAT_OBJECT = /"(?:[^"\\]|\\.)*"|\{(?:[^{}"]|"(?:[^"\\]|\\.)*")*\}/g
+// An object of a JSON with no other in it. The strings outside of one are found too, since they can have braces. One that
+// never ends is taken to the end, or it would be looked for again from every quote in it.
+const FLAT_OBJECT = /"(?:[^"\\]|\\[^])*(?:"|\\?$)|\{(?:[^{}"]|"(?:[^"\\]|\\.)*")*\}/g
 const NAME_OR_VALUE = /("(?:[^"\\]|\\.)*")(\s*:)?|-?\d[\d.eE+-]*/g
 
 const unseen = new Error('This file is too large or too tangled to tell where it says its place.')
@@ -95,6 +98,20 @@ const blanking = (find: (bytes: Uint8Array) => Array<[at: number, length: number
 }
 
 const inXmp = blanking(bytes => [...latin1(bytes).matchAll(XMP_PLACE)].map(({ index, 0: field }) => [index, field.length]))
+
+/** The XMP of a GIF, in one part or cut into pieces, each behind a byte that says how long it is. */
+const inPieces = blanking(bytes => {
+  const from = new Uint32Array(bytes.length)
+  let count = 0
+  for (let at = 0; at < bytes.length; at += 1 + (bytes[at] ?? 0)) {
+    for (let next = at + 1; next <= at + (bytes[at] ?? 0) && next < bytes.length; next++) from[count++] = next
+  }
+  const joined = latin1(Uint8Array.from(from.subarray(0, count), at => bytes[at] ?? 0))
+  return [
+    ...[...latin1(bytes).matchAll(XMP_PLACE)].map(({ index, 0: field }): [number, number] => [index, field.length]),
+    ...[...joined.matchAll(XMP_PLACE)].flatMap(({ index, 0: field }) => Array.from(from.subarray(index, index + field.length), (at): [number, number] => [at, 1])),
+  ]
+})
 
 const inIptc = blanking(bytes => {
   const found: Array<[number, number]> = []
@@ -309,6 +326,35 @@ const inPng: Find = async (read, size) => {
   return patches
 }
 
+/** A GIF is a row of parts, each of pieces that end with an empty one. Its XMP is a part of its own. */
+const inGif: Find = async (read, size) => {
+  const patches: Patch[] = []
+  const colours = (flags = 0) => (flags & 0x80 ? 3 * 2 ** ((flags & 7) + 1) : 0)
+  const behind = async (start: number): Promise<number> => {
+    let at = start
+    while (at < size) {
+      const pieces = await read(at, PIECES)
+      let next = 0
+      while (next < pieces.length) {
+        const length = pieces[next] ?? 0
+        if (length === 0) return at + next + 1
+        next += 1 + length
+      }
+      at += next
+    }
+    return at
+  }
+  for (let at = 13 + colours((await read(10, 1))[0]); at < size;) {
+    const head = await read(at, 14)
+    const isPicture = head[0] === 0x2c
+    if (!isPicture && head[0] !== 0x21) break
+    const end = await behind(at + (isPicture ? 11 + colours(head[9]) : 2))
+    if (latin1(head) === '!\xff\x0bXMP DataXMP') patches.push(...await within(read, at + 14, end - at - 14, inPieces))
+    at = end
+  }
+  return patches
+}
+
 const inWebp: Find = async (read, size) => {
   const patches: Patch[] = []
   for (let at = 12; at + 8 <= size;) {
@@ -416,6 +462,7 @@ const inFile: Find = async (read, size) => {
   if (type === 'image/jpeg') return inJpeg(read, size)
   if (type === 'image/png') return inPng(read, size)
   if (type === 'image/webp') return inWebp(read, size)
+  if (type === 'image/gif') return inGif(read, size)
   if (FIRST_BOXES.has(typeOf(head, 4))) return inMovie(read, size)
   // A camera raw is a TIFF, some under a number of their own, but for Fujifilm's, which has a JPEG that says it all.
   if (/^(?:II|MM)/.test(start)) return inTiff(read, size)
