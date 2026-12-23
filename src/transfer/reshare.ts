@@ -157,13 +157,12 @@ export const stopSharing = async (parts: Parts, fileId: Id): Promise<void> => {
   await library.sync()
   const view = library.view()
   const node = view.nodes.get(fileId)
-  const content = node && isFile(node) ? view.contents.get(linkedOf(node)) : undefined
-  const copy = content && fknCopy(view, content.id)
-  if (!node || !content || !copy) throw platformError('not-found', 'This file has no shared copy.')
-  if (node.sharedAt === null) return
-  if (!isLinked(view, content.id, fileId)) return rekey(parts, content.id, fileId)
+  if (!node || !isFile(node) || node.sharedAt === null) return
+  const contentId = linkedOf(node)
+  const copy = fknCopy(view, contentId)
+  if (copy && !isLinked(view, contentId, fileId)) return rekey(parts, contentId, fileId)
   await library.commit([{ e: 'file', id: fileId, g: 'share', v: null }])
   // The other link can have ended on another device at the same moment, which then left the copy to this one.
   await library.sync()
-  if (isDue(library.view(), [content.id, copy.locator])) await rekey(parts, content.id)
+  if (copy && isDue(library.view(), [contentId, copy.locator])) await rekey(parts, contentId)
 }

@@ -1,5 +1,7 @@
 // A share link reaches only what is on FKN, so a link to a file kept elsewhere has a copy of its own there, which goes with
 // it. So does the file's own FKN copy, from settings of before, when they no longer ask for one.
+import type { FileNode } from '../../src/domain/types'
+
 import { afterEach, describe, expect, test, vi } from 'vite-plus/test'
 
 import { createProviders } from '../../src/app/providers'
@@ -7,10 +9,12 @@ import { parseShare } from '../../src/domain/share-codec'
 import { fknCopy, linkedOf } from '../../src/domain/share-manifest'
 import { FKN_BACKEND, isFile } from '../../src/domain/types'
 import { platformError } from '../../src/platform/port'
+import { createShare } from '../../src/transfer/collection-share'
 import { shareFile, stopSharing } from '../../src/transfer/reshare'
 import { linkOf } from '../../src/ui/sharing/share-link'
 import { createFakePlatform } from '../fake/platform'
 import { ACCOUNT } from '../library/helpers'
+import { manifestOf, shareParts, textAnonymously } from './share-rig'
 import { dav, replicaOn, storageWorld } from './storage-rig'
 
 afterEach(() => {
@@ -97,6 +101,54 @@ describe('sharing a file kept elsewhere', () => {
     expect(now.locator).not.toBe(old.locator)
     await d.pass()
     expect(w.server.objectUrls(ACCOUNT)).toEqual([now.locator])
+    expect(await d.read('a.txt')).toBe('shared bytes')
+  })
+
+  test('ending the link leaves the FKN copy of the file to a link that another device has just made', async () => {
+    const { w, d, share, sharedAt } = await setup(false, true)
+    await d.library.commit([
+      { e: 'album', id: 'best', g: 'info', v: { name: 'Best', createdAt: 1 } },
+      { e: 'album', id: 'best', g: 'item', k: 'f1', v: 1 },
+    ])
+    await share()
+    const away = await w.device()
+    const id = await createShare(shareParts(w, away), { kind: 'album', target: 'best' })
+    await stopSharing(d.parts, 'f1')
+    await d.pass()
+    expect(sharedAt()).toBe(null)
+    const { files: [file] } = (await manifestOf(w, d.library.view().shares.get(id)!))!
+    expect(await textAnonymously(w, file!.locator, file!.key)).toBe('shared bytes')
+  })
+
+  test('ending the link of a file that was switched off on FKN meanwhile leaves it off', async () => {
+    const { w, d, share } = await setup(true, true)
+    await share()
+    await d.library.commit([{ e: 'content', id: 'c-f1', g: 'omit', k: FKN_BACKEND, v: true }])
+    await stopSharing(d.parts, 'f1')
+    await d.pass()
+    expect(d.library.view().contents.get('c-f1')?.omitted).toEqual([FKN_BACKEND])
+    expect(w.server.objectUrls(ACCOUNT)).toEqual([])
+  })
+
+  test.for([['of its own', false], ['of the file', true]] as const)('a link to a copy %s that another device has just ended is not ended again', async ([, fknMirror]) => {
+    const { w, d, share, sharedAt } = await setup(fknMirror)
+    await share()
+    const away = await w.device()
+    await stopSharing(away.parts, 'f1')
+    const left = w.server.objectUrls(ACCOUNT)
+    await stopSharing(d.parts, 'f1')
+    expect([sharedAt(), w.server.objectUrls(ACCOUNT)]).toEqual([null, left])
+    expect(left).toHaveLength(fknMirror ? 1 : 0)
+  })
+
+  test('a link whose copy is gone can be ended', async () => {
+    const { d, share, sharedAt, opened } = await setup(false)
+    await share()
+    const node = d.library.view().nodes.get('f1')!
+    await d.library.commit([{ e: 'content', id: linkedOf(node as FileNode), g: 'dead', v: true }])
+    expect([typeof sharedAt(), opened()]).toEqual(['number', null])
+    await stopSharing(d.parts, 'f1')
+    expect(sharedAt()).toBe(null)
     expect(await d.read('a.txt')).toBe('shared bytes')
   })
 
