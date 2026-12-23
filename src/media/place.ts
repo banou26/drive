@@ -99,18 +99,15 @@ const blanking = (find: (bytes: Uint8Array) => Array<[at: number, length: number
 
 const inXmp = blanking(bytes => [...latin1(bytes).matchAll(XMP_PLACE)].map(({ index, 0: field }) => [index, field.length]))
 
-/** The XMP of a GIF, in one part or cut into pieces, each behind a byte that says how long it is. */
+/** The XMP of a GIF that is cut into pieces, each behind a byte that says how long it is and stays. */
 const inPieces = blanking(bytes => {
   const from = new Uint32Array(bytes.length)
   let count = 0
   for (let at = 0; at < bytes.length; at += 1 + (bytes[at] ?? 0)) {
     for (let next = at + 1; next <= at + (bytes[at] ?? 0) && next < bytes.length; next++) from[count++] = next
   }
-  const joined = latin1(Uint8Array.from(from.subarray(0, count), at => bytes[at] ?? 0))
-  return [
-    ...[...latin1(bytes).matchAll(XMP_PLACE)].map(({ index, 0: field }): [number, number] => [index, field.length]),
-    ...[...joined.matchAll(XMP_PLACE)].flatMap(({ index, 0: field }) => Array.from(from.subarray(index, index + field.length), (at): [number, number] => [at, 1])),
-  ]
+  const text = latin1(Uint8Array.from(from.subarray(0, count), at => bytes[at] ?? 0))
+  return [...text.matchAll(XMP_PLACE)].flatMap(({ index, 0: field }) => Array.from(from.subarray(index, index + field.length), (at): [number, number] => [at, 1]))
 })
 
 const inIptc = blanking(bytes => {
@@ -349,7 +346,11 @@ const inGif: Find = async (read, size) => {
     const isPicture = head[0] === 0x2c
     if (!isPicture && head[0] !== 0x21) break
     const end = await behind(at + (isPicture ? 11 + colours(head[9]) : 2))
-    if (latin1(head) === '!\xff\x0bXMP DataXMP') patches.push(...await within(read, at + 14, end - at - 14, inPieces))
+    if (latin1(head) === '!\xff\x0bXMP DataXMP') {
+      // In one part it has a tail that leads whoever takes it for pieces to its end.
+      const isWhole = latin1(await read(Math.max(0, end - 258), 258)).includes('\x01\xff\xfe')
+      patches.push(...await within(read, at + 14, end - at - 14, isWhole ? inXmp : inPieces))
+    }
     at = end
   }
   return patches

@@ -123,6 +123,22 @@ describe('keeping a link alive', () => {
     expect(w.server.state.objects.has(pack!.locator)).toBe(false)
   })
 
+  // Two devices that store a copy again in the same moment name the later one, and a link may list the other.
+  test('collect keeps a copy that only the list of a live link names, and removes it once the link is dead', async () => {
+    const { w, d, share } = await setup()
+    const id = await share('folder', 'top')
+    const [, [contentId, locator]] = d.library.view().shares.get(id)!.exposed as [unknown, [string, string]]
+    const { replica: { backendId, ...replica } } = await d.fkn.put(new Blob(['bbb']))
+    await d.library.commit([{ e: 'content', id: contentId, g: 'replica', k: backendId, v: replica }])
+    await w.server.advance(WEEK)
+    const parts = { ...d.parts, journal: createMemoryJobStore() }
+    await collect(parts, w.server.time())
+    expect(w.server.state.objects.has(locator)).toBe(true)
+    await d.library.commit([{ e: 'share', id, g: 'dead', v: true }])
+    await collect(parts, w.server.time())
+    expect([w.server.state.objects.has(locator), w.server.state.objects.has(replica.locator)]).toEqual([false, true])
+  })
+
   test('evacuating FKN keeps every copy a live link names and drops the rest', async () => {
     const w = storageWorld()
     const d = await w.device()

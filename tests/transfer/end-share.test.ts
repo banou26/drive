@@ -175,9 +175,10 @@ describe('endShare', () => {
   test('the copies that only go do so first, also on an account that can store no other', async () => {
     const w = storageWorld()
     const d = await w.device()
-    await d.library.commit(folder('top', 'Five'))
-    for (const id of FILES) await d.addFile(id, `${id}.txt`, `text of ${id}`, [FKN_BACKEND], 'top')
-    await d.library.commit(['c-f4', 'c-f5'].map((id): Draft => ({ e: 'content', id, g: 'omit', k: FKN_BACKEND, v: true })))
+    const off = Array.from({ length: 12 }, (_, index) => `off${index}`)
+    await d.library.commit(folder('top', 'Many'))
+    for (const id of ['on', ...off]) await d.addFile(id, `${id}.txt`, `text of ${id}`, [FKN_BACKEND], 'top')
+    await d.library.commit(off.map((id): Draft => ({ e: 'content', id: `c-${id}`, g: 'omit', k: FKN_BACKEND, v: true })))
     const shareId = await createShare(shareParts(w, d), { kind: 'folder', target: 'top' })
     const files = (await manifestOf(w, d.library.view().shares.get(shareId)!))!.files
     let puts = 0
@@ -187,8 +188,7 @@ describe('endShare', () => {
     } }))
     await expect(endShare(d.parts, shareId)).rejects.toMatchObject({ code: 'object-cap' })
     const texts = await Promise.all(files.map(({ locator, key }) => textAnonymously(w, locator, key)))
-    expect(texts).toEqual(['text of f1', 'text of f2', 'text of f3', null, null])
-    expect(puts).toBeLessThanOrEqual(3)
+    expect([texts.filter(text => text !== null), puts]).toEqual([['text of on'], 1])
   })
 
   // Each of the two devices still sees the link that the other one ends.
@@ -274,6 +274,32 @@ describe('endShare', () => {
       expect(w.server.objectUrls(ACCOUNT)).toHaveLength(FILES.length + 1)
     })
 
+    // That takes as long as storing every file again does, and the list of the new link would be out of date each time it is stored.
+    test('leave it every file when it is made in the middle of the end of a large one, and its list is not stored over and over', async () => {
+      const w = storageWorld()
+      const d = await w.device()
+      const ids = Array.from({ length: 30 }, (_, index) => `n${index}`)
+      await d.library.commit([...folder('top', 'Many'), { e: 'album', id: 'best', g: 'info', v: { name: 'Best', createdAt: 1 } }])
+      for (const id of ids) await d.addFile(id, `${id}.txt`, `text of ${id}`, [FKN_BACKEND], 'top')
+      await d.library.commit(ids.map((k): Draft => ({ e: 'album', id: 'best', g: 'item', k, v: 1 })))
+      const shareId = await createShare(shareParts(w, d), { kind: 'folder', target: 'top' })
+      const away = await w.device()
+      let lists = 0
+      away.wraps.set(FKN_BACKEND, backend => ({ ...backend, put: (...args) => {
+        if (args[0] instanceof Blob) lists++
+        return backend.put(...args)
+      } }))
+      let making: Promise<string> | null = null
+      await endShare(d.parts, shareId, done => {
+        if (done === 5) making = away.library.sync().then(() => createShare(shareParts(w, away), { kind: 'album', target: 'best' }))
+      })
+      const id = await making!
+      const list = (await manifestOf(w, away.library.view().shares.get(id)!))!
+      expect(await Promise.all(list.files.map(({ locator, key }) => textAnonymously(w, locator, key)))).toEqual(list.files.map(({ name }) => `text of ${name.replace('.txt', '')}`))
+      expect(list.files).toHaveLength(ids.length)
+      expect(lists).toBeLessThanOrEqual(3)
+    })
+
     test.for([['another device', false], ['the same device', true]] as const)('leave it every file when it ends on %s while the list of the new one is stored', async ([, same]) => {
       const { w, d, away, shareId, texts, making } = await twoDevices()
       await endShare(d.parts, shareId)
@@ -333,6 +359,23 @@ describe('endShare', () => {
     expect(second.library.view().shares.size).toBe(0)
     expect(puts).toBeLessThan(62)
     expect(await Promise.all(ids.map(id => second.read(`${id}.txt`)))).toEqual(ids.map(id => `text of ${id}`))
+  })
+
+  test.for([['read', true], ['stored again', false]] as const)('a copy that another device has seen to before it is %s here stays, and is no failure', async ([, read]) => {
+    const { w, d, shareId } = await fiveFiles()
+    const list = d.library.view().shares.get(shareId)!.manifest.locator
+    await d.library.commit([{ e: 'share', id: shareId, g: 'ending', v: true }])
+    const second = await w.device()
+    let other: Promise<void> | null = null
+    const wait = () => (other ??= finishEnding(second.parts, shareId))
+    d.wraps.set(FKN_BACKEND, backend => ({
+      ...backend,
+      open: (...args) => (read ? wait().then(() => backend.open(...args)) : backend.open(...args)),
+      put: (...args) => backend.put(...args).then(stored => wait().then(() => stored)),
+    }))
+    await finishEnding(d.parts, shareId)
+    expect(d.library.view().shares.size).toBe(0)
+    expect(w.server.objectUrls(ACCOUNT).sort()).toEqual([list, ...FILES.map(id => fknOf(second, `c-${id}`)!.locator)].sort())
   })
 
   test('ending a link already ending goes straight to finishing it, and removes no manifest again', async () => {

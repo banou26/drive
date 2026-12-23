@@ -36,13 +36,9 @@ export const copyForLink = async (parts: Parts, content: Content, name: string, 
   const isLooked = !places && mayHavePlace(content)
   const has = () => lastingCopy(parts.library.view(), content.id) !== null
   if (!isLooked && has()) return null
+  // That another file has taken the place of the copy shows only when all of it is read.
   const fail = (error: unknown): never => {
     throw platformError(errorCode(error) ?? 'not-found', `The file "${name}" cannot be read now.`)
-  }
-  // Another file can have taken the place of the copy, which shows only when all of it is read.
-  const orFail = (error: unknown): never => {
-    if (errorCode(error) === 'not-found') fail(error)
-    throw error
   }
   const { size, read, whole } = await readWhole(parts.backends(), content, health).catch(fail)
   const bytes = async (at: number, length: number) => new Uint8Array(await new Response(read(at, at + length)).arrayBuffer().catch(fail))
@@ -51,11 +47,11 @@ export const copyForLink = async (parts: Parts, content: Content, name: string, 
   if (patches.length === 0) {
     if (has()) return null
     if (isWantedOn(parts.library.view(), content, FKN_BACKEND)) {
-      await replicate(parts, content, FKN_BACKEND, health).catch(orFail)
+      await replicate(parts, content, FKN_BACKEND, health).catch(fail)
       return null
     }
   }
-  const { replica, key } = await fknOf(parts).put({ size, stream: whole().pipeThrough(patching(patches)) }).catch(orFail)
+  const { replica, key } = await fknOf(parts).put({ size, stream: whole().pipeThrough(patching(patches)) }).catch(fail)
   const { backendId, ...v } = replica
   const id = linkCopyId(content.id)
   return { id, locator: replica.locator, key, replica, drafts: [
@@ -93,7 +89,7 @@ export const shareFile = async (
     // That can take minutes, and another tab or device may have shared or deleted the file meanwhile.
     await library.sync()
     if (!unshared()) return await discard()
-    if (!copy && !lastingCopy(library.view(), content.id)) throw new Error('This file cannot be shared.')
+    if (!copy && !lastingCopy(library.view(), content.id)) return await shareFile(parts, fileId, { places }, health)
     const at = parts.now()
     const kept = { ...(copy ? { copy: copy.id } : {}), ...(places && mayHavePlace(content) ? { places } : {}) }
     await library.commit([

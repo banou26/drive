@@ -14,6 +14,7 @@ import { createShare, endShare } from '../../src/transfer/collection-share'
 import { createMemoryJobStore } from '../../src/transfer/journal'
 import { shareFile, stopSharing } from '../../src/transfer/reshare'
 import { ACCOUNT, gate } from '../library/helpers'
+import { addPhoto } from './photo-rig'
 import { fknOf, manifestOf, pairOf, shareParts, textAnonymously, tripTree } from './share-rig'
 import { dav, storageWorld } from './storage-rig'
 
@@ -95,18 +96,35 @@ test('a link never hands out the FKN copy of a file that is switched off there',
   expect(opened.map(originalOf)).toEqual(['c-a', 'c-b', 'c-b'])
 })
 
-test('a file that is switched off on FKN while the link of its folder is made gets a copy of the link', async () => {
+test('files that are switched off on FKN while the link of their folder is made get copies of the link', async () => {
   const { w, d, parts } = await setup([])
+  // A file of this type is looked at first, since it can be a photo.
+  await addPhoto(d, 'raw', new TextEncoder().encode('raw'), { mime: 'application/octet-stream', name: 'raw' })
+  await d.library.commit([{ e: 'file', id: 'raw', g: 'parent', v: 'top' }])
   let isOff = false
   const id = await createShare(parts, folder, undefined, async run => {
-    const off: Draft[] = [{ e: 'content', id: 'c-a', g: 'omit', k: FKN_BACKEND, v: true }]
-    if (!isOff) await d.library.commit(off)
+    if (!isOff) await d.library.commit(['c-a', 'c-raw'].map((each): Draft => ({ e: 'content', id: each, g: 'omit', k: FKN_BACKEND, v: true })))
     isOff = true
     return run()
   })
-  const { locator, key } = (await manifestOf(w, d.library.view().shares.get(id)!))!.files.find(({ name }) => name === 'a.txt')!
-  expect(locator).not.toBe(fknOf(d, 'c-a')?.locator)
-  expect(await textAnonymously(w, locator, key)).toBe('aaa')
+  const { files } = (await manifestOf(w, d.library.view().shares.get(id)!))!
+  expect(d.library.view().shares.get(id)!.exposed.map(([content]) => originalOf(content))).toEqual(files.map(({ name }) => (name === 'b.txt' ? null : `c-${name.replace('.txt', '')}`)))
+  expect(await Promise.all(files.map(({ locator, key }) => textAnonymously(w, locator, key)))).toEqual(files.map(({ name }) => (name === 'raw' ? 'raw' : name[0]!.repeat(3))))
+})
+
+test('a file that is switched off on FKN as its own link is saved gets a copy of the link', async () => {
+  const { w, d, parts } = await setup([])
+  let isOff = false
+  const sync = async () => {
+    if (!isOff) await d.library.commit([{ e: 'content', id: 'c-a', g: 'omit', k: FKN_BACKEND, v: true }])
+    isOff = true
+    return d.library.sync()
+  }
+  await shareFile({ ...parts, library: { ...d.library, sync } }, 'a')
+  const node = d.library.view().nodes.get('a')
+  const opened = node && isFile(node) ? linkedOf(node) : ''
+  expect(originalOf(opened)).toBe('c-a')
+  expect(await textAnonymously(w, ...pairOf(d, opened)!)).toBe('aaa')
 })
 
 describe('nothing of it is left on FKN', () => {

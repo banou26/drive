@@ -124,8 +124,11 @@ export const createShare = async (
 
   /** Stores the list and commits the link, or answers `null` when a file has joined that is not ready, or one of the list has changed. */
   const finish = async (): Promise<Id | null> => {
-    // Another device can have ended a link and replaced copies that the list would name.
+    // Another device can have ended a link and replaced copies that the list would name. One that is still ending comes
+    // first, wherever it was stopped, since it replaces them one after the other.
     await library.sync()
+    const files = new Set(pick(library.view(), kind, target).picked.files.map(file => file.contentId))
+    await finishEndings(parts, ({ exposed }) => exposed.some(([id]) => files.has(id)))
     const view = library.view()
     const { picked, name } = pick(view, kind, target)
     if (waiting(view).length > 0) return null
@@ -237,17 +240,20 @@ export const endShare = async (parts: Parts, shareId: Id, onProgress?: Progress,
   await alone(() => finishEnding(parts, shareId, onProgress))
 }
 
-/** Finishes every link left ending, by a tab closed half way or by another device. One context at a time. */
+/** Finishes the links left ending, by a tab closed half way or by another device, that `isMeant` names. */
+const finishEndings = async (parts: Parts, isMeant: (share: Share) => boolean): Promise<void> => {
+  for (const share of parts.library.view().shares.values()) {
+    if (share.ending && isMeant(share)) await finishEnding(parts, share.id).catch((error: unknown) => {
+      if (!isOfOne(error) && !isFull(error)) throw error
+    })
+  }
+}
+
+/** Finishes every link left ending. One context at a time. */
 export const resumeEnding = async (parts: Parts, locks?: Locks): Promise<void> => {
   const libraryId = parts.library.libraryId()
   if (libraryId === null) return
-  const run = async () => {
-    for (const share of parts.library.view().shares.values()) {
-      if (share.ending) await finishEnding(parts, share.id).catch((error: unknown) => {
-        if (!isOfOne(error) && !isFull(error)) throw error
-      })
-    }
-  }
+  const run = () => finishEndings(parts, () => true)
   if (locks) await locks.tryRun(`drive:shares:${libraryId}`, run)
   else await run()
 }

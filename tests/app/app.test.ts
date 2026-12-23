@@ -29,7 +29,7 @@ const untilApp = (app: App, check: () => boolean) =>
 
 const setup = (account: string | null = 'alice', server = createFakeServer()) => {
   const device = createFakePlatform(server, { account })
-  const counts = { quota: 0, list: 0, all: 0, journals: 0, holds: 0 }
+  const counts = { quota: 0, list: 0, puts: 0, all: 0, journals: 0, holds: 0 }
   let journaled = () => {}
   const collected = new Promise<void>(resolve => {
     journaled = resolve
@@ -45,6 +45,10 @@ const setup = (account: string | null = 'alice', server = createFakeServer()) =>
     },
     objects: {
       ...device.objects,
+      put: (...args) => {
+        counts.puts++
+        return device.objects.put(...args)
+      },
       list: options => {
         counts.list++
         return device.objects.list(options)
@@ -138,7 +142,7 @@ describe('the app', () => {
     await app.sync()
     await app.sync()
     await session.library.sync()
-    expect(counts).toEqual({ quota: 1, list: 1, all: 2, journals: 1, holds: 1 })
+    expect(counts).toEqual({ quota: 1, list: 1, puts: 0, all: 2, journals: 1, holds: 1 })
     app.close()
   })
 
@@ -264,6 +268,22 @@ describe('the app', () => {
     app.close()
   })
 
+  // What goes on by itself after a deletion would store each copy a second time.
+  test('a link that is being ended is not ended a second time beside that', async () => {
+    const { app, counts, device, session } = await twins()
+    const id = await session.shares.create('folder', 'trip')
+    await session.actions.trash(['b'])
+    const release = device.hold('objects.put')
+    const [before, ending] = [counts.puts, session.shares.end(id)]
+    await vi.waitFor(() => expect(counts.puts).toBe(before + 1), 4_000)
+    await session.purge(['b'])
+    await new Promise(resolve => setTimeout(resolve, 20))
+    release()
+    await ending
+    expect([counts.puts - before, session.library.view().shares.size]).toEqual([1, 0])
+    app.close()
+  })
+
   test('so does one made while a file stops being shared', async () => {
     const { app, device, session, old } = await twins()
     await session.share('a')
@@ -301,6 +321,8 @@ describe('the app', () => {
     device.hold('objects.put')
     void session.shares.end(first).catch(() => {})
     await until(session.library, () => session.library.view().shares.get(first)?.ending === true)
+    await vi.waitFor(() => expect(session.library.pending()).toBe(false), 4_000)
+    await new Promise(resolve => setTimeout(resolve, 20))
     void (inFolder ? session.shares.end(second) : session.stopSharing('c')).catch(() => {})
     await vi.waitFor(() => expect(server.objectUrls('alice')).not.toContain(locator))
     app.close()

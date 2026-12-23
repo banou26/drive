@@ -339,26 +339,26 @@ group('other pictures', () => {
   }
   const TAIL = [1, ...Array.from({ length: 256 }, (_, index) => 255 - index), 0]
   const xmpPart = (body: readonly number[]) => [0x21, 0xff, 11, ...ascii('XMP DataXMP'), ...body]
-  const gif = (part: readonly number[], pixels: readonly number[] = [1, 2, 3]) => new Uint8Array([
+  const gif = (part: readonly number[], pixels: readonly number[] = [1, 2, 3], behind: readonly number[] = []) => new Uint8Array([
     ...ascii('GIF89a'), 2, 0, 2, 0, 0x80, 0, 0, ...zeros(6), 0x21, 0xf9, 4, ...zeros(5), ...part,
-    0x2c, ...zeros(8), 0x81, ...zeros(12), 2, ...pieces(pixels), 0x3b,
+    0x2c, ...zeros(8), 0x81, ...zeros(12), 2, ...pieces(pixels), ...behind, 0x3b,
   ])
-  // The name of a field goes over the end of the first piece.
-  const SPLIT = XMP.replace('<rdf:', `${' '.repeat(250 - XMP.indexOf('GPSLatitude'))}<rdf:`)
 
-  test.for([
-    ['in pieces', pieces(ascii(SPLIT))],
-    ['in one part', [...ascii(SPLIT), ...TAIL]],
-  ] as const)('a GIF whose XMP is %s loses its places from it', async ([how, body]) => {
-    const file = gif(xmpPart(body))
-    const clean = await cleaned(file)
-    const [start, length] = [textOf(file).indexOf('XMP DataXMP') + 11, body.length]
-    const text = textOf(clean).slice(start, start + length)
-    const joined = how === 'in pieces' ? Array.from(text).filter((_, index) => index % 256 > 0).join('') : text
-    expect(joined).not.toMatch(PLACED)
-    expect(joined).toContain('hdrgm:Version="1.0"')
-    const isRest = (index: number) => index < start || index >= start + length || (how === 'in pieces' && (index - start) % 256 === 0)
-    expect(clean.filter((_, index) => isRest(index))).toEqual(file.filter((_, index) => isRest(index)))
+  test.for([['in pieces', true], ['in one part', false]] as const)('a GIF whose XMP is %s loses its places from it', async ([, isCut]) => {
+    // A field goes over the end of a piece, or has a letter that could say how long one is, each time at another place.
+    for (let pad = 180; pad < 260; pad++) {
+      const text = ascii(XMP.replace('<rdf:', `${' '.repeat(pad)}<rdf:`))
+      const body = isCut ? pieces(text) : [...text, ...TAIL]
+      for (const file of [gif(xmpPart(body)), gif([], zeros(10_000), xmpPart(body))]) {
+        const clean = await cleaned(file)
+        const [start, length] = [textOf(file).indexOf('XMP DataXMP') + 11, body.length]
+        const left = Array.from(textOf(clean).slice(start, start + length)).filter((_, index) => !isCut || index % 256 > 0).join('')
+        expect(left).not.toMatch(PLACED)
+        expect(left).toContain('hdrgm:Version="1.0"')
+        const isRest = (index: number) => index < start || index >= start + length || (isCut && (index - start) % 256 === 0)
+        expect(clean.filter((_, index) => isRest(index))).toEqual(file.filter((_, index) => isRest(index)))
+      }
+    }
   })
 
   test('a GIF without a place is left alone, and so are pixels that read like one', async () => {
@@ -397,7 +397,7 @@ group('other pictures', () => {
     const file = (body: number[]) => new Uint8Array(inEvery(body)[kind as keyof ReturnType<typeof inEvery>])
     expect(textOf(await cleaned(file(GPS_CLAIM)))).not.toMatch(/35,39|GPSLatitude|exif:Make/)
     expect(textOf(await cleaned(file(signed('"photoshop:City":"Rawai",'))))).not.toMatch(NAMES)
-    expect(textOf(await cleaned(file(signed('"gps":{"lat":35.39},'))))).not.toMatch(/35.39/)
+    for (const place of ['"gps":{"lat":35.39},', '"exif:GPSAltitude":"35.39",']) expect(textOf(await cleaned(file(signed(place))))).not.toMatch(/35.39/)
     // Those of a camera have a small picture in them, whose bytes can be anything.
     for (const none of [signed(''), signed('"thumbnail":"\x8fGpS\x02",')]) expect(await placePatches(readAt(file(none)), file(none).length)).toEqual([])
   })
@@ -649,6 +649,7 @@ group('what Google Takeout writes beside a photo', () => {
     ['the start of a place', '"geoData":{"latitude":1,'.repeat(40_000)],
     ['the start of a text', '\\"'.repeat(80_000)],
     ['the start of a text, cut short', `${'\\"'.repeat(80_000)}\\`],
+    ['the start of a text with a broken line', '"\\\n'.repeat(50_000)],
   ])('that is nothing but %s again and again is done at once', async ([, text]) => {
     const file = new TextEncoder().encode(`{"photoTakenTime":{${text}`)
     const start = performance.now()

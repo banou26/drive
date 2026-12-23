@@ -49,7 +49,6 @@ test('makeFailure says why in one short line', () => {
   expect(makeFailure(platformError('quota', 'storage: over quota'))).toBe('Not enough storage to share.')
   expect(makeFailure(new Error('This folder already has a link.'))).toBe('This folder already has a link.')
   expect(makeFailure(new Error('The place could not be removed from "What? IMG_1.HEIC".'))).toBe('The place could not be removed from "What? IMG_1.HEIC".')
-  expect(makeFailure(new Error('The file "a.txt" has no copy a link can reach.'))).toBe('The file "a.txt" has no copy a link can reach.')
   expect(makeFailure(new Error('First line. Second line.'))).toBe('The link could not be made.')
   expect(makeFailure(new Error('Unexpected token " in "a.json" at 3'))).toBe('The link could not be made.')
   expect(makeFailure('nope')).toBe('The link could not be made.')

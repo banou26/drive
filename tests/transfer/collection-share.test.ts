@@ -10,6 +10,7 @@ import { isPack } from '../../src/domain/photos'
 import { FKN_BACKEND } from '../../src/domain/types'
 import { platformError } from '../../src/platform/port'
 import { createShare, endShare } from '../../src/transfer/collection-share'
+import { makeFailure } from '../../src/ui/sharing/links'
 import { ACCOUNT, file } from '../library/helpers'
 import { manualPacks } from './photo-rig'
 import { fknOf, manifestOf, openAnonymously, shareParts, textAnonymously, tripTree } from './share-rig'
@@ -105,6 +106,15 @@ describe('createShare', () => {
     })
     const id = await createShare(shareParts(w, d), { kind: 'folder', target: 'top' })
     expect([puts(), d.library.view().shares.get(id)?.count]).toEqual([2, 2])
+  })
+
+  test('a file that is stored nowhere is named, and no link is made', async () => {
+    const { w, d } = await withPictures()
+    await d.library.commit([{ e: 'content', id: 'c-a', g: 'dead', v: true }])
+    const before = w.server.objectUrls(ACCOUNT)
+    const failure = await createShare(shareParts(w, d), { kind: 'folder', target: 'top' }).then(() => null, (error: unknown) => error)
+    expect(makeFailure(failure)).toBe('The file "a.txt" has no copy a link can reach.')
+    expect(w.server.objectUrls(ACCOUNT)).toEqual(before)
   })
 
   test('an album link lists its live items with no folders', async () => {
