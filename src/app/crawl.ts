@@ -17,7 +17,7 @@ import { pool } from '../library/sync'
 import { errorCode, platformError } from '../platform/port'
 import { lazy } from '../transfer/download'
 import { placeFor, targetsOf } from '../transfer/policy'
-import { replicate } from '../transfer/reconcile'
+import { replicate, tagFor } from '../transfer/reconcile'
 import { download } from '../transfer/streams'
 
 /** Separate third-party file index controller, kept distinct from Drive's uploaded library log. */
@@ -427,7 +427,8 @@ export const createCrawl = (deps: CrawlDeps): CrawlStore => {
 
         const fileId = makeId()
         const contentId = makeId()
-        const place = placeFor(library.view(), targetBackendId, { path: [...dirNames, fileName].join('/') })
+        const tag = tagFor(deps, `${sourceBackendId}\0${normalized}`, targetBackendId)
+        const place = placeFor(library.view(), targetBackendId, { path: [...dirNames, fileName].join('/'), tag })
         const stored = await targetBackend.put({ size: source.size, stream: source.read(0, source.size) }, { place })
         const { backendId: storedBackendId, ...targetReplica } = stored.replica
         const omitDrafts: Draft[] = targetsOf(library.view())

@@ -65,6 +65,20 @@ describe('providers', () => {
     expect(d.library.view().contents.get('c-f1')?.omitted).toBeUndefined()
   })
 
+  test.for([['a file', false], ['a found file', true]] as const)('a storage that keeps a copy of %s and answers an error gets no more of them with each try', async ([, isFound]) => {
+    const { w, d, providers } = await setup()
+    const [box, nas] = [await d.storage.add(dav('Box', false)), await d.storage.add(dav('Nas', false))]
+    await d.addFile('f1', 'film.mp4', 'a long film', [FKN_BACKEND])
+    await w.storeOf(nas).store.put('film.mp4', new Blob(['a found film']))
+    d.wraps.set(box, backend => ({ ...backend, put: async (...args) => {
+      await backend.put(...args)
+      throw platformError('unavailable', 'PUT answered 504')
+    } }))
+    const copy = () => (isFound ? providers.adopt(nas, 'film.mp4', 12, 1, box) : providers.set('f1', box, true))
+    for (let tries = 0; tries < 5; tries++) await expect(copy()).rejects.toMatchObject({ code: 'unavailable' })
+    expect(pathsOf(w.storeOf(box))).toEqual([expect.stringMatching(/^film \([\w-]{8}\)\.mp4$/), 'film.mp4'])
+  })
+
   test('refuses removing the last remaining provider and keeps the remote copy intact', async () => {
     const { w, d, providers } = await setup()
     await d.addFile('f1', 'sole.txt', 'keep', [FKN_BACKEND])

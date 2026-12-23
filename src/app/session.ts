@@ -214,8 +214,8 @@ export const createSession = (options: SessionOptions): Session => {
     videos,
     now,
   })
-  const parts: DownloadParts = { library, backends, save: options.save, health }
-  const reconciler = createReconciler({ parts, locks: options.locks, now, seed: options.seed, health, refreshQuota: refresh })
+  const parts: DownloadParts = { library, backends, seed: options.seed, save: options.save, health }
+  const reconciler = createReconciler({ parts, locks: options.locks, now, health, refreshQuota: refresh })
   const storage = createStorage(parts, {
     relay: platform.relay,
     handles,

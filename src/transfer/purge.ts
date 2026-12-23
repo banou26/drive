@@ -9,8 +9,8 @@ import { FKN_BACKEND, isFile } from '../domain/types'
 import { platformError } from '../platform/port'
 import { isLeaving, leave, leaveCopy, referencedContents } from './policy'
 
-/** The library and the backends its current view names. */
-export type Parts = { library: Library, backends: () => ReadonlyMap<string, Backend> }
+/** The library, the backends its current view names, and what is random but the same each time the app opens on this device. */
+export type Parts = { library: Library, backends: () => ReadonlyMap<string, Backend>, seed?: string }
 
 const isAdded = (view: LibraryView, backendId: string) => backendId === FKN_BACKEND || view.backends.has(backendId)
 

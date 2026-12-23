@@ -680,7 +680,7 @@ describe('a copy that no file names any more', () => {
     expect(pathsOf(w.storeOf(box))).toEqual([])
   })
 
-  test('is not looked for by a tab that slept meanwhile, since its name may be that of a new file', async () => {
+  test('is not looked for by a tab that slept meanwhile or whose look took long, since its name may be that of a new file', async () => {
     const w = storageWorld()
     const away = await w.device()
     let box = ''
@@ -690,7 +690,7 @@ describe('a copy that no file names any more', () => {
       await createActions(away.library, { now: () => 2 }).rename('f1', 'b.txt')
       await away.pass()
       await w.storeOf(box).store.put('a.txt', new Blob(['two']))
-      await w.server.advance(5_000)
+      await w.server.advance(3_000)
     } })
     box = await d.storage.add(dav('Box', false, true))
     await d.addFile('f1', 'a.txt', 'one', [FKN_BACKEND])

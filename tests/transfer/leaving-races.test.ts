@@ -16,6 +16,8 @@ import { fakeMedia } from '../media/fake'
 import { nobody, phases, picked, until } from './helpers'
 import { dav, pathsOf, replicaOn, storageWorld, textAt } from './storage-rig'
 
+const HOUR = 60 * 60 * 1000
+
 type World = ReturnType<typeof storageWorld>
 type Device = Awaited<ReturnType<World['device']>>
 
@@ -419,12 +421,13 @@ test('in a folder on this device, a copy made for nothing is told from what the 
 })
 
 test.for([
-  ['a new copy', false, dav('Box', false, true)],
-  ['a copy under a new name', true, dav('Box', false, true)],
-  ['a new copy in a folder on this device', false, FOLDER],
-  ['a copy under a new name in a folder on this device', true, FOLDER],
+  ['a new copy', false, dav('Box', false, true), 0],
+  ['a new copy whose storage goes away then', false, dav('Box', false, true), 1],
+  ['a copy under a new name', true, dav('Box', false, true), 0],
+  ['a new copy in a folder on this device', false, FOLDER, 0],
+  ['a copy under a new name in a folder on this device', true, FOLDER, 0],
 ] as const)(
-  '%s goes when another device deletes the file for good while it is being saved', async ([, renamed, config]) => {
+  '%s goes when another device deletes the file for good while it is being saved', async ([, renamed, config, failures]) => {
     const w = storageWorld()
     const d = await w.device()
     let slow = false
@@ -438,6 +441,8 @@ test.for([
     if (renamed) await d.library.commit([{ e: 'file', id: 'f1', g: 'name', v: 'b.txt' }])
     await away.library.sync()
     slow = true
+    let left: number = failures
+    away.wraps.set(box, backend => ({ ...backend, remove: (...args) => (left-- > 0 ? Promise.reject(platformError('unavailable', 'Down')) : backend.remove(...args)) }))
     const passing = away.pass()
     await writes.arrived
     await purge(d.parts, ['f1'])
@@ -546,6 +551,71 @@ test('what a tab had removed when it was closed is not removed again, and its na
   expect(away.library.view().contents.size).toBe(0)
   expect(placeFor(away.library.view(), box, { path: 'a.txt' })).toEqual({ path: 'a.txt', taken: false })
   expect((await w.look()).view().contents.size).toBe(0)
+})
+
+// Only what this device has just made is looked at again: of any other copy it cannot say what has become of its name since.
+test.for([
+  ['cannot be reached at first', 1], ['cannot be reached at all', 100],
+] as const)('a device that wakes up while its storage %s takes no file that lies at an old name by then', async ([, failures]) => {
+  const w = storageWorld()
+  const [asleep, d] = [await w.device(), await w.device()]
+  const nas = await asleep.storage.add(dav('Nas', false))
+  await asleep.addFile('f1', 'a.txt', 'one', [nas])
+  await asleep.library.commit([{ e: 'file', id: 'f1', g: 'name', v: 'b.txt' }])
+  await d.library.sync()
+  await d.pass()
+  expect(pathsOf(w.storeOf(nas))).toEqual(['b.txt'])
+  await w.server.advance(5 * HOUR)
+  await w.storeOf(nas).store.put('a.txt', new Blob(['two']))
+  let left: number = failures
+  const failing = <A extends unknown[], R>(call: (...args: A) => Promise<R>) => (...args: A) =>
+    (left-- > 0 ? Promise.reject(platformError('unavailable', 'Down')) : call(...args))
+  asleep.wraps.set(nas, backend => ({ ...backend, move: failing(backend.move!), remove: failing(backend.remove) }))
+  await asleep.pass()
+  await d.library.sync()
+  await d.pass()
+  expect(textAt(w.storeOf(nas), 'a.txt')).toBe('two')
+})
+
+test('a device without the folder leaves nothing behind for a copy that was moved there long ago', async () => {
+  const w = storageWorld()
+  const [phone, d] = [await w.device(), await w.device()]
+  const folder = await d.storage.add(FOLDER)
+  const denied = () => Promise.reject(platformError('denied', 'This folder is not open in this browser'))
+  phone.wraps.set(folder, backend => ({ ...backend, put: denied, move: denied, remove: denied, open: denied }))
+  await d.addFile('f1', 'a.txt', 'one', [FKN_BACKEND, folder])
+  await phone.library.sync()
+  await phone.library.commit([{ e: 'file', id: 'f1', g: 'name', v: 'b.txt' }])
+  await phone.pass()
+  await d.library.sync()
+  await d.pass()
+  await w.server.advance(HOUR)
+  await phone.fire(HOUR)
+  const { contents } = (await w.look()).view()
+  expect([pathsOf(w.storeOf(folder)), [...contents.keys()]]).toEqual([['b.txt'], ['c-f1']])
+})
+
+test('a file that is deleted for good right after its copy was made in a folder on this device is forgotten', async () => {
+  const w = storageWorld()
+  const gone = Promise.withResolvers<void>()
+  const d = await w.device({ recheck: () => gone.promise })
+  const folder = await d.storage.add(FOLDER)
+  const ids = ['f1', 'f2', 'f3', 'f4']
+  for (const id of ids) await d.addFile(id, `${id}.txt`, `text of ${id}`, [FKN_BACKEND])
+  let puts = 0
+  let deleted = ''
+  d.wraps.set(folder, backend => ({ ...backend, put: async (...args) => {
+    if (++puts === ids.length) {
+      deleted = ids.find(id => replicaOn(d.library, `c-${id}`, folder))!
+      await purge(d.parts, [deleted])
+    }
+    return backend.put(...args)
+  } }))
+  d.library.subscribe(() => {
+    if (deleted && !d.library.view().contents.has(`c-${deleted}`)) gone.resolve()
+  })
+  await d.pass()
+  expect([pathsOf(w.storeOf(folder)).length, (await w.look()).view().contents.size]).toEqual([3, 3])
 })
 
 test('a copy that comes back to a storage while the content is still on another one is removed there again', async () => {
