@@ -67,9 +67,13 @@ const randomName = () => Array.from(crypto.getRandomValues(new Uint8Array(16)), 
  * A backend over storage the person added. Encrypted, it keeps DKC1 objects at `objects/<its id>-<random>`, lists only
  * those for collection, because another library may keep its own in the same folder, and checks every chunk it reads.
  * Readable, it keeps each file at its path in the tree, or at a tagged path when that is taken, and never lists
- * anything for collection, because the folder may hold the person's other files.
+ * anything for collection, because the folder may hold the person's other files. `writing` holds the names that are
+ * being written to right now: the storage does not show a file before that, and most take a second one of that name for a
+ * newer version.
  */
-export const createExternalBackend = (entry: BackendEntry, raw: RawStore, options: { chunkSize?: number } = {}): Backend => {
+export const createExternalBackend = (
+  entry: BackendEntry, raw: RawStore, { chunkSize, writing = new Set() }: { chunkSize?: number, writing?: Set<string> } = {},
+): Backend => {
   const stored = (locator: string, storedSize: number, encrypted: boolean): Replica =>
     ({ backendId: entry.id, locator, encrypted, storedSize })
   const hashOf = async (locator: string, size: number) => {
@@ -111,7 +115,7 @@ export const createExternalBackend = (entry: BackendEntry, raw: RawStore, option
       id: entry.id,
       put: async (data, { key = newKey(), signal, onProgress } = {}) => {
         const locator = `${own}${randomName()}`
-        const sealed = encrypt(data, key, { chunkSize: options.chunkSize, signal })
+        const sealed = encrypt(data, key, { chunkSize, signal })
         const progress = (loaded: number) => onProgress?.(Math.min(data.size, Math.floor(loaded * data.size / sealed.size)))
         await guard(raw.put(locator, sealed, { createOnly: true, signal, onProgress: progress }))
         return { replica: stored(locator, sealed.size, true), key }
@@ -132,8 +136,6 @@ export const createExternalBackend = (entry: BackendEntry, raw: RawStore, option
 
   const beside = (path: string, tag = tagOf(randomName())) => taggedPath(path, tag)
 
-  // The storage does not show a file before it is written, and most take a second one of that name for a newer version.
-  const writing = new Set<string>()
   /** Runs `store` with whether the name is free, which it is for no other copy until that is over. */
   const claiming = async <T>(place: Place, plain: string, store: (isFree: boolean) => Promise<T>): Promise<T> => {
     const name = folded(plain)

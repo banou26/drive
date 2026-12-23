@@ -50,6 +50,19 @@ const seen = (backendId: string): Seen => {
   }
 }
 
+const SEED_KEY = 'drive:seed'
+
+/** What the names of second copies are made from. They have to differ from those of other devices, not from one visit to the next. */
+const seed = (): string => {
+  try {
+    const kept = localStorage.getItem(SEED_KEY) ?? crypto.randomUUID()
+    localStorage.setItem(SEED_KEY, kept)
+    return kept
+  } catch {
+    return crypto.randomUUID()
+  }
+}
+
 /** The one place the app meets the DOM: tab identity, cross-tab delivery, and when to sync. */
 export const startApp = (platform: Platform, providers: ReadonlyMap<string, SiteProvider>, frames: VideoFrames): App => {
   const app = createApp(platform, {
@@ -65,6 +78,7 @@ export const startApp = (platform: Platform, providers: ReadonlyMap<string, Site
     frames,
     mount,
     seen,
+    seed: seed(),
     providers,
   })
   const visible = () => document.visibilityState === 'visible'

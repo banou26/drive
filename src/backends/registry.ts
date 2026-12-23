@@ -57,16 +57,16 @@ const canonical = (value: unknown): string =>
     ? `{${Object.keys(value).sort().map(key => `${JSON.stringify(key)}:${canonical((value as Record<string, unknown>)[key])}`).join(',')}}`
     : JSON.stringify(value)
 
-type Built = { config: string, backend: Backend, session: SiteSession | null }
+type Built = { config: string, backend: Backend, session: SiteSession | null, writing: Set<string> }
 
 /** The backends a view names: FKN always, and one per added backend, each built once and again only when its config changes. */
 export const createBackends = (deps: BackendDeps) => {
   const fkn = createFknBackend(deps.objects)
   let built = new Map<string, Built>()
   let current: ReadonlyMap<string, Backend> = new Map([[FKN_BACKEND, fkn]])
-  const make = (entry: BackendEntry, config: string): Built => {
+  const make = (entry: BackendEntry, config: string, writing = new Set<string>()): Built => {
     const { raw, session } = rawStoreOf(entry, deps)
-    return { config, backend: createExternalBackend(entry, raw), session }
+    return { config, backend: createExternalBackend(entry, raw, { writing }), session, writing }
   }
   return {
     for: (view: LibraryView): ReadonlyMap<string, Backend> => {
@@ -74,7 +74,7 @@ export const createBackends = (deps: BackendDeps) => {
       for (const entry of view.backends.values()) {
         const config = canonical(entry)
         const kept = built.get(entry.id)
-        next.set(entry.id, kept?.config === config ? kept : make(entry, config))
+        next.set(entry.id, kept?.config === config ? kept : make(entry, config, kept?.writing))
       }
       const changed = next.size !== built.size || [...next].some(([id, each]) => built.get(id) !== each)
       for (const [id, each] of built) if (next.get(id) !== each) each.session?.close()

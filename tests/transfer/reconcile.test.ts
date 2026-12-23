@@ -200,7 +200,7 @@ describe('failures', () => {
     expect(d.reconciler().view().backends.get(mirror)).toEqual({ wanted: 1, present: 1, misplaced: 0, error: null })
   })
 
-  // As a proxy that gives up before the server behind it is done.
+  // As a proxy that gives up before the server behind it is done. The person opens Drive anew now and then.
   test.for([['copied', false], ['renamed', true]] as const)('a file that is %s is not stored again and again by a storage that takes it and answers an error', async ([, renamed]) => {
     const w = storageWorld()
     const d = await w.device()
@@ -218,6 +218,7 @@ describe('failures', () => {
       d.reconciler().kick()
       await d.fire(2_000)
       await w.server.advance(HOUR + 1)
+      if (round % 2 === 0) d.restart()
     }
     expect(tries).toBe(5)
     const name = replicaOn(d.library, 'c-f1', box)?.locator

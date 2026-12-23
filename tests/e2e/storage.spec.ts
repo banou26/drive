@@ -13,6 +13,7 @@ test('the privacy page says what is kept of storage a person adds', async ({ pag
   await expect(page.getByRole('heading', { name: 'Storage you add', level: 2 })).toBeVisible()
   await expect(page.getByText('If you add storage of your own (an S3 bucket, a WebDAV server or a folder on this device), its address and credentials are kept in your encrypted library and nowhere else.')).toBeVisible()
   await expect(page.getByText('a file read this way passes through the FKN relay unencrypted')).toBeVisible()
+  await expect(page.getByText('a random value that Drive uses in the names of some files on storage you add')).toBeVisible()
   await expect(page.getByRole('heading', { name: 'Storage in another service', level: 2 })).toBeVisible()
   for (const sentence of [
     'If you add storage inside another service, Drive opens pages of that service in a frame and stores your files through them, in the session you signed in to there.',

@@ -52,7 +52,7 @@ const history = async (seed: number): Promise<string[]> => {
     const d = await w.device({
       files: files => ({ ...files, list: slow(files.list), read: slow(files.read), write: slow(files.write) }),
       // More than anything takes here.
-      settle: () => turns(12),
+      settle: () => turns(500),
     })
     for (const id of [FKN_BACKEND, ...boxes]) d.wraps.set(id, slowly)
     const uploads = createUploads({

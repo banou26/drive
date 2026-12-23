@@ -77,8 +77,8 @@ const PrivacyPage = () => {
           when its upload finishes or is cancelled.
         </p>
         <p>
-          Your theme choice is kept in this browser. The list of your files is held in memory only and is not written to
-          disk.
+          Your theme choice is kept in this browser, and so is a random value that Drive uses in the names of some files
+          on storage you add. The list of your files is held in memory only and is not written to disk.
         </p>
         <h2>On the network</h2>
         <p>

@@ -155,6 +155,26 @@ test('a new document in the service\'s frame in the middle of an upload leaves t
   expect(await digest(page, 'moved.bin')).toBe(sha(bytes))
 })
 
+test('a service that keeps a copy and answers an error does not get one more each time Drive is opened', async ({ page }) => {
+  let tries = 0
+  await page.route('**/__site/api/uploads/*/commit', async route => {
+    await route.fetch()
+    await route.fulfill({ status: 409 })
+    tries++
+  })
+  await shell(page)
+  await uploaded(page, 'a.txt', 'one')
+  await addSite(page, SITE, dialog => dialog.getByLabel('Encrypt files', { exact: true }).uncheck())
+  await signIn(page)
+  await storageMenu(page, SITE, 'Keep a copy here')
+  await expect.poll(() => tries, { timeout: 20_000 }).toBe(1)
+  for (const visit of [2, 3]) {
+    await page.reload({ timeout: 15_000 })
+    await expect.poll(() => tries, { timeout: 20_000 }).toBe(visit)
+  }
+  expect((await serviceState(page)).files).toEqual([expect.stringMatching(/^FKN Drive\/a \(f[0-9a-f]{7}\)\.txt$/), 'FKN Drive/a.txt'])
+})
+
 test('a storage holding the only copy of a file is not removed, and is once FKN has caught up', async ({ page }) => {
   await shell(page)
   await connected(page)

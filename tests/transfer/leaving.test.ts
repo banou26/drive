@@ -14,7 +14,7 @@ import { leave } from '../../src/transfer/policy'
 import { purge, purgeTrash, sweepTrash } from '../../src/transfer/purge'
 import { createMemoryStore } from '../fake/raw'
 import { ACCOUNT, gate, KEY } from '../library/helpers'
-import { dav, pathsOf, storageWorld, textAt } from './storage-rig'
+import { dav, pathsOf, replicaOn, storageWorld, textAt } from './storage-rig'
 
 const MINUTE = 60_000
 const HOUR = 60 * MINUTE
@@ -635,23 +635,18 @@ describe('a copy that no file names any more', () => {
     expect((await w.look()).view().contents.get('c-f1')?.replicas.find(each => each.backendId === box)?.locator).toBe(path)
   })
 
+  // The storage takes the second file of a name for a newer version of the first.
   test('is told from the one that is named, though two devices stored both at one path', async () => {
     const { w, d, away, box } = await setup()
     await d.addFile('f1', 'a.txt', 'one', [FKN_BACKEND])
-    await w.storeOf(box).store.put('a.txt', new Blob(['put there by hand']))
     await away.library.sync()
-    const making = hold()
     away.wraps.set(box, backend => ({ ...backend, put: async (...args) => {
-      const stored = await backend.put(...args)
-      making.arrive()
-      await making.held
-      return stored
+      await d.pass()
+      await w.storeOf(box).store.remove('a.txt')
+      return backend.put(...args)
     } }))
-    const passing = away.pass()
-    await making.arrived
-    await d.pass()
-    making.release()
-    await passing
-    expect(pathsOf(w.storeOf(box))).toEqual([expect.stringMatching(/^a \([0-9a-f]{8}\)\.txt$/), 'a.txt'])
+    await away.pass()
+    expect(replicaOn(away.library, 'c-f1', box)?.locator).toBe('a.txt')
+    expect(pathsOf(w.storeOf(box))).toEqual(['a.txt'])
   })
 })

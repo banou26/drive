@@ -62,6 +62,7 @@ export const storageWorld = () => {
     const health = createHealth(shared.server.time)
     const storage = createStorage(parts, { relay: platform.relay, handles: createMemoryLocalHandles() })
     const timers: Array<{ run: () => void, ms: number, live: boolean }> = []
+    const seed = crypto.randomUUID()
     const make = () => {
       const made = createReconciler({
         parts,
@@ -69,6 +70,7 @@ export const storageWorld = () => {
         now: shared.server.time,
         health,
         refreshQuota: options.refreshQuota,
+        seed,
         settle: options.settle ?? (async () => {}),
         schedule: (run, ms) => {
           const timer = { run, ms, live: true }

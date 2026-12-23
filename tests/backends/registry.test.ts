@@ -2,7 +2,7 @@
 // views that only move files around must not rebuild it. A folder handle lives beside the upload journal.
 import type { BackendEntry, LibraryView } from '../../src/domain/types'
 
-import { describe, expect, test } from 'vite-plus/test'
+import { afterEach, describe, expect, test, vi } from 'vite-plus/test'
 
 import { createIdbLocalHandles, createMemoryLocalHandles } from '../../src/backends/local-handles'
 import { createBackends, testBackend } from '../../src/backends/registry'
@@ -15,6 +15,10 @@ const objects = {} as never
 
 const DAV: BackendEntry = { id: 'd1', kind: 'webdav', name: 'Box', url: 'https://dav.example.test/f/', auth: null, encrypted: true, mirror: false }
 const DISK: BackendEntry = { id: 'l1', kind: 'local', name: 'Disk', encrypted: false, mirror: false }
+
+afterEach(() => {
+  vi.unstubAllGlobals()
+})
 
 const viewWith = (...entries: BackendEntry[]): LibraryView =>
   ({ ...emptyView(), backends: new Map(entries.map(entry => [entry.id, entry])) })
@@ -32,6 +36,20 @@ describe('createBackends', () => {
     expect(renamed.get('l1')).toBe(first.get('l1'))
     expect(renamed.get('fkn')).toBe(first.get('fkn'))
     expect([...backends.for(viewWith(DISK)).keys()]).toEqual(['fkn', 'l1'])
+  })
+
+  // The server shows neither file before it is written, and takes the second one of a name for a newer version.
+  test('two files of one name are kept apart though the storage is renamed while the first is written', async () => {
+    const files = new Map<string, string>()
+    vi.stubGlobal('fetch', async (url: string, { method, body }: RequestInit) => {
+      if (method !== 'PUT') return new Response(null, { status: 404 })
+      files.set(decodeURIComponent(new URL(url).pathname.slice('/f/'.length)), await (body as Blob).text())
+      return new Response(null, { status: 201 })
+    })
+    const backends = createBackends({ objects, relay, handles: createMemoryLocalHandles() })
+    const stored = await Promise.all(['Box', 'Renamed'].map(name =>
+      backends.for(viewWith({ ...DAV, name, encrypted: false })).get('d1')!.put(new Blob([name]), { place: { path: 'a.txt' } })))
+    expect(stored.map(({ replica }) => files.get(replica.locator))).toEqual(['Box', 'Renamed'])
   })
 })
 

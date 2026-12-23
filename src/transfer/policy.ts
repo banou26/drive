@@ -96,6 +96,10 @@ export const leave = (contentId: Id): Draft => ({ e: 'content', id: contentId, g
 
 type Spot = Pick<Replica, 'backendId' | 'locator'>
 
+/** Whether the content still has this very copy: another device may have ended it or moved it. */
+export const hasCopy = (content: Content | undefined, { backendId, locator }: Spot): boolean =>
+  content?.replicas.some(replica => replica.backendId === backendId && replica.locator === locator) ?? false
+
 const placeKey = ({ backendId, locator }: Spot) => `${backendId}\0${folded(locator)}`
 
 const goneFrom = (spot: Spot) => `gone-${tagOf(placeKey(spot))}`
@@ -159,7 +163,6 @@ export const isTaken = (view: LibraryView, replica: Replica): boolean => placesO
  * there, and whoever still removes it could not tell the new copy from it. A tag whose name is taken is left out.
  */
 export const placeFor = (view: LibraryView, backendId: string, { path, tag }: Place): Place => {
-  if (view.backends.get(backendId)?.encrypted !== false) return { path }
   const plain = placePath(path)
   const isTagFree = tag !== undefined && !isNamed(view, { backendId, locator: taggedPath(plain, tag) })
   return { path, taken: isNamed(view, { backendId, locator: plain }), ...(isTagFree ? { tag } : {}) }

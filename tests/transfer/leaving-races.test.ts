@@ -4,10 +4,11 @@ import type { Draft } from '../../src/domain/ops'
 
 import { describe, expect, test } from 'vite-plus/test'
 
+import { createProviders } from '../../src/app/providers'
 import { FKN_BACKEND } from '../../src/domain/types'
 import { platformError } from '../../src/platform/port'
 import { createMemoryJobStore } from '../../src/transfer/journal'
-import { placeFor } from '../../src/transfer/policy'
+import { markGone, placeFor } from '../../src/transfer/policy'
 import { purge, purgeTrash } from '../../src/transfer/purge'
 import { createUploads } from '../../src/transfer/uploads'
 import { gate, KEY } from '../library/helpers'
@@ -221,23 +222,119 @@ test.for([
   expect(await away.read('a.txt')).toBe('one')
 })
 
-test('a copy that another device stores while a removal waits for the others is not forgotten', async () => {
+test.for([
+  ['while a removal waits for the others', false],
+  ['just before the connection of the one that removes is lost', true],
+] as const)('a copy that another device stores %s is not forgotten', async ([, isLost]) => {
   const w = storageWorld()
   const away = await w.device()
-  let [box, isStored] = ['', false]
-  const d = await w.device({ settle: async () => {
-    if (isStored) return
-    isStored = true
-    await w.storeOf(box).store.put('a.txt', new Blob(['one']))
-    await away.library.commit([{ e: 'content', id: 'c-f1', g: 'replica', k: box, v: { locator: 'a.txt', encrypted: false, storedSize: 3 } }])
-  } })
+  let [box, isStored, isOut] = ['', false, false]
+  const d = await w.device({
+    files: files => ({ ...files, list: () => (isOut ? Promise.reject(platformError('unavailable', 'offline')) : files.list()) }),
+    settle: async () => {
+      if (isStored) return
+      isStored = true
+      await w.storeOf(box).store.put('a.txt', new Blob(['one']))
+      await away.library.commit([{ e: 'content', id: 'c-f1', g: 'replica', k: box, v: { locator: 'a.txt', encrypted: false, storedSize: 3 } }])
+      isOut = isLost
+    },
+  })
   const nas = await d.storage.add(dav('Nas', false))
   box = await d.storage.add(dav('Box', false))
   await d.addFile('f1', 'a.txt', 'one', [nas])
   await purge(d.parts, ['f1'])
   await d.pass()
+  isOut = false
+  await d.library.sync()
+  await d.pass()
   expect(pathsOf(w.storeOf(box))).toEqual([])
   expect((await w.look()).view().contents.size).toBe(0)
+})
+
+// The content is still leaving, since one of its copies is on storage that is out. So the device goes on where it was.
+test.for([
+  ['a file that the person has saved there since', false],
+  ['an upload that is stored there and not yet saved', true],
+] as const)('a device that was asleep does not take %s for the copy that another one has removed', async ([, uploaded]) => {
+  const w = storageWorld()
+  const [asleep, d] = [await w.device(), await w.device()]
+  const [nas, box] = [await d.storage.add(dav('Nas', false)), await d.storage.add(dav('Box', false))]
+  await d.addFile('f1', 'a.txt', 'one', [nas, box])
+  await purge(d.parts, ['f1'])
+  await asleep.library.sync()
+  w.storeOf(box).state.fail = 'unavailable'
+  await d.pass()
+  expect(pathsOf(w.storeOf(nas))).toEqual([])
+  await w.server.advance(60 * 60_000)
+  if (uploaded) {
+    d.wraps.set(nas, backend => ({ ...backend, put: async (...args) => {
+      const stored = await backend.put(...args)
+      await asleep.pass()
+      return stored
+    } }))
+    await d.addFile('f2', 'a.txt', 'two', [nas])
+  } else {
+    await w.storeOf(nas).store.put('a.txt', new Blob(['two']))
+    await asleep.pass()
+  }
+  expect(textAt(w.storeOf(nas), 'a.txt')).toBe('two')
+})
+
+// Two devices have begun to copy one file to the same storage. One copy is made, given up and removed before the other lands.
+test.for([
+  ['deleted for good', false, false],
+  ['deleted for good in a tab that is closed by then', false, true],
+  ['switched off', true, false],
+] as const)('a second copy that lands where the first was goes too when that one was %s', async ([, switched, closed]) => {
+  const w = storageWorld()
+  const [removed, over] = [Promise.withResolvers<void>(), Promise.withResolvers<void>()]
+  const d = await w.device({ settle: () => {
+    removed.resolve()
+    return over.promise
+  } })
+  const away = await w.device()
+  const box = await d.storage.add(dav('Box', false, true))
+  await d.addFile('f1', 'a.txt', 'one', [FKN_BACKEND])
+  await away.library.sync()
+  let removing: Promise<void> | undefined
+  away.wraps.set(box, backend => ({ ...backend, put: async (...args) => {
+    await d.pass()
+    await (switched ? createProviders(d.parts).set('f1', box, false) : purge(d.parts, ['f1']))
+    removing = d.pass()
+    await removed.promise
+    expect(pathsOf(w.storeOf(box))).toEqual([])
+    if (closed) d.library.close()
+    return backend.put(...args)
+  } }))
+  await away.pass()
+  over.resolve()
+  await removing
+  expect(pathsOf(w.storeOf(box))).toEqual([])
+  expect((await w.look()).view().contents.size).toBe(switched ? 1 : 0)
+})
+
+test('it goes too when it lands before the others can hear that the first is removed', async () => {
+  const w = storageWorld()
+  const d = await w.device()
+  let looks = Number.NaN
+  const away = await w.device({ files: files => ({ ...files, list: async () => {
+    // The first look is that after the copy, the second that before the removals.
+    if (++looks === 2) await d.library.commit([markGone({ contentId: 'c-f1', replica: replicaOn(d.library, 'c-f1', box)! }, true)])
+    return files.list()
+  } }) })
+  const box = await d.storage.add(dav('Box', false, true))
+  await d.addFile('f1', 'a.txt', 'one', [FKN_BACKEND])
+  await away.library.sync()
+  away.wraps.set(box, backend => ({ ...backend, put: async (...args) => {
+    await d.pass()
+    await purge(d.parts, ['f1'])
+    await w.storeOf(box).store.remove('a.txt')
+    looks = 0
+    return backend.put(...args)
+  } }))
+  await away.pass()
+  expect(looks).toBeGreaterThan(1)
+  expect(pathsOf(w.storeOf(box))).toEqual([])
 })
 
 test('a new file can have the name as soon as the old content has ended here, though no other device has heard of that', async () => {
@@ -475,6 +572,27 @@ test('a folder on this device waits for no other device', async () => {
   await purge(d.parts, ['f1'])
   await d.pass()
   expect([pathsOf(w.storeOf(box)), d.library.view().contents.size, waits]).toEqual([[], 0, 0])
+})
+
+test('one that is removed from such a folder just before the connection is lost is forgotten later', async () => {
+  const w = storageWorld()
+  let isOut = false
+  const d = await w.device({
+    files: files => ({ ...files, list: () => (isOut ? Promise.reject(platformError('unavailable', 'offline')) : files.list()) }),
+  })
+  const box = await d.storage.add(FOLDER)
+  await d.addFile('f1', 'a.txt', 'one', [box])
+  await purge(d.parts, ['f1'])
+  d.wraps.set(box, backend => ({ ...backend, remove: async (...args) => {
+    await backend.remove(...args)
+    isOut = true
+  } }))
+  await d.pass()
+  expect(d.library.view().contents.size).toBe(1)
+  isOut = false
+  await d.library.sync()
+  await d.pass()
+  expect([pathsOf(w.storeOf(box)), d.library.view().contents.size]).toEqual([[], 0])
 })
 
 test('the trash is not emptied without a connection, since another device may have restored a file', async () => {
