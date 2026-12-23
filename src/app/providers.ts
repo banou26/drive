@@ -113,12 +113,6 @@ export const createProviders = (deps: Deps): ProviderCommands => {
         if (backendId !== FKN_BACKEND && !view.backends.has(backendId)) throw new Error('That storage is gone.')
 
         if (enabled) {
-          if (content.replicas.some(replica => replica.backendId === backendId)) {
-            if (content.omitted?.includes(backendId)) {
-              await library.commit([{ e: 'content', id: content.id, g: 'omit', k: backendId, v: false }])
-            }
-            return
-          }
           await replicate(parts, content, backendId, deps.health, { clearOmit: true })
           if (backendId === FKN_BACKEND) deps.refreshQuota?.()
           return

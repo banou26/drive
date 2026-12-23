@@ -32,6 +32,7 @@ export const dav = (name: string, encrypted: boolean, mirror = false): BackendCo
 export const storageWorld = () => {
   const shared = world({ now: () => 1_700_000_000_000 })
   const stores = new Map<string, ReturnType<typeof createMemoryStore>>()
+  const names = new Map<string, string>()
   const storeOf = (id: string) => {
     const store = stores.get(id) ?? createMemoryStore()
     stores.set(id, store)
@@ -48,22 +49,32 @@ export const storageWorld = () => {
     recheck?: () => Promise<unknown>
     /** The same for two tabs of one browser. */
     seed?: string
+    /** The clock of this device, that of the server by default. */
+    now?: () => number
   } = {}) => {
     const platform = shared.device()
-    const library = shared.open(options.files ? options.files(platform.files) : platform.files)
+    const time = options.now ?? shared.server.time
+    const library = shared.open(options.files ? options.files(platform.files) : platform.files, { now: time })
     await library.sync()
     const fkn = createFknBackend(platform.objects)
     const wraps = new Map<string, (backend: Backend) => Backend>()
     const backends = () => {
       const map = new Map<string, Backend>([[FKN_BACKEND, fkn]])
-      for (const entry of library.view().backends.values()) map.set(entry.id, createExternalBackend(entry, storeOf(entry.id).store))
+      const added = library.view().backends
+      for (const entry of added.values()) {
+        // One that is added again after it was removed is the same place.
+        const before = [...names].find(([id, name]) => name === entry.name && !added.has(id))?.[0]
+        if (before !== undefined && !stores.has(entry.id)) stores.set(entry.id, storeOf(before))
+        names.set(entry.id, entry.name)
+        map.set(entry.id, createExternalBackend(entry, storeOf(entry.id).store))
+      }
       for (const [id, wrap] of wraps) {
         const backend = map.get(id)
         if (backend) map.set(id, wrap(backend))
       }
       return map
     }
-    const parts = { library, backends, seed: options.seed ?? crypto.randomUUID(), now: shared.server.time }
+    const parts = { library, backends, seed: options.seed ?? crypto.randomUUID(), now: time }
     const health = createHealth(shared.server.time)
     const storage = createStorage(parts, { relay: platform.relay, handles: createMemoryLocalHandles() })
     const timers: Array<{ run: () => void, ms: number, live: boolean }> = []
@@ -71,7 +82,7 @@ export const storageWorld = () => {
       const made = createReconciler({
         parts,
         locks: options.locks,
-        now: shared.server.time,
+        now: time,
         health,
         refreshQuota: options.refreshQuota,
         wait: async ms => (ms < 5_000 ? options.recheck : options.settle)?.(),
@@ -150,6 +161,18 @@ export const pathsOf = (store: ReturnType<typeof createMemoryStore>) => [...stor
 export const textAt = (store: ReturnType<typeof createMemoryStore>, path: string) => {
   const object = store.objects.get(path)
   return object ? new TextDecoder().decode(object.bytes) : null
+}
+
+/** `library`, which runs `run` before its `nth` commit. */
+export const cutIn = (library: Library, nth: number, run: () => Promise<unknown>): Library => {
+  let commits = 0
+  return {
+    ...library,
+    commit: async drafts => {
+      if (++commits === nth) await run()
+      return library.commit(drafts)
+    },
+  }
 }
 
 export const replicaOn = (library: Library, contentId: string, backendId: string) =>

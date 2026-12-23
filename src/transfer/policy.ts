@@ -16,6 +16,9 @@ export type MisplacedCopy = { content: Content, replica: Replica, place: Place }
 
 export type LeavingCopy = { contentId: Id, replica: Replica }
 
+/** Whether the person has this storage, FKN's own included. */
+export const isAdded = (view: LibraryView, backendId: string) => backendId === FKN_BACKEND || view.backends.has(backendId)
+
 /** Where every content should be stored: the primary first, then each mirror, then FKN when it mirrors. Each once. */
 export const targetsOf = (view: LibraryView): string[] => {
   const { primary, fknMirror } = view.storage
@@ -85,11 +88,18 @@ export const liveContents = (view: LibraryView): Content[] => {
   return live
 }
 
+/**
+ * The copies to make. A file that is switched off wherever it could be, by two devices at once, is switched on again: where
+ * it still has a copy, or else on the default storage.
+ */
 export const missingCopies = (view: LibraryView): MissingCopy[] => {
   const targets = targetsOf(view)
-  return liveContents(view).flatMap(content => targets
-    .filter(target => !content.omitted?.includes(target) && !content.replicas.some(replica => replica.backendId === target))
-    .map(target => ({ content, target })))
+  return liveContents(view).flatMap(content => {
+    const missing = targets.filter(target => !content.omitted?.includes(target) && !content.replicas.some(replica => replica.backendId === target))
+    const last = content.replicas.find(({ backendId }) => isAdded(view, backendId))?.backendId ?? targets[0]
+    const again = last !== undefined && missing.length === 0 && heldCopies(view).has(content.key) ? [last] : []
+    return [...missing, ...again].map(target => ({ content, target }))
+  })
 }
 
 // An `omit` for no storage at all says something of the content itself. `leaving`: every copy of it is to be removed,
@@ -142,6 +152,33 @@ export const leaveCopy = ({ size, mime, key, sha256 }: Content, { backendId, ...
   ]
 }
 
+const helds = new WeakMap<LibraryView, ReadonlyMap<string, readonly Replica[]>>()
+
+/**
+ * The copies that were taken off a file which has none left that stays, by the key of its content: two devices can take the
+ * last two at once. They are not removed until the file has one that stays, which is made from them. The file does not get
+ * one of them back: another device can be removing it.
+ */
+export const heldCopies = (view: LibraryView): ReadonlyMap<string, readonly Replica[]> => {
+  const cached = helds.get(view)
+  if (cached) return cached
+  const held = new Map<string, Replica[]>()
+  for (const id of referencedContents(view)) {
+    const content = view.contents.get(id)
+    const stays = ({ backendId }: Replica) => isAdded(view, backendId) && !content?.omitted?.includes(backendId)
+    if (content && !content.replicas.some(stays)) held.set(content.key, [])
+  }
+  if (held.size > 0) for (const content of view.contents.values()) if (isLeaving(content)) held.get(content.key)?.push(...content.replicas)
+  helds.set(view, held)
+  return held
+}
+
+/** The content with every copy it can be read from, those that are held for it too. */
+export const withHeld = (view: LibraryView, content: Content): Content => {
+  const held = heldCopies(view).get(content.key) ?? []
+  return held.length > 0 ? { ...content, replicas: [...content.replicas, ...held] } : content
+}
+
 const leavings = new WeakMap<LibraryView, Set<Id>>()
 
 /**
@@ -154,10 +191,11 @@ export const leavingContents = (view: LibraryView): ReadonlySet<Id> => {
   const files = referencedContents(view)
   const packs = packsInUse(view)
   const links = exposure(view)
+  const held = heldCopies(view)
   const isLeft = (content: Content) => {
     const original = originalOf(content.id)
     return original === null
-      ? isLeaving(content) && !files.has(content.id) && !packs.has(content.id)
+      ? isLeaving(content) && !files.has(content.id) && !packs.has(content.id) && !held.has(content.key)
       : !files.has(original) || !links.has(content.id)
   }
   const left = new Set([...view.contents.values()].filter(isLeft).map(({ id }) => id))

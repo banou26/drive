@@ -1,4 +1,5 @@
 import type { Health } from '../backends/open'
+import type { ByteSource } from '../backends/port'
 import type { Content, Id, LibraryView, Node } from '../domain/types'
 import type { Parts } from './purge'
 import type { DownloadSource } from './streams'
@@ -7,6 +8,7 @@ import { openContent } from '../backends/open'
 import { childrenOf, pathOf } from '../domain/tree'
 import { isFile } from '../domain/types'
 import { platformError } from '../platform/port'
+import { withHeld } from './policy'
 import { download } from './streams'
 import { zipStream } from './zip'
 import { segment, unique } from './zip-paths'
@@ -52,7 +54,7 @@ export const zipPlan = (view: LibraryView, ids: readonly Id[]): ZipPlan => {
         continue
       }
       const content = view.contents.get(node.contentId)
-      if (content) entries.push({ path: `${prefix}${name}`, modifiedAt: node.modifiedAt, content })
+      if (content) entries.push({ path: `${prefix}${name}`, modifiedAt: node.modifiedAt, content: withHeld(view, content) })
     }
   }
   walk(roots, '')
@@ -62,12 +64,23 @@ export const zipPlan = (view: LibraryView, ids: readonly Id[]): ZipPlan => {
 
 const missing = () => Promise.reject(platformError('not-found', 'Nothing here can be downloaded.'))
 
-export const downloadFile = (parts: DownloadParts, fileId: Id): Promise<void> => {
-  const view = parts.library.view()
-  const node = view.nodes.get(fileId)
+const fileIn = (view: LibraryView, id: Id) => {
+  const node = view.nodes.get(id)
   const content = node && isFile(node) ? view.contents.get(node.contentId) : undefined
-  if (!node || !content) return missing()
-  return (parts.save ?? download)(node.name, {
+  return node && content ? { name: node.name, content: withHeld(view, content) } : null
+}
+
+export const openFile = async ({ library, backends, health }: DownloadParts, fileId: Id): Promise<ByteSource> => {
+  const file = fileIn(library.view(), fileId)
+  if (!file) throw platformError('not-found', 'This file is gone.')
+  return openContent(backends(), file.content, undefined, health)
+}
+
+export const downloadFile = (parts: DownloadParts, fileId: Id): Promise<void> => {
+  const file = fileIn(parts.library.view(), fileId)
+  if (!file) return missing()
+  const { name, content } = file
+  return (parts.save ?? download)(name, {
     size: content.size,
     read: signal => lazy(async () => (await openContent(parts.backends(), content, signal, parts.health)).read(0, content.size, signal)),
   })

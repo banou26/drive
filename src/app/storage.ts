@@ -3,7 +3,7 @@ import type { TestResult } from '../backends/raw'
 import type { SiteDeps } from '../backends/registry'
 import type { SiteProvider } from '../backends/site/agent'
 import type { SiteSession } from '../backends/site/session'
-import type { BackendConfig, BackendEntry, Id } from '../domain/types'
+import type { BackendConfig, BackendEntry, Content, Id, LibraryView } from '../domain/types'
 import type { Platform, SignInOutcome } from '../platform/port'
 import type { Parts } from '../transfer/purge'
 
@@ -14,7 +14,7 @@ import { createMemoryLocalHandles } from '../backends/local-handles'
 import { servedProvider, testBackend } from '../backends/registry'
 import { PROVIDERS } from '../backends/site/providers'
 import { isPack } from '../domain/photos'
-import { leavingContents, liveContents, targetsOf } from '../transfer/policy'
+import { isAdded, leavingContents, liveContents, targetsOf } from '../transfer/policy'
 import { withdraw } from '../transfer/purge'
 
 export type { TestResult }
@@ -120,23 +120,45 @@ export const createStorage = (parts: Parts, deps: {
     },
     setFknMirror: on => setStorage({ fknMirror: on }),
     remove: async id => {
+      const copiesIn = (view: LibraryView) => [...view.contents.values()]
+        .flatMap(content => content.replicas.filter(({ backendId }) => backendId === id).map(({ backendId: _here, ...copy }) => ({ content, copy })))
+      /** Those that a file needs since it has none elsewhere. A pack does not count: its pictures are made again from the photos. */
+      const neededIn = (view: LibraryView) => {
+        const isElsewhere = ({ replicas }: Content) => replicas.some(({ backendId }) => backendId !== id && isAdded(view, backendId))
+        const keys = new Set(liveContents(view).filter(content => !isPack(content) && !isElsewhere(content)).map(({ key }) => key))
+        return copiesIn(view).filter(({ content }) => keys.has(content.key))
+      }
+      const keep = (needed: ReturnType<typeof copiesIn>) => {
+        const count = new Set(needed.map(({ content }) => content.key)).size
+        return refuse(`${count} ${count === 1 ? 'file exists' : 'files exist'} only on this storage.`, { count })
+      }
+
       // Another device may have switched off the other copy of a file.
       await library.sync()
       if (library.status() !== 'ready') return refuse('Storage cannot be reached.')
       const view = library.view()
-      if (!view.backends.has(id)) return refuse('That storage is gone.')
+      const entry = view.backends.get(id)
+      if (!entry) return refuse('That storage is gone.')
       if (view.storage.primary === id) return refuse('The default storage cannot be removed.')
-      // A pack that exists only there does not hold the storage back: its pictures are made again from the photos.
-      const sole = liveContents(view).filter(content =>
-        !isPack(content) && content.replicas.length > 0 && content.replicas.every(replica => replica.backendId === id)).length
-      if (sole > 0) return refuse(`${sole} ${sole === 1 ? 'file exists' : 'files exist'} only on this storage.`, { count: sole })
-      await library.commit([
-        { e: 'backend', id, g: 'dead', v: true },
-        ...[...view.contents.values()]
-          .filter(content => content.replicas.some(replica => replica.backendId === id))
-          .map(content => ({ e: 'content', id: content.id, g: 'replica', k: id, v: null }) as const),
-      ])
+      const sole = neededIn(view)
+      if (sole.length > 0) return keep(sole)
+      await library.commit([{ e: 'backend', id, g: 'dead', v: true }])
       deps.onRemoved?.(id)
+
+      // Until that is stored, which takes a night when the device falls asleep, another one can take the other copy of a file
+      // or bring a file there. A storage that is gone stays gone, so it is added again for those: its files are still there.
+      await library.sync()
+      const later = library.view()
+      const isSeen = library.status() === 'ready'
+      const needed = isSeen ? neededIn(later) : copiesIn(later)
+      const again = newId()
+      const { id: _id, ...config } = entry
+      await library.commit([
+        ...(needed.length > 0 ? [{ e: 'backend', id: again, g: 'config', v: { ...config, mirror: false } } as const] : []),
+        ...needed.map(({ content, copy }) => ({ e: 'content', id: content.id, g: 'replica', k: again, v: copy }) as const),
+        ...copiesIn(later).map(({ content }) => ({ e: 'content', id: content.id, g: 'replica', k: id, v: null }) as const),
+      ])
+      if (needed.length > 0) return isSeen ? keep(needed) : refuse('Storage cannot be reached.')
     },
     evacuate: async id => {
       const view = library.view()

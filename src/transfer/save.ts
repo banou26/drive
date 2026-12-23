@@ -12,8 +12,7 @@ import { childrenOf } from '../domain/tree'
 import { FKN_BACKEND, isFile } from '../domain/types'
 import { errorCode, platformError } from '../platform/port'
 import { foldersUnder, liveFolder, mimeOf, newFolder } from './plan'
-import { pass, targetsOf } from './policy'
-import { isAdded } from './purge'
+import { isAdded, pass, targetsOf, withHeld } from './policy'
 import { drop } from './reconcile'
 
 /** A file an app hands over. `path` names it from the app's own folder, with `/` between the folders and the name. */
@@ -62,8 +61,10 @@ const partsOf = (path: string) => {
 }
 
 /** Whether the file has a copy on storage that the person has. */
-export const isKept = (view: LibraryView, { contentId }: FileNode): boolean =>
-  view.contents.get(contentId)?.replicas.some(({ backendId }) => isAdded(view, backendId)) ?? false
+export const isKept = (view: LibraryView, { contentId }: FileNode): boolean => {
+  const content = view.contents.get(contentId)
+  return content !== undefined && withHeld(view, content).replicas.some(({ backendId }) => isAdded(view, backendId))
+}
 
 /**
  * Where a file of the app belongs in this view: its folder, with the drafts that make what is missing of it, and `there`,

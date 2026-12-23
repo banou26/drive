@@ -20,17 +20,15 @@ import type { ProviderCommands } from './providers'
 import type { StorageCommands } from './storage'
 
 import { createMemoryLocalHandles } from '../backends/local-handles'
-import { createHealth, openContent } from '../backends/open'
+import { createHealth } from '../backends/open'
 import { createBackends } from '../backends/registry'
 import { shareUrl } from '../domain/share-codec'
 import { trashRoots } from '../domain/tree'
-import { isFile } from '../domain/types'
 import { createLibrary } from '../library/library'
-import { platformError } from '../platform/port'
 import { createBackfill } from '../transfer/backfill'
 import { collect } from '../transfer/collect'
 import { createShare, endShare, resumeEnding } from '../transfer/collection-share'
-import { downloadFile, downloadSelection } from '../transfer/download'
+import { downloadFile, downloadSelection, openFile } from '../transfer/download'
 import { createPackReader, createPackWriter } from '../transfer/packs'
 import { purgeTrash, sweepTrash } from '../transfer/purge'
 import { createReconciler } from '../transfer/reconcile'
@@ -298,12 +296,7 @@ export const createSession = (options: SessionOptions): Session => {
     media: options.media,
     thumb: thumbs.read,
     download: { file: id => downloadFile(parts, id), selection: ids => downloadSelection(parts, ids) },
-    open: id => {
-      const view = library.view()
-      const node = view.nodes.get(id)
-      const content = node && isFile(node) ? view.contents.get(node.contentId) : undefined
-      return content ? openContent(backends(), content, undefined, health) : Promise.reject(platformError('not-found', 'This file is gone.'))
-    },
+    open: id => openFile(parts, id),
     purge: ids => purgeTrash(parts, ids).then(finishLinks),
     share: (id, choice) => counted(shareFile({ ...parts, now }, id, choice, health)),
     stopSharing: id => counted(stopSharing(parts, id)),

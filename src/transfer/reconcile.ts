@@ -15,7 +15,7 @@ import { pool } from '../library/sync'
 import { errorCode, platformError } from '../platform/port'
 import {
   hasCopy, isGone, isNamed, isPassed, isTaken, leaveCopy, leavingContents, leavingCopies, liveContents, markGone, misplacedCopies, missingCopies,
-  passedContents, placeFor, placeOf, targetsOf,
+  passedContents, placeFor, placeOf, targetsOf, withHeld,
 } from './policy'
 import { withdraw } from './purge'
 
@@ -93,7 +93,8 @@ const announce = async (parts: Parts, backend: Backend, content: Content, made: 
 
 /**
  * Copies a content to `target` from its other copies, as long as it is live and has none there. Once the copy is made
- * that is looked at again: the replica is stored, or the copy is removed. Answers the one that was stored.
+ * that is looked at again: the replica is stored, or the copy is removed. Answers the one that was stored. `clearOmit`
+ * switches the storage on for the content, which is all there is to do where it has a copy.
  */
 export const replicate = async (
   parts: Parts,
@@ -114,8 +115,12 @@ export const replicate = async (
     const excluded = !options?.clearOmit && latest?.omitted?.includes(target)
     return gone || excluded || !placeOf(view, content.id) || latest?.replicas.some(replica => replica.backendId === target) ? undefined : latest
   }
+  const known = library.view().contents.get(content.id)
+  if (options?.clearOmit && known?.omitted?.includes(target) && known.replicas.some(replica => replica.backendId === target)) {
+    await library.commit([{ e: 'content', id: content.id, g: 'omit', k: target, v: false }])
+  }
   if (!wanting()) return null
-  const others = { ...content, replicas: content.replicas.filter(replica => replica.backendId !== target) }
+  const others = withHeld(library.view(), { ...content, replicas: content.replicas.filter(replica => replica.backendId !== target) })
   const { size, whole } = await readWhole(backends, others, health).catch(() => {
     throw platformError('not-found', 'No other copy of this content can be read.')
   })
@@ -314,7 +319,11 @@ export const createReconciler = (options: {
     const view = library.view()
     const backends = parts.backends()
     return [
-      ...missingCopies(view).map(({ content, target }): Task => ({ contentId: content.id, backendId: target, run: () => replicate(parts, content, target, options.health) })),
+      ...missingCopies(view).map(({ content, target }): Task => ({
+        contentId: content.id,
+        backendId: target,
+        run: () => replicate(parts, content, target, options.health, { clearOmit: content.omitted?.includes(target) }),
+      })),
       ...misplacedCopies(view, backends).map((copy): Task => ({ contentId: copy.content.id, backendId: copy.replica.backendId, run: () => relocate(parts, copy) })),
     ].filter(each => backends.has(each.backendId) && !waiting(each))
       // In an order of its own: two devices that go in the same one keep the same pace, and make every copy twice.

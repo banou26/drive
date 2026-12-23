@@ -1,11 +1,12 @@
 import type { Draft, Op } from '../domain/ops'
-import type { LibraryView } from '../domain/types'
+import type { LibraryView, Stamp } from '../domain/types'
 import type { FileEntry, Platform, PlatformErrorCode } from '../platform/port'
 import type { LibraryState, LibraryStatus } from './state'
 import type { Listing } from './sync'
 
 import { createClock, newWriterId } from '../domain/clock'
 import { emptyRegisters } from '../domain/merge'
+import { registerKey } from '../domain/ops'
 import { emptyView } from '../domain/view'
 import { maintain } from './compact'
 import { createLog } from './log'
@@ -98,6 +99,12 @@ export const createLibrary = (options: LibraryOptions): Library => {
     state.notify()
   }
 
+  /** A copy is taken off right after it was named, not now: one that another device names there by now is not that copy, and stays. */
+  const stampOf = (draft: Draft): Stamp => {
+    const named = draft.g === 'replica' && draft.v === null ? state.registers.live.get(registerKey(draft)) : undefined
+    return named ? `${named.s}0` : state.clock.next(state.now())
+  }
+
   const run = async (initialList?: () => Promise<FileEntry[] | null>) => {
     if (closed) return
     const listing = await syncOnce(state, adopt, { initialList, onListing: options.onListing })
@@ -135,7 +142,7 @@ export const createLibrary = (options: LibraryOptions): Library => {
     libraryId: () => state.libraryId,
     commit: drafts => {
       if (closed) return Promise.reject(new Error('The library is closed.'))
-      const ops = drafts.map(draft => ({ ...draft, s: state.clock.next(state.now()) }) as Op)
+      const ops = drafts.map(draft => ({ ...draft, s: stampOf(draft) }) as Op)
       if (!ops.every(isOp)) return Promise.reject(new Error('A draft does not form a valid op.'))
       absorb(state, ops)
       return log.push(ops)

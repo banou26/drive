@@ -8,13 +8,10 @@ import { fknCopy, isLinked, linkName, originalOf } from '../domain/share-manifes
 import { expiredTrash, isTrashed, subtreeOf } from '../domain/tree'
 import { FKN_BACKEND, isFile } from '../domain/types'
 import { platformError } from '../platform/port'
-import { isLeaving, isPassing, leave, leaveCopy, pass, referencedContents } from './policy'
+import { isAdded, isLeaving, isPassing, leave, leaveCopy, pass, referencedContents } from './policy'
 
 /** The library, the backends its current view names, what is random but the same each time the app opens on this device, and the clock. */
 export type Parts = { library: Library, backends: () => ReadonlyMap<string, Backend>, seed?: string, now?: () => number }
-
-/** Whether the person has this storage, FKN's own included. */
-export const isAdded = (view: LibraryView, backendId: string) => backendId === FKN_BACKEND || view.backends.has(backendId)
 
 /**
  * The link of a deleted file as one that is ending, so that `finishEnding` takes the copy it opened out of its reach: a

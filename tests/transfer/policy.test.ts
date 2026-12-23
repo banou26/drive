@@ -9,7 +9,7 @@ import { createFknBackend } from '../../src/backends/fkn'
 import { createHealth } from '../../src/backends/open'
 import { DEFAULT_STORAGE } from '../../src/domain/types'
 import { emptyView } from '../../src/domain/view'
-import { isNamed, isTaken, liveContents, misplacedCopies, missingCopies, passedContents, placeOf, readOrder, targetsOf } from '../../src/transfer/policy'
+import { heldCopies, isNamed, isTaken, leavingContents, liveContents, misplacedCopies, missingCopies, passedContents, placeOf, readOrder, targetsOf } from '../../src/transfer/policy'
 import { createMemoryStore } from '../fake/raw'
 
 const folder = (id: string, name: string, parentId: string | null = null, trashedAt: number | null = null): FolderNode =>
@@ -131,6 +131,36 @@ describe('missingCopies', () => {
   })
 })
 
+describe('a file whose copies were all taken off', () => {
+  /** The file `f1` on the storages of `on`, not wanted on those of `omitted`, and a copy taken off it on each of `off`. */
+  const parts = (on: string[], omitted: string[], off: string[], more: Partial<Parameters<typeof viewOf>[0]> = {}) => {
+    const taken = off.map(id => ({ ...content(`left-${id}`, replica(id)), omitted: ['leaving'] }))
+    const view = viewOf({
+      nodes: [file('f1', 'a.txt', 'c1')],
+      contents: [{ ...content('c1', ...on.map(id => replica(id))), omitted }, ...taken, { ...content('other', replica('fkn', 'other')), key: 'k2', omitted: ['leaving'] }],
+      backends: [entry('b1', { mirror: true }), entry('b2')],
+      ...more,
+    })
+    return {
+      held: (heldCopies(view).get('k') ?? []).map(({ backendId }) => backendId),
+      leaving: [...leavingContents(view)],
+      missing: missingCopies(view).map(({ content: { id }, target }) => `${id}:${target}`),
+    }
+  }
+
+  test.for<[string, ReturnType<typeof parts>, ReturnType<typeof parts>]>([
+    ['it has a copy that stays: the others go', parts(['b1'], ['fkn'], ['fkn', 'b2']), { held: [], leaving: ['left-fkn', 'left-b2', 'other'], missing: [] }],
+    ['it has none: they are held, and it gets one on the default storage', parts([], ['fkn', 'b1'], ['fkn', 'b1']), { held: ['fkn', 'b1'], leaving: ['other'], missing: ['c1:fkn'] }],
+    ['it gets one where it is still wanted instead', parts([], ['fkn'], ['fkn', 'b1']), { held: ['fkn', 'b1'], leaving: ['other'], missing: ['c1:b1'] }],
+    ['a copy it is not wanted at does not count, and is taken for the one that stays', parts(['b1'], ['fkn', 'b1'], ['fkn']), { held: ['fkn'], leaving: ['other'], missing: ['c1:b1'] }],
+    ['nor does one on storage that is gone', parts(['gone'], ['fkn', 'b1'], ['fkn']), { held: ['fkn'], leaving: ['other'], missing: ['c1:fkn'] }],
+    ['one in the trash gets none, but keeps what it has', parts([], ['fkn', 'b1'], ['fkn'], { nodes: [file('f1', 'a.txt', 'c1', null, 5)] }), { held: ['fkn'], leaving: ['other'], missing: [] }],
+    ['once it is deleted for good they go', parts([], ['fkn', 'b1'], ['fkn'], { nodes: [] }), { held: [], leaving: ['left-fkn', 'other'], missing: [] }],
+  ])('%s', ([, found, wanted]) => {
+    expect(found).toEqual(wanted)
+  })
+})
+
 describe('misplacedCopies', () => {
   const readable = entry('r', { encrypted: false })
   const backends = new Map([
@@ -155,7 +185,7 @@ describe('misplacedCopies', () => {
 describe('isNamed and isTaken', () => {
   const view = viewOf({
     nodes: [file('f1', 'A.txt', 'c1')],
-    contents: [content('c1', replica('r', 'Docs/A.txt', false)), { ...content('c2', replica('r', 'Docs/b.txt', false)), omitted: ['leaving'] }],
+    contents: [content('c1', replica('r', 'Docs/A.txt', false)), { ...content('c2', replica('r', 'Docs/b.txt', false)), key: 'k'.repeat(43), omitted: ['leaving'] }],
   })
   test.for([
     ['the place of a copy that stays', 'r', 'Docs/A.txt', true, true],

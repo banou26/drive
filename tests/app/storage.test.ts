@@ -2,6 +2,7 @@
 // copy, or a share link with nothing behind it.
 import type { Draft } from '../../src/domain/ops'
 import type { Library } from '../../src/library/library'
+import type { Platform } from '../../src/platform/port'
 
 import { describe, expect, test } from 'vite-plus/test'
 
@@ -10,8 +11,10 @@ import { createStorage } from '../../src/app/storage'
 import { createMemoryLocalHandles } from '../../src/backends/local-handles'
 import { FKN_BACKEND, PACK_MIME } from '../../src/domain/types'
 import { platformError } from '../../src/platform/port'
+import { leaveCopy } from '../../src/transfer/policy'
+import { withdraw } from '../../src/transfer/purge'
 import { ACCOUNT, KEY } from '../library/helpers'
-import { dav, pathsOf, replicaOn, storageWorld } from '../transfer/storage-rig'
+import { cutIn, dav, pathsOf, replicaOn, storageWorld } from '../transfer/storage-rig'
 
 const setup = async () => {
   const w = storageWorld()
@@ -77,6 +80,82 @@ describe('remove', () => {
     await expect(away.storage.remove(id)).rejects.toMatchObject({ count: 1 })
   })
 
+  test('refuses for a file whose other copy is on storage that is gone', async () => {
+    const { w, d } = await setup()
+    const [id, nas] = [await d.storage.add(dav('Box', true)), await d.storage.add(dav('Nas', true))]
+    await d.addFile('f1', 'a.txt', 'one', [id])
+    const away = await w.device()
+    await d.storage.remove(nas)
+    await away.library.commit([{ e: 'content', id: 'c-f1', g: 'replica', k: nas, v: { locator: 'objects/a', encrypted: true, storedSize: 3 } }])
+    await expect(d.storage.remove(id)).rejects.toMatchObject({ count: 1 })
+  })
+
+  test('refuses for a file whose other copy was taken off, even when the one there is too', async () => {
+    const { w, d } = await setup()
+    const id = await d.storage.add(dav('Box', true))
+    await d.addFile('f1', 'a.txt', 'one', [id, FKN_BACKEND])
+    const away = await w.device()
+    const takeOff = (device: typeof d, backendId: string) => device.library.commit([
+      { e: 'content', id: 'c-f1', g: 'replica', k: backendId, v: null },
+      ...leaveCopy(device.library.view().contents.get('c-f1')!, replicaOn(device.library, 'c-f1', backendId)!),
+    ])
+    await Promise.all([takeOff(d, id), takeOff(away, FKN_BACKEND)])
+    await expect(d.storage.remove(id)).rejects.toMatchObject({ count: 1 })
+    await createProviders(d.parts).set('f1', id, true)
+    expect(pathsOf(w.storeOf(id))).toHaveLength(2)
+    await expect(d.storage.remove(id)).rejects.toMatchObject({ count: 1 })
+  })
+
+  /** Asks for the removal while no file needs the storage, and does `other` on another device before that is stored. */
+  const removeAs = async (other: (away: Awaited<ReturnType<typeof setup>>['d'], id: string) => Promise<unknown>, files?: (files: Platform['files']) => Platform['files']) => {
+    const w = storageWorld()
+    const d = await w.device({ files })
+    const id = await d.storage.add(dav('Box', false, true))
+    for (const name of ['f1', 'f2']) await d.addFile(name, `${name}.txt`, name, [id, FKN_BACKEND])
+    const away = await w.device()
+    const parts = { ...d.parts, library: cutIn(d.library, 1, () => other(away, id)) }
+    const removed: string[] = []
+    const storage = createStorage(parts, { relay: d.platform.relay, handles: createMemoryLocalHandles(), onRemoved: gone => removed.push(gone) })
+    const refusal = await storage.remove(id).catch((error: unknown) => error)
+    expect(removed).toEqual([id])
+    return { d, away, id, refusal, again: [...d.library.view().backends.values()] }
+  }
+
+  test.for([
+    ['takes the other copy of', 'f1', (away, _id) => withdraw(away.parts, FKN_BACKEND, ['c-f1'])],
+    ['stores', 'f3', (away, id) => away.addFile('f3', 'f3.txt', 'f3', [id])],
+  ] as const satisfies Array<[string, string, Parameters<typeof removeAs>[0]]>)('comes back, and is refused, when another device %s a file before it is gone', async ([, file, other]) => {
+    const { d, away, id, refusal, again } = await removeAs(other)
+    expect(refusal).toMatchObject({ count: 1 })
+    expect(again).toMatchObject([{ name: 'Box', mirror: false }])
+    expect(again[0]!.id).not.toBe(id)
+    const there = [...d.library.view().contents.values()].filter(({ replicas }) => replicas.some(({ backendId }) => backendId === again[0]!.id))
+    expect(there.map(content => content.id)).toEqual([`c-${file}`])
+    for (const device of [away, d, away, d]) {
+      await device.library.sync()
+      await device.pass()
+    }
+    for (const name of ['f1', 'f2', file]) expect(await away.read(`${name}.txt`)).toBe(name)
+  })
+
+  test('comes back whole when it cannot be seen any more what other devices did', async () => {
+    let isOut = false
+    const { d, away, refusal, again } = await removeAs(async other => {
+      await withdraw(other.parts, FKN_BACKEND, ['c-f1'])
+      isOut = true
+    }, files => ({ ...files, list: () => (isOut ? Promise.reject(platformError('unavailable', 'offline')) : files.list()) }))
+    expect(refusal).toMatchObject({ message: 'Storage cannot be reached.' })
+    isOut = false
+    for (const device of [away, d, away, d]) {
+      await device.library.sync()
+      await device.pass()
+    }
+    for (const name of ['f1', 'f2']) {
+      expect(replicaOn(away.library, `c-${name}`, again[0]!.id)).toBeDefined()
+      expect(await away.read(`${name}.txt`)).toBe(name)
+    }
+  })
+
   test('a pack that exists only there does not hold the storage back', async () => {
     const { d } = await setup()
     const id = await d.storage.add(dav('Box', true))
@@ -90,7 +169,7 @@ describe('remove', () => {
     expect(d.library.view().backends.has(id)).toBe(false)
   })
 
-  test('forgets the storage and its copies in one commit and leaves the remote objects', async () => {
+  test('forgets the storage and its copies and leaves the remote objects', async () => {
     const { w, d } = await setup()
     const id = await d.storage.add(dav('Box', true))
     await d.addFile('f1', 'a.txt', 'one', [id, FKN_BACKEND])
@@ -104,6 +183,7 @@ describe('remove', () => {
     expect(pathsOf(w.storeOf(id))).toEqual(before)
     expect(before).toHaveLength(2)
     expect(await d.read('a.txt')).toBe('one')
+    await expect(d.storage.remove(id)).rejects.toThrow('That storage is gone.')
   })
 })
 

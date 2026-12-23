@@ -267,6 +267,16 @@ describe('providers', () => {
     expect(await d.read('a.txt')).toBe('one')
   })
 
+  test('a copy that is still there though it is switched off is switched on again as it is', async () => {
+    const { w, d, providers } = await setup()
+    const box = await d.storage.add(dav('Box', false))
+    await d.addFile('f1', 'a.txt', 'one', [FKN_BACKEND, box])
+    await d.library.commit([{ e: 'content', id: 'c-f1', g: 'omit', k: box, v: true }])
+    await providers.set('f1', box, true)
+    expect(d.library.view().contents.get('c-f1')?.omitted).toBeUndefined()
+    expect(pathsOf(w.storeOf(box))).toEqual(['a.txt'])
+  })
+
   test('nothing is switched off while it cannot be seen what other devices did', async () => {
     const { w, d } = await setup()
     let out = false

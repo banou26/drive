@@ -3,7 +3,7 @@ import { describe, expect, test } from 'vite-plus/test'
 
 import { FORMAT_VERSION, LOG_PREFIX, ROOT_PATH } from '../../src/domain/ops'
 import { encodeRoot } from '../../src/library/codec'
-import { ACCOUNT, folder, until, world } from './helpers'
+import { ACCOUNT, file, folder, until, world } from './helpers'
 
 describe('status', () => {
   test('starts loading and is ready after a sync', async () => {
@@ -144,6 +144,29 @@ describe('the api', () => {
     await expect(library.commit([{ e: 'folder', id: 'a/b', g: 'born', v: 1 }])).rejects.toThrow()
     expect(library.view().nodes.size).toBe(0)
     expect(library.pending()).toBe(false)
+  })
+
+  test('a copy is taken off as it was known, whatever the clock says: one that another device has named there by then stays', async () => {
+    const { device, open, server } = world()
+    const a = open(device().files)
+    const b = open(device().files, { now: () => server.time() + 60_000 })
+    const copyAt = (locator: string | null) =>
+      [{ e: 'content', id: 'c-f1', g: 'replica', k: 'box', v: locator === null ? null : { locator, encrypted: false, storedSize: 3 } } as const]
+    const seen = async () => {
+      for (const library of [a, b, a]) await library.sync()
+      return [a, b].map(library => library.view().contents.get('c-f1')?.replicas.map(({ locator }) => locator))
+    }
+    await a.sync()
+    await a.commit([...file('f1'), ...copyAt('a.txt')])
+    await b.sync()
+    await a.commit(copyAt('b.txt'))
+    await b.commit(copyAt(null))
+    expect(b.view().contents.get('c-f1')?.replicas).toEqual([])
+    expect(await seen()).toEqual([['b.txt'], ['b.txt']])
+    await b.commit(copyAt(null))
+    expect(await seen()).toEqual([[], []])
+    await a.commit(copyAt('c.txt'))
+    expect(await seen()).toEqual([['c.txt'], ['c.txt']])
   })
 
   test('close rejects waiting commits', async () => {

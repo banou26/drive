@@ -9,7 +9,7 @@ import { fknCopy, isLinked, isPhoto, lastingCopy, linkCopyId, linkedOf, original
 import { FKN_BACKEND, isFile } from '../domain/types'
 import { patching, placePatches } from '../media/place'
 import { errorCode, platformError } from '../platform/port'
-import { isWantedOn, leaveCopy, leavingContents } from './policy'
+import { isTaken, isWantedOn, leaveCopy, leavingContents } from './policy'
 import { withdraw } from './purge'
 import { drop, replicate } from './reconcile'
 
@@ -142,8 +142,10 @@ export const rekey = async (parts: Parts, contentId: Id, fileId?: Id): Promise<v
     const { backendId, ...v } = replica
     await library.commit([{ e: 'content', id: contentId, g: 'replica', k: backendId, v: { ...v, key } }, ...leaveCopy(content, old), ...also])
   }
-  // Not left to the next pass, which may be days away: until then the link would still open.
-  await backend.remove(old).catch(() => {})
+  // Not left to the next pass, which may be days away: until then the link would still open. But when another device has
+  // taken the last other copy meanwhile, the file needs this one.
+  await library.sync()
+  if (library.status() === 'ready' && !isTaken(library.view(), old)) await backend.remove(old).catch(() => {})
 }
 
 /**
