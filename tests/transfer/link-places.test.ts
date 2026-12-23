@@ -402,8 +402,12 @@ describe('a link to a file', () => {
     expect(linkOf(other.library.view(), 'p')).toBe(linkOf(d.library.view(), 'p'))
   })
 
-  test('opens the photo itself with places, or when it has none', async () => {
+  test.for([
+    ['', true],
+    [', also where the settings no longer keep files on FKN', false],
+  ] as const)('opens the photo itself with places, or when it has none%s', async ([, onFkn]) => {
     const { d, parts, file, objects } = await setup()
+    if (!onFkn) await d.storage.setPrimary(await d.storage.add(dav('Box', true)))
     const before = objects()
     vi.stubGlobal('location', { origin: 'https://drive.example' })
     await shareFile(parts, 'p', { places: true })

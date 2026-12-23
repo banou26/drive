@@ -220,16 +220,16 @@ describe('endShare', () => {
       const texts = async (id: string) => {
         await away.library.sync()
         const { files } = (await manifestOf(w, away.library.view().shares.get(id)!))!
-        return Promise.all(files.map(({ locator, key }) => textAnonymously(w, locator, key)))
+        return new Set(await Promise.all(files.map(({ locator, key }) => textAnonymously(w, locator, key))))
       }
       return { w, d, away, shareId, texts, making: () => createShare(shareParts(w, away), { kind: 'album', target: 'best' }) }
     }
-    const ALL = FILES.map(id => `text of ${id}`)
+    const ALL = new Set(FILES.map(id => `text of ${id}`))
 
     test('leave it every file when it is made just after, before that device has heard of the end', async () => {
       const { d, shareId, texts, making } = await twoDevices()
       await endShare(d.parts, shareId)
-      expect((await texts(await making())).sort()).toEqual(ALL)
+      expect(await texts(await making())).toEqual(ALL)
     })
 
     test.for([
@@ -247,7 +247,7 @@ describe('endShare', () => {
         return stored
       } }))
       await stopSharing(d.parts, 'f1')
-      expect((await texts((await made)!)).sort()).toEqual(ALL)
+      expect(await texts((await made)!)).toEqual(ALL)
       expect(d.library.view().nodes.get('f1')).toMatchObject({ sharedAt: null })
       await d.pass()
       expect(w.server.objectUrls(ACCOUNT)).toHaveLength(FILES.length + 1)
