@@ -10,7 +10,7 @@ import { createApps } from '../../src/app/apps'
 import { followAccount } from '../../src/app/follow'
 import { createFknBackend, roomIn } from '../../src/backends/fkn'
 import { APPS } from '../../src/domain/apps'
-import { isFile } from '../../src/domain/types'
+import { FKN_BACKEND, isFile } from '../../src/domain/types'
 import { createLibrary } from '../../src/library/library'
 import { askerOf, filesFor } from '../../src/package/files'
 import { createFakePlatform } from '../fake/platform'
@@ -22,6 +22,7 @@ const closers: Array<() => void> = []
 
 afterEach(() => {
   for (const close of closers.splice(0)) close()
+  vi.useRealTimers()
 })
 
 const world = () => {
@@ -167,6 +168,20 @@ describe('the question', () => {
     expect([await stateOf(tab().drive.access()), await stateOf(tab({ account: 'bob' }).drive.access())]).toEqual(['ask', 'ask'])
   })
 
+  // The frame lies over the app's page and takes every press until this answers.
+  test('is answered also when the yes cannot be stored', async () => {
+    const { drive, device, question } = world().tab()
+    question.mockImplementationOnce(async () => {
+      device.hold('files.write')
+      vi.useFakeTimers()
+      return true
+    })
+    const answer = drive.ask()
+    await vi.waitFor(() => expect(device.held('files.write')).toBe(1))
+    await vi.advanceTimersByTimeAsync(10_000)
+    expect(await stateOf(answer)).toBe('allowed')
+  })
+
   test('is not asked when signing in or unlocking is dismissed', async () => {
     const { tab } = world()
     const locked = tab({ locked: true, files: { unlock: async () => false } })
@@ -203,20 +218,17 @@ describe('saving', () => {
     expect(server.ownObjects('alice')).toHaveLength(1)
   })
 
-  test('tells how far it is four times a second at most, and goes on when the app no longer listens', async () => {
-    const { drive, server } = await allowed()
+  test('tells how far it is, and goes on when the app no longer listens', async () => {
+    const { drive } = await allowed()
     const bytes = new Uint8Array(40 * 1_048_576)
     const told: number[] = []
-    const slow = file('large.bin', '', { size: bytes.byteLength, read: async (start, end) => {
-      server.state.clockOffset += 50
-      return bytes.subarray(start, end)
-    } })
+    const large = file('large.bin', '', { size: bytes.byteLength, read: async (start, end) => bytes.subarray(start, end) })
     const onProgress = (saved: number) => {
       told.push(saved)
       return Promise.reject(new Error('closed')) as never
     }
-    expect(await drive.save(slow, { onProgress })).toHaveProperty('id')
-    expect(told).toEqual([16 * 1_048_576])
+    expect(await drive.save(large, { onProgress })).toHaveProperty('id')
+    expect(told).toEqual([16, 32, 40].map(mebibytes => mebibytes * 1_048_576))
   })
 
   test.for([
@@ -314,12 +326,18 @@ describe('a saved file', () => {
     expect(await drive.save(file('Sintel/a.txt'))).toEqual({ id: kept, folder })
     await library.commit([{ e: 'file', id: trashed, g: 'trash', v: 9 }, { e: 'file', id: gone, g: 'dead', v: true }])
     expect(await drive.saved([kept, folder, trashed, gone, 'unknown'])).toEqual({ [kept]: 'there', [folder]: 'there', [trashed]: 'trash', [gone]: 'gone', unknown: 'gone' })
-    expect(await drive.link(kept)).toBe(`https://drive.fkn.app/files/${folder}?item=${kept}`)
+    expect(await drive.link(kept)).toBe(`https://drive.fkn.app/files?item=${kept}`)
     expect(await drive.link(folder)).toBe(`https://drive.fkn.app/files/${folder}`)
     expect(await drive.link(gone)).toBe(null)
+  })
 
-    await library.commit([{ e: 'file', id: kept, g: 'parent', v: null }])
-    expect(await drive.link(kept)).toBe(`https://drive.fkn.app/files?item=${kept}`)
+  test('is gone once Drive has no copy of it left, and then it can be saved again', async () => {
+    const { drive, library } = await allowed()
+    const id = idOf(await drive.save(file('a.txt')))
+    const node = library.view().nodes.get(id)
+    await library.commit([{ e: 'content', id: node && isFile(node) ? node.contentId : '', g: 'replica', k: FKN_BACKEND, v: null }])
+    expect([await drive.saved([id]), await drive.link(id)]).toEqual([{ [id]: 'gone' }, null])
+    expect(idOf(await drive.save(file('a.txt')))).not.toBe(id)
   })
 
   test('is told of to nobody the person does not allow', async () => {

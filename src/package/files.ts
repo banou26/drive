@@ -6,12 +6,12 @@ import type { AccountInfo } from '../platform/port'
 import type { Access, DriveFiles, FileToSave, SaveOptions, SaveRefusal } from './contract'
 
 import { createApps } from '../app/apps'
-import { APPS, appKey } from '../domain/apps'
+import { APPS } from '../domain/apps'
 import { isTime } from '../domain/clock'
-import { isTrashed, parentOf } from '../domain/tree'
+import { isTrashed } from '../domain/tree'
 import { isFile } from '../domain/types'
 import { errorCode } from '../platform/port'
-import { saveFile } from '../transfer/save'
+import { isKept, saveFile } from '../transfer/save'
 
 export const DRIVE_FILES = 'drive-files@1'
 
@@ -19,7 +19,7 @@ export const DRIVE_FILES = 'drive-files@1'
 export type Files = { account: AccountInfo, library: Library, fkn: Backend, room: () => Promise<number>, close: () => void }
 
 const SITE = 'https://drive.fkn.app'
-const PROGRESS_MS = 250
+const STORE_MS = 5_000
 const PARALLEL = 3
 
 type State = Access['state']
@@ -38,11 +38,13 @@ const REFUSALS: Partial<Record<string, SaveRefusal>> = { quota: 'full', 'object-
 
 export type Asker = { id: Id, name: string }
 
+const APP = 'fkn:app:'
+
 /** The app FKN's broker proved on a connection, `null` when it proved none or Drive does not know it. */
 export const askerOf = (info: { brokered: boolean, package: string | null }): Asker | null => {
-  const id = info.brokered === true ? appKey(info.package) : null
-  const name = id === null ? undefined : APPS.get(id)
-  return id !== null && name !== undefined ? { id, name } : null
+  const id = info.brokered === true && info.package?.startsWith(APP) ? info.package.slice(APP.length) : ''
+  const name = APPS.get(id)
+  return name === undefined ? null : { id, name }
 }
 
 /** Lets `free` run at once, the others in the order they came. One that is stopped while it waits never runs. */
@@ -77,12 +79,16 @@ const turns = (free: number) => {
 
 const inTurn = turns(PARALLEL)
 
+const fateOf = (view: LibraryView, id: Id) => {
+  const node = view.nodes.get(id)
+  if (!node || (isFile(node) && !isKept(view, node))) return 'gone'
+  return isTrashed(view, id) ? 'trash' : 'there'
+}
+
+/** Never names the folder a file is in: the person may have moved it to one the app knows nothing of. */
 const addressOf = (view: LibraryView, id: Id): string | null => {
   const node = view.nodes.get(id)
-  if (!node) return null
-  if (!isFile(node)) return `${SITE}/files/${id}`
-  const folder = parentOf(view, id)
-  return `${SITE}/files${folder === null ? '' : `/${folder}`}?item=${encodeURIComponent(id)}`
+  return node && fateOf(view, id) !== 'gone' ? `${SITE}/files${isFile(node) ? '?item=' : '/'}${id}` : null
 }
 
 const isFileToSave = (file: FileToSave) =>
@@ -100,23 +106,11 @@ export const filesFor = (app: App<Files>, asker: Asker, options: {
 }): DriveFiles => {
   const now = options.now ?? Date.now
 
-  const settled = () => new Promise<void>(resolve => {
-    const check = () => {
-      if (app.state().phase === 'loading') return
-      stop()
-      resolve()
-    }
-    const stop = app.subscribe(check)
-    check()
-  })
-
   /** The account's files once they are read, or what is in the way. */
   const open = async (): Promise<Files | State> => {
-    await settled()
+    await app.sync()
     const { session } = app.state()
-    if (!session) return 'signed-out'
-    await session.library.sync()
-    return WAYS[session.library.status()] ?? session
+    return session ? WAYS[session.library.status()] ?? session : 'signed-out'
   }
 
   const access = async (): Promise<Access> => {
@@ -150,18 +144,14 @@ export const filesFor = (app: App<Files>, asker: Asker, options: {
       if (found.state !== 'ask' || !await options.question(asker.name)) return found
       const files = await open()
       if (typeof files === 'string') return { state: files }
-      // Someone else may be signed in by now, and was not asked.
-      if (files === session) await createApps(files.library, { now }).allow(asker.id)
+      // Someone else may be signed in by now, and was not asked. The yes counts here before it is stored, which can take for
+      // ever in a full account, and the frame lies over the app's page until this answers.
+      if (files === session) await Promise.race([createApps(files.library, { now }).allow(asker.id), new Promise(resolve => setTimeout(resolve, STORE_MS))])
       return access()
     },
     save: async (file: FileToSave, { onProgress, signal }: SaveOptions = {}) => {
       if (!isFileToSave(file)) throw new Error('drive: save takes a path, a size, a date and a read function')
-      let told = 0
-      const report = (loaded: number) => {
-        if (!onProgress || now() - told < PROGRESS_MS) return
-        told = now()
-        void Promise.resolve(onProgress(loaded)).catch(() => {})
-      }
+      const report = (loaded: number) => void Promise.resolve(onProgress?.(loaded)).catch(() => {})
       try {
         return await inTurn(async () => {
           const files = await open()
@@ -174,7 +164,7 @@ export const filesFor = (app: App<Files>, asker: Asker, options: {
     },
     saved: async ids => {
       const view = await seen()
-      return view && Object.fromEntries(ids.map(id => [id, !view.nodes.has(id) ? 'gone' : isTrashed(view, id) ? 'trash' : 'there']))
+      return view && Object.fromEntries(ids.map(id => [id, fateOf(view, id)]))
     },
     link: async id => {
       const view = await seen()

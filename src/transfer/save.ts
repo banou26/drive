@@ -1,7 +1,7 @@
 import type { Backend } from '../backends/port'
 import type { Sha256 } from '../crypto/sha256'
 import type { Draft } from '../domain/ops'
-import type { Id, LibraryView } from '../domain/types'
+import type { FileNode, Id, LibraryView } from '../domain/types'
 import type { Library } from '../library/library'
 
 import { sealedSize } from '../backends/fkn'
@@ -61,6 +61,10 @@ const partsOf = (path: string) => {
   return { folders: names.slice(0, -1), name: names.at(-1) ?? 'file' }
 }
 
+/** Whether the file has a copy on storage that the person has. */
+export const isKept = (view: LibraryView, { contentId }: FileNode): boolean =>
+  view.contents.get(contentId)?.replicas.some(({ backendId }) => isAdded(view, backendId)) ?? false
+
 /**
  * Where a file of the app belongs in this view: its folder, with the drafts that make what is missing of it, and `there`,
  * a file already at that place with the same size and date or, once its hash is known, the same bytes. `null` when the app
@@ -79,7 +83,7 @@ const placeIn = (view: LibraryView, app: { id: Id, name: string }, file: HandedF
     if (!isFile(node) || node.name !== name || node.trashedAt !== null) return false
     const content = view.contents.get(node.contentId)
     const isSame = node.modifiedAt === file.modifiedAt || (sha256 !== undefined && content?.sha256 === sha256)
-    return isSame && content?.size === file.size && content.replicas.some(({ backendId }) => isAdded(view, backendId))
+    return isSame && content?.size === file.size && isKept(view, node)
   })
   const made: Draft[] = own === null ? [...newFolder(root, app.name, null, context.now), { e: 'app', id: app.id, g: 'folder', v: root }] : []
   return { parent, name, drafts: [...made, ...under.drafts], there: there && { id: there.id, folder }, folder }

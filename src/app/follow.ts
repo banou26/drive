@@ -76,6 +76,7 @@ export const followAccount = <S extends Held>(platform: Pick<Platform, 'account'
       await refresh()
     },
     sync: async () => {
+      await latest
       await state.session?.library.sync()
     },
     close: () => {
