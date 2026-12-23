@@ -2,7 +2,9 @@
 // against a real S3 server (SeaweedFS) and look inside the bucket from node with the app's own store.
 import { expect, fake, newFolder, row, rowMenu, shell, test } from '../e2e/fixture'
 import { png } from '../e2e/make-media'
-import { addS3, bucket, createBucket, field, fillS3, go, nextPass, opensImage, paths, runTag, save, storageMenu, storageRow, stored, text, uploaded } from './rig'
+import {
+  addS3, bucket, createBucket, field, fillS3, go, nextPass, opensImage, opensText, paths, runTag, save, storageMenu, storageRow, stored, text, uploaded,
+} from './rig'
 
 test.beforeAll(createBucket)
 
@@ -53,7 +55,7 @@ test('a mirror on S3 catches up, and serves the file once FKN has lost its copy'
   const prefix = `mirror-${runTag()}`
   await shell(page)
   const startup = nextPass(page)
-  await uploaded(page, 'red.png', png(4, 3, [200, 0, 0]))
+  await uploaded(page, 'notes.txt', 'terms')
   const urls = await fake(page, 'objectUrls')
   expect(urls).toHaveLength(1)
 
@@ -71,7 +73,7 @@ test('a mirror on S3 catches up, and serves the file once FKN has lost its copy'
   await fake(page, 'dropObject', urls[0]!)
   expect(await fake(page, 'objectUrls')).toEqual([])
   await shell(page)
-  await opensImage(page, 'red.png')
+  await opensText(page, 'notes.txt', 'terms')
 })
 
 test('a readable S3 storage keeps each file at its path, follows renames, and tags a second file of one name', async ({ page }) => {

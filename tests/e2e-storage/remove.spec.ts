@@ -2,7 +2,7 @@
 // copies are dropped only where another storage holds the file.
 import { expect, fake, shell, test } from '../e2e/fixture'
 import { png } from '../e2e/make-media'
-import { addS3, createBucket, go, opensImage, paths, bucket, runTag, storageMenu, storageRow, uploaded } from './rig'
+import { addS3, createBucket, go, opensImage, opensText, paths, bucket, runTag, storageMenu, storageRow, uploaded } from './rig'
 
 test.beforeAll(createBucket)
 
@@ -43,8 +43,8 @@ test('a storage holding the only copy of a file is not removed, and is once FKN 
 test('Remove copies on FKN, once S3 is the default and holds everything, empties FKN and keeps every file', async ({ page }) => {
   const prefix = `main-${runTag()}`
   await shell(page)
-  await uploaded(page, 'red.png', png(4, 3, [200, 0, 0]))
-  await uploaded(page, 'green.png', png(5, 3, [0, 200, 0]))
+  await uploaded(page, 'a.txt', 'alpha')
+  await uploaded(page, 'b.txt', 'beta')
   expect(await fake(page, 'objectUrls')).toHaveLength(2)
 
   await go(page, 'Storage')
@@ -61,6 +61,6 @@ test('Remove copies on FKN, once S3 is the default and holds everything, empties
   await expect.poll(() => fake(page, 'objectUrls')).toEqual([])
 
   await go(page, 'Files')
-  await opensImage(page, 'red.png')
-  await opensImage(page, 'green.png')
+  await opensText(page, 'a.txt', 'alpha')
+  await opensText(page, 'b.txt', 'beta')
 })

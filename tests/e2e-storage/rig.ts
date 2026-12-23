@@ -107,14 +107,24 @@ export const uploaded = async (page: Page, name: string, content: string | Buffe
   await page.getByRole('region', { name: 'Uploads' }).getByRole('button', { name: 'Close' }).click()
 }
 
-/** Opens `name` in the viewer and waits for the image to decode. */
-export const opensImage = async (page: Page, name: string) => {
+const opened = async (page: Page, name: string) => {
   const viewer = page.getByRole('dialog', { name })
   await expect(async () => {
     await row(page, name).dblclick()
     await expect(viewer).toBeVisible({ timeout: 2_000 })
   }).toPass({ timeout: 15_000 })
-  const image = viewer.getByRole('img', { name })
+  return viewer
+}
+
+/** Opens the text `name` in the viewer. A journey that counts what is stored takes texts: a picture gets a small one 5 s later. */
+export const opensText = async (page: Page, name: string, said: string) => {
+  await expect((await opened(page, name)).locator('pre')).toHaveText(said, { timeout: 15_000 })
+  await page.keyboard.press('Escape')
+}
+
+/** Opens `name` in the viewer and waits for the image to decode. */
+export const opensImage = async (page: Page, name: string) => {
+  const image = (await opened(page, name)).getByRole('img', { name })
   await expect.poll(() => within(image.evaluate((element: HTMLImageElement) => element.naturalWidth), 'naturalWidth'), { timeout: 15_000 }).toBeGreaterThan(0)
   await page.keyboard.press('Escape')
 }
