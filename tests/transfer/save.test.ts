@@ -285,14 +285,15 @@ describe('nothing is kept', () => {
     expect(d.library.view().nodes.size).toBe(0)
   })
 
-  test.for<[string, () => Promise<unknown>]>([
+  test.for<[string, (start: number) => Promise<unknown>, number?]>([
     ['a short piece', async () => new Uint8Array(2)],
     ['a long piece', async () => new Uint8Array(4)],
     ['no bytes', async () => 'one'],
     ['a refusal', () => Promise.reject(new Error('gone'))],
-  ])('when the app answers %s', async ([, read]) => {
+    ['pieces that are only right together', async start => new Uint8Array(start === 0 ? PIECE - 1 : 4), PIECE + 3],
+  ])('when the app answers %s', async ([, read, size = 3]) => {
     const { w, d } = await setup()
-    await expect(save(d, handed('a.txt', 'one', { read: read as HandedFile['read'] }))).rejects.toThrow()
+    await expect(save(d, handed('a.txt', '', { size, read: read as HandedFile['read'] }))).rejects.toThrow()
     expect(w.server.ownObjects('alice')).toEqual([])
     expect(d.library.view().nodes.size).toBe(0)
   })
@@ -349,10 +350,13 @@ describe('when the person keeps files elsewhere', () => {
     expect(await textOf(d, id)).toBe('one')
   })
 
-  test('it stays on FKN too when that keeps a copy of everything', async () => {
+  test('it stays on FKN too when that keeps a copy of everything, also once it no longer does', async () => {
     const { w, d, box } = await setupBox(true)
     await save(d, handed('a.txt', 'one'))
-    await d.pass()
-    expect([w.server.ownObjects('alice').length, pathsOf(w.storeOf(box)).length]).toEqual([1, 1])
+    for (const mirror of [true, false]) {
+      await d.storage.setFknMirror(mirror)
+      await d.pass()
+      expect([w.server.ownObjects('alice').length, pathsOf(w.storeOf(box)).length]).toEqual([1, 1])
+    }
   })
 })

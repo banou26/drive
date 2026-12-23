@@ -214,19 +214,19 @@ describe('saving', () => {
     expect(await drive.save(stopping, { signal: stop.signal })).toEqual({ refused: 'stopped' })
   })
 
-  test('of many files goes three at a time and in order, and one that is stopped leaves the queue at once', async () => {
+  test('of many files goes three at a time and in order, and those that are stopped leave the queue at once', async () => {
     const { drive, device, server } = await allowed()
     const begun: string[] = []
     const stop = new AbortController()
     const release = device.hold('objects.put')
-    const names = ['a', 'b', 'c', 'd', 'stopped', 'e']
+    const names = ['a', 'b', 'c', 'd', 'stopped', 'stopped', 'stopped', 'e']
     const saves = names.map(name => drive.save(file(`${name}.txt`, name, { read: async (start, end) => {
       begun.push(name)
       return new TextEncoder().encode(name).slice(start, end)
     } }), name === 'stopped' ? { signal: stop.signal } : {}))
     await vi.waitFor(() => expect(device.held('objects.put')).toBe(3))
     stop.abort()
-    expect(await saves[4]).toEqual({ refused: 'stopped' })
+    for (const stopped of saves.slice(4, 7)) expect(await stopped).toEqual({ refused: 'stopped' })
     await new Promise(resolve => setTimeout(resolve, 20))
     expect(device.held('objects.put')).toBe(3)
     release()
