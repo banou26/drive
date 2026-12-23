@@ -14,12 +14,12 @@ export const validName = (name: string): string | null => {
 
 /**
  * A name a link can carry for a file whose own name is not a valid one (a file keeps whatever name it was uploaded
- * with): control characters and `/` become `_`, it is cut to `max` characters, never inside of one that takes two, and
- * an empty result reads `file`.
+ * with): control characters and `/` become `_`, it is cut to `max` characters, never inside of one that takes two, half
+ * of one becomes the replacement character, and an empty result reads `file`.
  */
 export const safeName = (name: string, max = MAX_NAME): string => {
   let cleaned = ''
-  for (const char of name.trim()) {
+  for (const char of name.toWellFormed().trim()) {
     if (cleaned.length + char.length > max) break
     cleaned += isControl(char) || char === '/' ? '_' : char
   }

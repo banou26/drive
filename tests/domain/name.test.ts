@@ -14,6 +14,7 @@ describe('safeName', () => {
     ['x'.repeat(300), 'x'.repeat(255)],
     // Half of a character that takes two is no text any more: `encodeURIComponent` throws at it.
     ['\u{1F3AC}'.repeat(128), '\u{1F3AC}'.repeat(127)],
+    ['cut\uD83C.mkv', 'cut\uFFFD.mkv'],
     ['日本語', '日本語'],
   ] as const)('%s', ([name, expected]) => {
     expect(safeName(name)).toBe(expected)
