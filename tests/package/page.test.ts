@@ -1,9 +1,9 @@
 // @vitest-environment happy-dom
 // The person's yes is a press on Drive's own button in a frame that another app shows and hides, so nothing but that press
 // may count as one.
-import { beforeEach, expect, test, vi } from 'vite-plus/test'
+import { afterEach, beforeEach, expect, test, vi } from 'vite-plus/test'
 
-import { askPerson } from '../../src/package/page'
+import { askPerson, clearPage, drawLauncher } from '../../src/package/page'
 
 /** The frame's visibility, as FKN tells it: at once, then on every change. */
 const frame = (visible = false) => {
@@ -24,8 +24,20 @@ const frame = (visible = false) => {
 
 const button = (name: string) => [...document.querySelectorAll('button')].find(each => each.textContent === name)!
 
+let now = 0
+
+/** Lets the first moment go by, in which a press counts for nothing. */
+const wait = (ms = 500) => {
+  now += ms
+}
+
 beforeEach(() => {
   document.body.replaceChildren()
+  vi.spyOn(performance, 'now').mockImplementation(() => now)
+})
+
+afterEach(() => {
+  vi.restoreAllMocks()
 })
 
 test('it says who wants what, in a dialog named by the question', () => {
@@ -40,10 +52,43 @@ test('it says who wants what, in a dialog named by the question', () => {
 test.for([['Allow', true], ['Not now', false]] as const)('%s answers %s and takes the question away', async ([name, yes]) => {
   const shown = frame(true)
   const answer = askPerson('Ripple', shown.watch)
+  wait()
   button(name).click()
   expect(await answer).toBe(yes)
   expect(document.body.childElementCount).toBe(0)
   expect(shown.listeners.size).toBe(0)
+})
+
+// The second press of a double click on the app's own button lands on what has just come up over it.
+test('Allow counts only once the question has been on screen for half a second', async () => {
+  const answered = vi.fn()
+  const shown = frame()
+  const answer = askPerson('Ripple', shown.watch)
+  void answer.then(answered)
+  wait(5_000)
+  shown.show(true)
+  for (const ms of [0, 499]) {
+    wait(ms)
+    button('Allow').click()
+    await Promise.resolve()
+  }
+  expect(answered).not.toHaveBeenCalled()
+  wait(1)
+  button('Allow').click()
+  expect(await answer).toBe(true)
+})
+
+test('only the launcher fills the frame: before and after the question the app shows through', async () => {
+  const filled = () => getComputedStyle(document.body).background !== ''
+  drawLauncher()
+  expect(filled()).toBe(true)
+  clearPage()
+  expect(filled()).toBe(false)
+  const answer = askPerson('Ripple', frame(true).watch)
+  wait()
+  button('Allow').click()
+  await answer
+  expect(filled()).toBe(false)
 })
 
 test('Escape is a no, and no other key is an answer', async () => {

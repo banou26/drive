@@ -2,7 +2,6 @@ import icon from '../../public/drive.svg?raw'
 
 const CSS = `
 :root {
-  color-scheme: light dark;
   --bg: #f6f7f9;
   --text: #14161a;
   --muted: #5b6472;
@@ -37,7 +36,6 @@ body {
   padding: 16px;
   display: grid;
   place-items: center;
-  background: var(--bg);
   color: var(--text);
   font-family: system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
   line-height: 1.45;
@@ -69,9 +67,12 @@ nav {
   justify-content: center;
   gap: 8px;
 }
-/* The question lies over the app's own page. A frame that follows light and dark would be opaque there. */
-:root:has([role='dialog']) {
-  color-scheme: normal;
+/* The launcher has a tab of its own. Otherwise this lies over the app's page, where a frame that follows light and dark would be opaque. */
+.launcher {
+  color-scheme: light dark;
+}
+.launcher body {
+  background: var(--bg);
 }
 body:has([role='dialog']) {
   background: rgb(14 22 36 / 0.38);
@@ -147,12 +148,20 @@ const question = (name: string) => `<main role="dialog" aria-labelledby="questio
 /** The page as fkn.app opens it in a tab: a way to each of Drive's sites. */
 export const drawLauncher = () => {
   document.documentElement.lang = 'en'
+  document.documentElement.classList.add('launcher')
   document.title = 'Drive'
   document.head.insertAdjacentHTML('beforeend', `<style>${CSS}</style>`)
   document.body.innerHTML = LAUNCHER
 }
 
-export const clearPage = () => document.body.replaceChildren()
+/** Takes away what is drawn, and the page behind the frame shows. */
+export const clearPage = () => {
+  document.documentElement.classList.remove('launcher')
+  document.body.replaceChildren()
+}
+
+// As long as a browser's own questions wait: the second press of a double click on the app's button is no answer.
+const ARMED_MS = 500
 
 /**
  * Draws the question whether the app of that name may save files, and answers whether the person allowed it. `watch`
@@ -161,6 +170,7 @@ export const clearPage = () => document.body.replaceChildren()
 export const askPerson = (name: string, watch: (listener: (visible: boolean) => void) => { unsubscribe: () => void }): Promise<boolean> =>
   new Promise(resolve => {
     let shown = false
+    let shownAt = 0
     const answer = (yes: boolean) => {
       watching.unsubscribe()
       document.removeEventListener('keydown', onKey)
@@ -173,10 +183,15 @@ export const askPerson = (name: string, watch: (listener: (visible: boolean) => 
     document.body.innerHTML = question(name)
     const [notNow, allow] = document.querySelectorAll('button')
     notNow?.addEventListener('click', () => answer(false))
-    allow?.addEventListener('click', () => answer(true))
+    allow?.addEventListener('click', () => {
+      if (performance.now() - shownAt >= ARMED_MS) answer(true)
+    })
     document.addEventListener('keydown', onKey)
     const watching = watch(visible => {
-      if (visible && !shown) document.querySelector('main')?.focus()
+      if (visible && !shown) {
+        shownAt = performance.now()
+        document.querySelector('main')?.focus()
+      }
       if (shown && !visible) return answer(false)
       shown = visible
     })

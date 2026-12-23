@@ -43,7 +43,8 @@ export type DriveFiles = {
   /**
    * Lets the person sign in and unlock their files when that is in the way, then asks them whether the app may save
    * files, unless they allowed it before. Drive draws the question in the middle of its frame, so show that with
-   * `packages.show` first, as large as the window, and hide it once this answered. Hiding it earlier is a no.
+   * `packages.show` first, as large as the window, and hide it once this answered. Hiding it earlier is a no. Until the
+   * question is there your page shows through the frame, which takes every press.
    */
   ask: () => Promise<Access>
   /**

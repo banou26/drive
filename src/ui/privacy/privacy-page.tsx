@@ -133,9 +133,10 @@ const PrivacyPage = () => {
         <h2>Other FKN apps</h2>
         <p>
           Ripple can ask to save files to your Drive. If you allow it, it can add files to a folder of its own and sees
-          whether those are still there, and nothing else of your Drive. That you allowed it is kept in your encrypted
-          library, and you can take it back on the Storage page. Its files are encrypted in your browser and stored in your
-          FKN account. If you keep your files on other storage, Drive moves them there the next time it is open.
+          whether those are still there and how much room is left, and nothing else of your Drive. That you allowed it is
+          kept in your encrypted library, and you can take it back on the Storage page. Its files are encrypted in your
+          browser and stored in your FKN account. If you keep your files on other storage, Drive moves them there the next
+          time it is open.
         </p>
         <h2>Share links</h2>
         <p>
