@@ -189,6 +189,15 @@ export const rowMenu = async (page: Page, name: string, item: string) => {
   await page.getByRole('menu').getByRole('menuitem', { name: item, exact: true }).click()
 }
 
+/** Gives the row `from` the name `to`. Answers the dialog, which stays open for a name that is refused. */
+export const rename = async (page: Page, from: string, to: string) => {
+  await rowMenu(page, from, 'Rename')
+  const dialog = page.getByRole('dialog', { name: 'Rename' })
+  await dialog.getByRole('textbox', { name: 'Name' }).fill(to)
+  await dialog.getByRole('button', { name: 'Rename' }).click()
+  return dialog
+}
+
 /** The names inside a zip, from its central directory. */
 export const zipNames = (bytes: Buffer): string[] => {
   const end = bytes.lastIndexOf(Buffer.from([0x50, 0x4B, 0x05, 0x06]))

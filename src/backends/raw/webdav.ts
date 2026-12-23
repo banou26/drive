@@ -3,6 +3,7 @@ import type { RawEntry, RawStore } from '../raw'
 
 import { rawError } from '../raw'
 import { brief, collect, drain, emptyStream, failure, lazyStream, MAX_BUFFERED, rangeOf, send } from './http'
+import { isStillAt } from './move'
 import { probe } from './probe'
 import { xmlAll, xmlText } from './xml'
 
@@ -52,12 +53,17 @@ export const createWebDavStore = (config: WebDavConfig): RawStore => {
   }
 
   // HEAD is no use here: a host that compresses its answers gives the compressed length.
-  const size = async (path: string) => {
-    const found = await propfind(urlOf(path), '0', brief()).catch((error: unknown) => {
+  const look = async (path: string) => {
+    const [found] = await propfind(urlOf(path), '0', brief()).catch((error: unknown) => {
       if ((error as { code?: unknown }).code === 'not-found') return []
       throw error
     })
-    return found[0] && !found[0].folder ? found[0].size : null
+    return found
+  }
+
+  const size = async (path: string) => {
+    const found = await look(path)
+    return found && !found.folder ? found.size : null
   }
 
   const walk = async (folder: string): Promise<RawEntry[]> => {
@@ -70,6 +76,17 @@ export const createWebDavStore = (config: WebDavConfig): RawStore => {
     })
     return found.filter(item => !item.folder && item.path.startsWith(folder ? `${folder}/` : ''))
       .map(({ path, size, modified }) => ({ path, size, modified }))
+  }
+
+  /** `end` is the `/` that some hosts ask for behind a folder. */
+  const transfer = async (method: 'COPY' | 'MOVE', from: string, to: string, createOnly = false, end = '') => {
+    if (createOnly && await look(to)) throw rawError('exists', `${to} already exists`)
+    await makeParents(to)
+    const response = await call(method, `${urlOf(from)}${end}`, { headers: { destination: `${urlOf(to)}${end}`, overwrite: createOnly ? 'F' : 'T' } })
+    drain(response)
+    if (response.status === 412) throw rawError('exists', `${to} already exists`)
+    // 207 names what stayed behind of a folder.
+    if (!response.ok || response.status === 207) throw failure(response, method)
   }
 
   const store: Omit<RawStore, 'test'> = {
@@ -105,13 +122,15 @@ export const createWebDavStore = (config: WebDavConfig): RawStore => {
       drain(response)
       if (!response.ok && response.status !== 404) throw failure(response, 'DELETE')
     },
-    copy: async (from, to, options = {}) => {
-      if (options.createOnly && (await size(to)) !== null) throw rawError('exists', `${to} already exists`)
-      await makeParents(to)
-      const response = await call('COPY', urlOf(from), { headers: { destination: urlOf(to), overwrite: options.createOnly ? 'F' : 'T' } })
-      drain(response)
-      if (response.status === 412) throw rawError('exists', `${to} already exists`)
-      if (!response.ok) throw failure(response, 'COPY')
+    copy: (from, to, options = {}) => transfer('COPY', from, to, options.createOnly),
+    move: async (from, to, length) => {
+      if (await isStillAt(size, from, to, length)) await transfer('MOVE', from, to, true)
+    },
+    moveFolder: async (from, to) => {
+      // Some hosts answer 403 for a folder that is not there.
+      if ((await look(from))?.folder) await transfer('MOVE', from, to, true, '/')
+      else if (!(await look(to))?.folder) throw rawError('not-found', `${from} is gone`)
+      made.clear()
     },
     list: prefix => walk(prefix),
   }

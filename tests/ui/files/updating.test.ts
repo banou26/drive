@@ -15,7 +15,7 @@ const withBackends = (base: LibraryView, entries: BackendEntry[]): LibraryView =
   ({ ...base, backends: new Map(entries.map(entry => [entry.id, entry])) })
 
 describe('updatingFiles', () => {
-  test('combines explicit provider toggles, crawled adopts, and reconciler work while deduplicating pairs and skipping trashed files', () => {
+  test('combines explicit provider toggles, work on found files, and reconciler work while deduplicating pairs and skipping trashed files', () => {
     const base = viewOf([
       file('f1', 'alpha.txt', null),
       file('f2', 'beta.txt', null),
@@ -26,8 +26,8 @@ describe('updatingFiles', () => {
     const items = updatingFiles(
       view,
       [
-        { rowId: 'f1', contentId: 'c-f1', name: 'alpha.txt', backendId: 'b1', enabled: true },
-        { rowId: crawledFileId('b1', 'ext.txt'), contentId: null, name: 'ext.txt', backendId: FKN_BACKEND, enabled: true },
+        { rowId: 'f1', contentId: 'c-f1', name: 'alpha.txt', backendId: 'b1' },
+        { rowId: crawledFileId('b1', 'ext.txt'), contentId: null, name: 'ext.txt', backendId: FKN_BACKEND },
       ],
       new Map([
         ['c-f1', 'b1'],

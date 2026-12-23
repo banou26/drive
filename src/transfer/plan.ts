@@ -1,13 +1,17 @@
 import type { Place, Stored } from '../backends/port'
+import type { CrawledFile } from '../domain/crawl'
 import type { Draft } from '../domain/ops'
-import type { Id, LibraryView, Media, Replica } from '../domain/types'
+import type { BackendEntry, Content, Id, LibraryView, Media, Replica } from '../domain/types'
 import type { UploadJob } from './job'
 
 import { tagOf } from '../backends/place'
+import { derivedKey, newKey } from '../crypto/dkc1'
+import { crawlPathOf, onlyReadable } from '../domain/crawl'
 import { isPack } from '../domain/photos'
+import { changedId } from '../domain/share-manifest'
 import { childrenOf, isTrashed, pathOf } from '../domain/tree'
 import { FKN_BACKEND, isFile, PACK_MIME } from '../domain/types'
-import { isLeaving } from './policy'
+import { hasCopy, isHere, isLeaving, lastingMarks, leave } from './policy'
 
 /** A file the person picked or dropped. `path` names the folders under the target that hold it, outermost first. */
 export type Picked = { file: File, handle?: FileSystemFileHandle, path: string[] }
@@ -102,12 +106,17 @@ export const placeOfJob = (view: LibraryView, job: UploadJob): Place => {
 const folderOf = (view: LibraryView, job: UploadJob) =>
   (job.parentId !== null && liveFolder(view, job.parentId) ? job.parentId : null)
 
-const fileDrafts = (job: UploadJob, view: LibraryView, contentId: Id): Draft[] => [
-  { e: 'file', id: job.nodeId, g: 'born', v: job.addedAt },
-  { e: 'file', id: job.nodeId, g: 'name', v: job.name },
-  { e: 'file', id: job.nodeId, g: 'parent', v: folderOf(view, job) },
-  { e: 'file', id: job.nodeId, g: 'body', v: { contentId, modifiedAt: job.modifiedAt } },
+type NewFile = { id: Id, contentId: Id, name: string, parentId: Id | null, modifiedAt: number, addedAt: number }
+
+export const newFile = ({ id, contentId, name, parentId, modifiedAt, addedAt }: NewFile): Draft[] => [
+  { e: 'file', id, g: 'born', v: addedAt },
+  { e: 'file', id, g: 'name', v: name },
+  { e: 'file', id, g: 'parent', v: parentId },
+  { e: 'file', id, g: 'body', v: { contentId, modifiedAt } },
 ]
+
+const fileDrafts = (job: UploadJob, view: LibraryView, contentId: Id): Draft[] =>
+  newFile({ ...job, id: job.nodeId, contentId, parentId: folderOf(view, job) })
 
 /** What the upload learned about its file. Either may be missing. */
 export type Facts = { sha256: string | null, media: Media | null }
@@ -144,6 +153,47 @@ export const repeatOf = (view: LibraryView, job: UploadJob, sha256: string): { c
   const existing = childrenOf(view, folderOf(view, job))
     .find(node => isFile(node) && node.name === job.name && same.includes(node.contentId) && node.trashedAt === null)
   return existing && isFile(existing) ? { contentId: existing.contentId, duplicate: true } : { contentId: same[0] as Id, duplicate: false }
+}
+
+/** A new content whose only copy is on storage a person added: a file as they can read it, unless `copy` says otherwise. */
+export const heldAt = (
+  id: Id,
+  { size, mime, sha256 }: { size: number, mime: string, sha256?: string },
+  { backendId, ...copy }: Pick<Replica, 'backendId' | 'locator'> & Partial<Replica>,
+  key = newKey(),
+): Draft[] => [
+  { e: 'content', id, g: 'blob', v: { size, mime, key, ...(sha256 ? { sha256 } : {}) } },
+  { e: 'content', id, g: 'replica', k: backendId, v: { encrypted: false, storedSize: size, ...copy } },
+]
+
+/** What is said of `content` for another one that follows it: where it has to have no copy, and which goes once others are there. */
+export const marksOf = (id: Id, content: Content): Draft[] => lastingMarks(content).map(k => ({ e: 'content', id, g: 'omit', k, v: true }))
+
+/**
+ * What a person changed on the storage `entry` in files that Drive has nowhere else: each goes on with what a scan `found`
+ * there, as a content of its own, since the bytes of one never change. `known` is the library from before that scan: a
+ * copy that came to its place later can be another file than the scan has seen. In a folder on a device only the browser
+ * that took the file from it follows that, since the folder of another one can have another file of that name.
+ */
+export const followed = (
+  view: LibraryView, known: LibraryView, entry: BackendEntry, found: readonly CrawledFile[], seed?: string,
+): Draft[] => {
+  const listed = new Map(found.map(file => [file.path, file]))
+  return [...Map.groupBy([...view.nodes.values()].filter(isFile), node => node.contentId)].flatMap(([id, nodes]): Draft[] => {
+    const content = view.contents.get(id)
+    const only = content && onlyReadable(content)
+    const file = only?.backendId === entry.id && hasCopy(known.contents.get(id), only) ? listed.get(crawlPathOf(entry, only.locator)) : undefined
+    if (!content || !only || !file || file.size === only.storedSize) return []
+    if (entry.kind === 'local' && !isHere(content, entry.id, seed)) return []
+    // Each device and tab that sees this change makes the same content of it, or all but one would leave one without a file.
+    const changed = changedId(id, tagOf(`${id} ${file.size} ${file.modified}`))
+    return [
+      ...heldAt(changed, { size: file.size, mime: content.mime }, { backendId: only.backendId, locator: only.locator }, derivedKey(content.key, changed)),
+      ...marksOf(changed, content),
+      ...nodes.map((node): Draft => ({ e: 'file', id: node.id, g: 'body', v: { contentId: changed, modifiedAt: file.modified } })),
+      leave(id),
+    ]
+  })
 }
 
 /** The batch that makes the job's file over a content already stored. */

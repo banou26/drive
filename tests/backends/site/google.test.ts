@@ -577,6 +577,48 @@ describe('root-anchored crawl', () => {
     await expect(backend.remove(taken(24))).rejects.toMatchObject({ code: 'not-found' })
   })
 
+  test('a listed file is moved to the trash too', async () => {
+    const rig = await googleRig()
+    const { crawl } = createExternalBackend(
+      { id: 'gd1', kind: 'site', name: 'Google', provider: 'google-drive', jar: 'persistent', folder: FOLDER, encrypted: true, mirror: false },
+      rig.store,
+    )
+    rig.google.seed('Scans/scan.pdf', { bytes: patterned(5) })
+    await crawl!.remove('Scans/scan.pdf', 5)
+    expect([rig.google.files(), rig.google.trash()]).toEqual([[], ['Scans/scan.pdf']])
+  })
+
+  test('a listed folder moves whole: every folder of that name, and the documents that are not listed', async () => {
+    const rig = await googleRig()
+    const { crawl } = createExternalBackend(
+      { id: 'gd1', kind: 'site', name: 'Google', provider: 'google-drive', jar: 'persistent', folder: FOLDER, encrypted: true, mirror: false },
+      rig.store,
+    )
+    rig.google.seed('Trip/a.jpg', { bytes: patterned(3) })
+    rig.google.seed('Trip/Plan', { mimeType: 'application/vnd.google-apps.document' })
+    rig.google.seed('b.jpg', { bytes: patterned(4), parent: rig.google.seed('Trip', { folder: true }) })
+    await crawl!.moveFolder!('Trip', 'Years/2025')
+    // Asked again, as after a page that was lost before it could answer.
+    await crawl!.moveFolder!('Trip', 'Years/2025')
+    expect(rig.google.files()).toEqual(['Years/2025/Plan', 'Years/2025/a.jpg', 'Years/2025/b.jpg'])
+    expect(rig.google.folders()).toEqual(['Years', 'Years/2025', 'Years/2025'])
+  })
+
+  test('of several files of one name the listed one moves, and none goes where another is', async () => {
+    const rig = await googleRig()
+    const { crawl } = createExternalBackend(
+      { id: 'gd1', kind: 'site', name: 'Google', provider: 'google-drive', jar: 'persistent', folder: FOLDER, encrypted: true, mirror: false },
+      rig.store,
+    )
+    for (const size of [5, 6, 7]) rig.google.seed('Scans/scan.pdf', { bytes: patterned(size) })
+    rig.google.seed('Kept/lease.pdf', { bytes: patterned(9) })
+    await crawl!.move('Scans/scan.pdf', 'Scans/lease.pdf', 7)
+    await expect(crawl!.move('Scans/lease.pdf', 'Kept/lease.pdf', 7)).rejects.toMatchObject({ code: 'invalid' })
+    await crawl!.move('Scans/lease.pdf', 'lease.pdf', 7)
+    expect(rig.google.files()).toEqual(['Kept/lease.pdf', 'Scans/scan.pdf', 'Scans/scan.pdf', 'lease.pdf'])
+    expect(rig.google.bytes('lease.pdf').map(bytes => bytes.byteLength)).toEqual([7])
+  })
+
   test('a copy Drive made goes for good and alone, whatever the person keeps under its name beside it', async () => {
     const rig = await googleRig()
     const backend = createExternalBackend(

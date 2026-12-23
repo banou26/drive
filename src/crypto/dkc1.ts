@@ -1,4 +1,5 @@
 import { copy, createQueue, keyBytes, readAll, toBase64Url } from './bytes'
+import { createSha256 } from './sha256'
 
 /**
  * DKC1, chunked AES-256-GCM. The byte format is stored in accounts and must never change:
@@ -81,6 +82,13 @@ const parseHeader = (bytes: Uint8Array): { chunkSize: number, prefix: Uint8Array
 }
 
 export const newKey = (): string => toBase64Url(crypto.getRandomValues(new Uint8Array(32)))
+
+/** A key for what is called `name` that everyone who has `key` makes alike. It does not tell `key`. */
+export const derivedKey = (key: string, name: string): string => {
+  const hash = createSha256()
+  hash.update(new TextEncoder().encode(`${key} ${name}`))
+  return toBase64Url(Uint8Array.from(hash.digest().match(/../g) ?? [], byte => Number.parseInt(byte, 16)))
+}
 
 /** The exact sealed length of `size` plaintext bytes. */
 export const cipherSize = (size: number, chunkSize = CHUNK_SIZE): number => {

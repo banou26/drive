@@ -10,7 +10,9 @@ import { cipherSize, HEADER_SIZE, newKey, TAG_SIZE } from '../../src/crypto/dkc1
 import { hashFile } from '../../src/crypto/sha256'
 import { createExternalBackend } from '../../src/backends/external'
 import { placePath, sanitizeSegment, tagOf, taggedPath } from '../../src/backends/place'
+import { folded } from '../../src/domain/name'
 import { rawError } from '../../src/backends/raw'
+import { moveByCopy } from '../../src/backends/raw/move'
 import { createMemoryStore } from '../fake/raw'
 
 const CHUNK = 1024
@@ -94,7 +96,17 @@ describe('an encrypted backend', () => {
     await store.put('Photos/mine.jpg', new Blob(['not ours']))
     expect((await backend.list()).map(copy => copy.locator)).toEqual([replica.locator])
     expect(backend.inPlace).toBeUndefined()
-    expect(backend.move).toBeUndefined()
+  })
+
+  test('seals a file of the person under a key of its own, but not another one that is there by now', async () => {
+    const { backend, store } = sealed()
+    await store.put('letter.txt', new Blob(['Dear Ada']))
+    const letter = { backendId: backend.id, locator: 'letter.txt', encrypted: false, storedSize: 8 }
+    const made = await backend.move!(letter, { path: 'Mine/letter.txt' })
+    expect(made).toMatchObject({ encrypted: true, locator: expect.stringMatching(/^objects\//), storedSize: cipherSize(8, CHUNK) })
+    expect(new TextDecoder().decode(await readAll((await backend.open(made, made.key!)).read(0, 8)))).toBe('Dear Ada')
+    await expect(backend.move!({ ...letter, storedSize: 9 }, { path: 'Mine/letter.txt' })).rejects.toMatchObject({ code: 'not-found' })
+    expect(await backend.list()).toHaveLength(1)
   })
 
   test('store rejections come out as platform codes', async () => {
@@ -263,6 +275,49 @@ describe('a readable backend', () => {
     const { replica } = await backend.put(new Blob(['mine']), { place: place('Old/a.txt') })
     expect(await backend.move!(replica, place('New/b.txt'))).toEqual({ ...replica, locator: 'New/b.txt' })
     expect([...objects.keys()].sort()).toEqual(['New/b.txt', 'Old/a.txt'])
+  })
+})
+
+describe('the files it only lists', () => {
+  /** Storage that takes `A` and `a` for one name, like the disks of macOS and Windows. */
+  const caseless = () => {
+    const { store, objects } = createMemoryStore()
+    const at = (path: string) => [...objects.keys()].find(each => folded(each) === folded(path)) ?? path
+    const own = {
+      ...store,
+      size: (path: string) => store.size(at(path)),
+      remove: (path: string) => store.remove(at(path)),
+      copy: (from: string, to: string, options?: { createOnly?: boolean }) => store.copy(at(from), at(to), options),
+    }
+    return { store, objects, backend: createExternalBackend(entry(false), { ...own, move: moveByCopy(own) }) }
+  }
+
+  test('a file gets a name that differs in case alone, also where that is the same name', async () => {
+    const { backend, objects, store } = caseless()
+    await store.put('Docs/a.txt', new Blob(['mine']))
+    await backend.crawl!.move('Docs/a.txt', 'Docs/A.TXT', 4)
+    expect([...objects].map(([path, { bytes }]) => [path, new TextDecoder().decode(bytes)])).toEqual([['Docs/A.TXT', 'mine']])
+    await store.put('Docs/b.txt', new Blob(['theirs']))
+    await expect(backend.crawl!.move('Docs/A.TXT', 'Docs/B.txt', 4)).rejects.toMatchObject({ code: 'invalid' })
+    await expect(backend.crawl!.copy('Docs/A.TXT', 'Docs/B.txt')).rejects.toMatchObject({ code: 'invalid' })
+    expect([...objects.keys()]).toEqual(['Docs/A.TXT', 'Docs/b.txt'])
+  })
+
+  test('a move is asked for again when its answer was lost, and is made once', async () => {
+    const { backend, objects, store } = readable()
+    await store.put('a.txt', new Blob(['mine']))
+    for (let time = 0; time < 2; time++) await backend.crawl!.move('a.txt', 'Docs/b.txt', 4)
+    await expect(backend.crawl!.move('a.txt', 'Docs/b.txt', 5)).rejects.toMatchObject({ code: 'not-found' })
+    expect([...objects.keys()]).toEqual(['Docs/b.txt'])
+  })
+
+  test('one that changed since it was listed is not removed', async () => {
+    const { backend, objects, store } = readable()
+    await store.put('a.txt', new Blob(['much longer']))
+    await expect(backend.crawl!.remove('a.txt', 4)).rejects.toMatchObject({ code: 'not-found' })
+    await backend.crawl!.remove('a.txt', 11)
+    expect(objects.size).toBe(0)
+    await expect(backend.crawl!.remove('a.txt', 11)).rejects.toMatchObject({ code: 'not-found' })
   })
 })
 

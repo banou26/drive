@@ -3,7 +3,6 @@ import type { Library } from '../../src/library/library'
 
 import { describe, expect, test } from 'vite-plus/test'
 
-import { createCrawl } from '../../src/app/crawl'
 import { createProviders } from '../../src/app/providers'
 import { openContent } from '../../src/backends/open'
 import { crawledFileId } from '../../src/domain/crawl'
@@ -13,38 +12,22 @@ import { missingCopies } from '../../src/transfer/policy'
 import { shareFile } from '../../src/transfer/reshare'
 import { ACCOUNT, KEY } from '../library/helpers'
 import { dav, pathsOf, replicaOn, storageWorld, textAt } from '../transfer/storage-rig'
+import { listedOn } from './listed-rig'
+
+type Hold = PromiseWithResolvers<void>
 
 const setup = async () => {
   const w = storageWorld()
   const d = await w.device()
-  const removed: Array<{ backendId: string, locator: string }> = []
-  let crawlRef: ReturnType<typeof createCrawl> | null = null
-  const crawl = createCrawl({
-    ...d.parts,
-    files: d.platform.files,
-    status: d.storage.status,
-    now: w.server.time,
-  })
-  crawlRef = crawl
-  const providers = createProviders({
-    ...d.parts,
-    health: d.health,
-    onRemoved: (backendId, locator) => {
-      removed.push({ backendId, locator })
-      crawlRef?.dropPath(backendId, locator)
-    },
-    adopt: crawl.adopt,
-  })
-  return { w, d, crawl, providers, removed }
+  return { w, d, ...listedOn(w, d) }
 }
 
 describe('providers', () => {
   test('checking backs up to a provider and unchecking deletes the remote copy without reconciler re-upload', async () => {
-    const { w, d, providers, removed } = await setup()
+    const { w, d, providers } = await setup()
     const box = await d.storage.add(dav('Box', true))
     await d.addFile('f1', 'report.txt', 'hello world', [FKN_BACKEND])
-    const fknReplica = replicaOn(d.library, 'c-f1', FKN_BACKEND)
-    expect(fknReplica).toBeDefined()
+    expect(replicaOn(d.library, 'c-f1', FKN_BACKEND)).toBeDefined()
 
     await providers.set('f1', box, true)
     const boxReplica = replicaOn(d.library, 'c-f1', box)
@@ -53,7 +36,6 @@ describe('providers', () => {
 
     await providers.set('f1', FKN_BACKEND, false)
     expect(replicaOn(d.library, 'c-f1', FKN_BACKEND)).toBeUndefined()
-    expect(removed).toEqual([{ backendId: FKN_BACKEND, locator: fknReplica?.locator ?? '' }])
     expect(d.library.view().contents.get('c-f1')?.omitted).toEqual([FKN_BACKEND])
     expect(missingCopies(d.library.view())).toEqual([])
 
@@ -67,17 +49,15 @@ describe('providers', () => {
     expect(d.library.view().contents.get('c-f1')?.omitted).toBeUndefined()
   })
 
-  test.for([['a file', false], ['a found file', true]] as const)('a storage that keeps a copy of %s and answers an error gets no more of them with each try', async ([, isFound]) => {
+  test('a storage that keeps a copy of a file and answers an error gets no more of them with each try', async () => {
     const { w, d, providers } = await setup()
-    const [box, nas] = [await d.storage.add(dav('Box', false)), await d.storage.add(dav('Nas', false))]
+    const box = await d.storage.add(dav('Box', false))
     await d.addFile('f1', 'film.mp4', 'a long film', [FKN_BACKEND])
-    await w.storeOf(nas).store.put('film.mp4', new Blob(['a found film']))
     d.wraps.set(box, backend => ({ ...backend, put: async (...args) => {
       await backend.put(...args)
       throw platformError('unavailable', 'PUT answered 504')
     } }))
-    const copy = () => (isFound ? providers.adopt(nas, 'film.mp4', 1, box) : providers.set('f1', box, true))
-    for (let tries = 0; tries < 5; tries++) await expect(copy()).rejects.toMatchObject({ code: 'unavailable' })
+    for (let tries = 0; tries < 5; tries++) await expect(providers.set('f1', box, true)).rejects.toMatchObject({ code: 'unavailable' })
     expect(pathsOf(w.storeOf(box))).toEqual([expect.stringMatching(/^film \([\w-]{8}\)\.mp4$/), 'film.mp4'])
   })
 
@@ -113,16 +93,14 @@ describe('providers', () => {
     expect(textAt(w.storeOf(nas), replicaOn(clicked.library, 'c-f1', nas)!.locator)).toBe('one')
   })
 
-  test.for([['a file', false], ['a found file', true]] as const)('%s that two tabs copy at once keeps the copy of one when the other drops its own', async ([, isFound]) => {
+  test('a file that two tabs copy at once keeps the copy of one when the other drops its own', async () => {
     const w = storageWorld()
     const [one, two] = [await w.device({ seed: 'one browser' }), await w.device({ seed: 'one browser' })]
     const [box, nas] = [await one.storage.add(dav('Box', false)), await one.storage.add(dav('Nas', false))]
-    await w.storeOf(box).store.put('a.txt', new Blob(['one']))
-    const crawlOf = ({ parts, platform, storage }: typeof one) => createCrawl({ ...parts, files: platform.files, status: storage.status, now: w.server.time })
-    const id = await crawlOf(one).adopt(box, 'a.txt', 1, FKN_BACKEND)
+    const contentId = await one.addFile('f1', 'a.txt', 'one', [FKN_BACKEND, box])
     await one.addFile('f0', 'a.txt', 'other file', [nas])
     await two.library.sync()
-    const copy = (device: typeof one) => (isFound ? crawlOf(device).adopt(box, 'a.txt', 1, nas) : createProviders(device.parts).set(id, nas, true))
+    const copy = (device: typeof one) => createProviders(device.parts).set('f1', nas, true)
     const [looked, dropped] = [Promise.withResolvers<void>(), Promise.withResolvers<void>()]
     // The first has looked for the last time, and the name of its copy is on its way while the second drops its own.
     const library: Library = { ...one.library, commit: async drafts => {
@@ -133,15 +111,14 @@ describe('providers', () => {
     two.wraps.set(nas, backend => ({ ...backend, put: async (...args) => {
       const stored = await backend.put(...args)
       await looked.promise
-      await two.library.commit([{ e: 'file', id, g: 'trash', v: 1 }])
+      await two.library.commit([{ e: 'file', id: 'f1', g: 'trash', v: 1 }])
       return stored
     } }))
     const copying = copy({ ...one, parts: { ...one.parts, library } })
     await copy(two)
     dropped.resolve()
     await copying
-    const node = one.library.view().nodes.get(id)
-    expect(textAt(w.storeOf(nas), replicaOn(one.library, node && isFile(node) ? node.contentId : '', nas)!.locator)).toBe('one')
+    expect(textAt(w.storeOf(nas), replicaOn(one.library, contentId, nas)!.locator)).toBe('one')
   })
 
   test('refuses removing the last remaining provider and keeps the remote copy intact', async () => {
@@ -335,7 +312,7 @@ describe('providers', () => {
   })
 
   test('keeps remote bytes and library state intact when library commit rejects', async () => {
-    const { w, d, providers, removed } = await setup()
+    const { w, d, providers } = await setup()
     const box = await d.storage.add(dav('Box', true))
     await d.addFile('f1', 'commit-fail.txt', 'stay', [FKN_BACKEND, box])
     const boxLocator = replicaOn(d.library, 'c-f1', box)?.locator
@@ -356,7 +333,6 @@ describe('providers', () => {
     expect(w.storeOf(box).objects.has(boxLocator ?? '')).toBe(true)
     expect(replicaOn(d.library, 'c-f1', box)).toBeDefined()
     expect(d.library.view().contents.get('c-f1')?.omitted).toBeUndefined()
-    expect(removed).toEqual([])
   })
 
   test('a copy switched off while its storage is out stays switched off, and goes once the storage is back', async () => {
@@ -379,43 +355,25 @@ describe('providers', () => {
     expect(await d.read('err.txt')).toBe('stay')
   })
 
-  test('view publishes in-flight set and adopt updates, keeps snapshot reference stable, and clears on rejection', async () => {
-    const { w, d, crawl, providers } = await setup()
+  test('view publishes what is under way with files and with found ones, keeps snapshot reference stable, and clears on rejection', async () => {
+    const { w, d, crawl, providers, listed } = await setup()
     const box = await d.storage.add(dav('Box', true))
     await d.addFile('f1', 'report.txt', 'hello', [FKN_BACKEND])
-    w.storeOf(box).objects.set('ext.txt', { bytes: new TextEncoder().encode('external'), modified: 1_700_000_000_000 })
+    await w.storeOf(box).store.put('ext.txt', new Blob(['external']))
     await crawl.refresh(box)
-
-    const holdPut = () => {
-      let arrive = () => {}
-      let release = () => {}
-      const arrived = new Promise<void>(resolve => {
-        arrive = resolve
-      })
-      const held = new Promise<void>(resolve => {
-        release = resolve
-      })
-      return { arrive, release, arrived, held }
-    }
-
-    const boxHold = holdPut()
+    const [putting, put, removing, removed] = [0, 0, 0, 0].map(() => Promise.withResolvers<void>()) as [Hold, Hold, Hold, Hold]
     d.wraps.set(box, backend => ({
       ...backend,
       put: async (data, options) => {
-        boxHold.arrive()
-        await boxHold.held
+        putting.resolve()
+        await put.promise
         return backend.put(data, options)
       },
-    }))
-
-    const fknHold = holdPut()
-    d.wraps.set(FKN_BACKEND, backend => ({
-      ...backend,
-      put: async () => {
-        fknHold.arrive()
-        await fknHold.held
+      crawl: { ...backend.crawl!, remove: async () => {
+        removing.resolve()
+        await removed.promise
         throw platformError('unavailable', 'offline')
-      },
+      } },
     }))
 
     const initial = providers.view()
@@ -426,25 +384,21 @@ describe('providers', () => {
     const unsub = providers.subscribe(() => snapshots.push(providers.view()))
 
     const pendingSet = providers.set('f1', box, true)
-    expect(providers.view()).toEqual([{ rowId: 'f1', contentId: 'c-f1', name: 'report.txt', backendId: box, enabled: true }])
-    await boxHold.arrived
+    expect(providers.view()).toEqual([{ rowId: 'f1', contentId: 'c-f1', name: 'report.txt', backendId: box }])
+    await putting.promise
     expect(providers.view()).toHaveLength(1)
-    boxHold.release()
+    put.resolve()
     await pendingSet
     expect(providers.view()).toEqual([])
     expect(snapshots).toHaveLength(2)
 
-    const pendingAdopt = providers.adopt(box, 'ext.txt', 1_700_000_000_000, FKN_BACKEND)
-    expect(providers.view()).toEqual([
-      { rowId: crawledFileId(box, 'ext.txt'), contentId: null, name: 'ext.txt', backendId: FKN_BACKEND, enabled: true },
-    ])
-    await fknHold.arrived
-    fknHold.release()
-    await expect(pendingAdopt).rejects.toThrow('offline')
+    const pendingRemove = listed.remove([{ backendId: box, path: 'ext.txt', folder: false }])
+    await removing.promise
+    expect(providers.view()).toEqual([{ rowId: crawledFileId(box, 'ext.txt'), contentId: null, name: 'ext.txt', backendId: box }])
+    removed.resolve()
+    await expect(pendingRemove).rejects.toThrow('offline')
     expect(providers.view()).toEqual([])
     unsub()
-    crawl.close()
-    providers.close()
   })
 
   test('two back-to-back toggles on the same file both stay visible in view while queued/in-flight and clear when both settle', async () => {
@@ -475,8 +429,8 @@ describe('providers', () => {
     await firstArrived
 
     expect(providers.view()).toEqual([
-      { rowId: 'f1', contentId: 'c-f1', name: 'queued.txt', backendId: box1, enabled: true },
-      { rowId: 'f1', contentId: 'c-f1', name: 'queued.txt', backendId: box2, enabled: true },
+      { rowId: 'f1', contentId: 'c-f1', name: 'queued.txt', backendId: box1 },
+      { rowId: 'f1', contentId: 'c-f1', name: 'queued.txt', backendId: box2 },
     ])
 
     releaseFirst()

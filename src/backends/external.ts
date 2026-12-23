@@ -8,8 +8,9 @@ import { readAll } from '../crypto/bytes'
 import { decrypt, encrypt, newKey } from '../crypto/dkc1'
 import { createSha256 } from '../crypto/sha256'
 import { crawlLocatorOf } from '../domain/crawl'
+import { folded } from '../domain/name'
 import { errorCode, platformError } from '../platform/port'
-import { folded, placePath, tagOf, taggedPath, untagged } from './place'
+import { placePath, tagOf, taggedPath, untagged } from './place'
 
 const OBJECTS = 'objects'
 
@@ -102,9 +103,32 @@ export const createExternalBackend = (
     return { size: storedSize, read: (start: number, end: number, readSignal?: AbortSignal) => guardStream(raw.read(locator, start, end, readSignal ?? signal)) }
   }
 
+  const beside = (path: string, tag = tagOf(randomName())) => taggedPath(path, tag)
+
   const toRawPath = (path: string) => crawlLocatorOf(entry, path)
+  const { moveFolder } = raw
+
+  /** Runs `store` once nothing else is written to that name, by the names that `put` goes by. */
+  const claimed = async (to: string, store: () => Promise<void>) => {
+    const own = entry.kind === 'site' && entry.folder ? `${entry.folder}/` : ''
+    const name = folded(to.startsWith(own) ? to.slice(own.length) : `/${to}`)
+    if (writing.has(name)) throw platformError('invalid', `${to} is being written to.`)
+    writing.add(name)
+    await store().finally(() => writing.delete(name))
+  }
+
+  /** Where names ignore case, one that changes in case alone is still taken, by itself, so it goes by another name. */
+  const renamed = (from: string, to: string, move: (from: string, to: string) => Promise<void>) => claimed(to, async () => {
+    const between = folded(from) === folded(to) ? beside(from) : null
+    if (between) await guard(move(toRawPath(from), toRawPath(between)))
+    await guard(move(toRawPath(between ?? from), toRawPath(to))).catch(async (error: unknown) => {
+      if (between) await move(toRawPath(between), toRawPath(from)).catch(() => {})
+      throw error
+    })
+  })
+
   const crawl: NonNullable<Backend['crawl']> = {
-    list: () => guard(raw.list(entry.kind === 'site' ? '/' : '')),
+    list: (folder = '') => guard(raw.list(toRawPath(folder))),
     open: async (path, signal) => {
       const locator = toRawPath(path)
       // Not the size it was listed with, or a file that has grown since is read without its end.
@@ -112,24 +136,43 @@ export const createExternalBackend = (
       if (size === null) throw platformError('not-found', 'This file is gone.')
       return { size, read: (start, end, readSignal) => guardStream(raw.read(locator, start, end, readSignal ?? signal)) }
     },
+    ...(entry.kind === 'local' ? { hash: (path, size) => guard(hashOf(toRawPath(path), size)) } : {}),
+    move: (from, to, size) => renamed(from, to, (at, next) => raw.move(at, next, size)),
+    ...(moveFolder ? { moveFolder: (from, to) => renamed(from, to, moveFolder) } : {}),
+    copy: (from, to) => claimed(to, () => guard(raw.copy(toRawPath(from), toRawPath(to), { createOnly: true }))),
+    remove: async (path, size) => {
+      const locator = toRawPath(path)
+      if (await guard(raw.size(locator)) !== size) throw platformError('not-found', 'This file is gone.')
+      await guard(raw.removeFile ? raw.removeFile(locator, size, false) : raw.remove(locator))
+    },
   }
+
+  const replaced = () => platformError('not-found', 'Another file has taken the place of this copy.')
 
   if (entry.encrypted) {
     const own = `${OBJECTS}/${entry.id}-`
+    const put: Backend['put'] = async (data, { key = newKey(), signal, onProgress } = {}) => {
+      const locator = `${own}${randomName()}`
+      const sealed = encrypt(data, key, { chunkSize, signal })
+      const progress = (loaded: number) => onProgress?.(Math.min(data.size, Math.floor(loaded * data.size / sealed.size)))
+      await guard(raw.put(locator, sealed, { createOnly: true, signal, onProgress: progress }))
+      return { replica: stored(locator, sealed.size, true), key }
+    }
     return {
       id: entry.id,
-      put: async (data, { key = newKey(), signal, onProgress } = {}) => {
-        const locator = `${own}${randomName()}`
-        const sealed = encrypt(data, key, { chunkSize, signal })
-        const progress = (loaded: number) => onProgress?.(Math.min(data.size, Math.floor(loaded * data.size / sealed.size)))
-        await guard(raw.put(locator, sealed, { createOnly: true, signal, onProgress: progress }))
-        return { replica: stored(locator, sealed.size, true), key }
+      put,
+      // Of a file that was there before Drive. What Drive stores itself has no place to go to.
+      move: async (replica, _place, sha256) => {
+        if (!await isThere(replica, sha256)) throw replaced()
+        const made = await put({ size: replica.storedSize, stream: raw.read(replica.locator, 0, replica.storedSize) })
+        return { ...made.replica, key: made.key }
       },
       open: async (replica, key, signal) => {
         if (!replica.encrypted) return openReadable(replica, signal)
         const plain = await guard(decrypt(rawReadable(raw, replica.locator, 0, replica.storedSize, signal), key, { signal }))
         return { size: plain.size, read: (start, end) => guardStream(plain.slice(start, end).stream()) }
       },
+      isThere,
       remove,
       list: async () =>
         (await guard(raw.list(OBJECTS)))
@@ -138,8 +181,6 @@ export const createExternalBackend = (
       crawl,
     }
   }
-
-  const beside = (path: string, tag = tagOf(randomName())) => taggedPath(path, tag)
 
   /** Runs `store` with whether the name is free, which it is for no other copy until that is over. */
   const claiming = async <T>(place: Place, plain: string, store: (isFree: boolean) => Promise<T>): Promise<T> => {
@@ -167,6 +208,7 @@ export const createExternalBackend = (
       })
     },
     open: (replica, _key, signal) => openReadable(replica, signal),
+    isThere,
     remove,
     list: async () => [],
     inPlace: (replica, place) => {
@@ -175,7 +217,7 @@ export const createExternalBackend = (
       return folded(replica.locator) === plain || folded(untagged(replica.locator)) === plain
     },
     move: async (replica, place, sha256) => {
-      if (!await isThere(replica, sha256)) throw platformError('not-found', 'Another file has taken the place of this copy.')
+      if (!await isThere(replica, sha256)) throw replaced()
       const plain = placePath(place.path)
       return claiming(place, plain, async isFree => {
         const isCopied = isFree && await guard(raw.copy(replica.locator, plain, { createOnly: true }).then(() => true, (error: unknown) => {

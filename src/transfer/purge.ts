@@ -88,7 +88,7 @@ export const withdraw = async (
   await library.commit([
     ...kept.flatMap(content => content.replicas.filter(replica => replica.backendId === backendId).flatMap((replica): Draft[] =>
       [{ e: 'content', id: content.id, g: 'replica', k: backendId, v: null }, ...leaveCopy(content, replica)])),
-    ...kept.filter(content => backendId === FKN_BACKEND && isPassing(content)).map(({ id }) => pass(id, false)),
+    ...kept.filter(content => isPassing(content, backendId)).map(({ id }) => pass(id, backendId, false)),
     ...ids.filter(id => !marked.has(id)).map(id => omit(id, false)),
     ...(kept.length > 0 ? also : []),
   ])

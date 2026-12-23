@@ -122,6 +122,7 @@ export const createGoogleService = (options: GoogleOptions = {}) => {
     title: item.title,
     mimeType: item.mimeType,
     createdDate: new Date(item.created).toISOString(),
+    parents: item.parents.map(id => ({ id })),
     ...(item.bytes && item.mimeType !== DOCUMENT ? { fileSize: String(item.bytes.byteLength) } : {}),
   })
 
@@ -189,8 +190,9 @@ export const createGoogleService = (options: GoogleOptions = {}) => {
         return item => item.trashed === value
       }
       if (token === 'title' && operator === '=') {
-        const value = literal()
-        return item => item.title === value
+        // Google compares a title without its case, see where rclone checks what it is answered.
+        const value = literal().toLowerCase()
+        return item => item.title.toLowerCase() === value
       }
       if (token === 'mimeType' && (operator === '=' || operator === '!=')) {
         const value = literal()
@@ -270,7 +272,7 @@ export const createGoogleService = (options: GoogleOptions = {}) => {
     const upload = url.pathname === '/upload/drive/v2internal/files'
     if (request.method === 'OPTIONS') {
       const allowedHeaders = 'authorization, content-type, content-range, x-goog-authuser, x-upload-content-type, x-upload-content-length, x-origin'
-      return preflight(request, DRIVE, upload ? 'POST, PUT' : 'GET, POST, PUT, DELETE', allowedHeaders)
+      return preflight(request, DRIVE, upload ? 'POST, PUT' : 'GET, POST, PUT, PATCH, DELETE', allowedHeaders)
     }
     const headers = cors(request, DRIVE, 'location, range')
     const uploadId = url.searchParams.get('upload_id')
@@ -323,6 +325,18 @@ export const createGoogleService = (options: GoogleOptions = {}) => {
         if (!parents.every(isFolder)) return error(404, 'notFound', headers)
         if (state.full) return error(403, 'storageQuotaExceeded', headers)
         return json(200, metadata(make({ title: fields.title ?? item.title, mimeType: item.mimeType, parents, bytes: item.bytes?.slice() ?? null })), headers)
+      }
+      if (!file[2] && request.method === 'PATCH') {
+        const listed = (name: string) => (url.searchParams.get(name) ?? '').split(',').filter(Boolean).map(resolve)
+        const [added, removed] = [listed('addParents'), listed('removeParents')]
+        const parents = [...item.parents.filter(id => !removed.includes(id)), ...added]
+        // Google keeps an item in one folder, takes no parents in the body, and none that the item was not in away. What it
+        // does with a folder that is both added and taken away is not known.
+        const isRefused = parents.length !== 1 || removed.some(id => !item.parents.includes(id) || added.includes(id))
+        if (fieldsOf(request.body).parents || isRefused) return error(403, 'cannotAddParent', headers)
+        if (!parents.every(isFolder)) return error(404, 'notFound', headers)
+        Object.assign(item, { title: fieldsOf(request.body).title ?? item.title, parents })
+        return json(200, metadata(item), headers)
       }
       if (!file[2] && request.method === 'DELETE') {
         items.delete(item.id)

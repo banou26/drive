@@ -45,11 +45,14 @@ const watched = (stream: ReadableStream<Uint8Array>, fail: () => void, signal?: 
   })
 }
 
+const replaced = () => platformError('not-found', 'Another file has taken the place of this copy.')
+
 const openFirst = async (
   backends: ReadonlyMap<string, Backend>,
   content: Content,
   signal?: AbortSignal,
   health?: Health,
+  isWhole = false,
 ): Promise<ByteSource & { replica: Replica }> => {
   let failure: unknown = platformError('not-found', 'No stored copy of this content can be reached.')
   for (const replica of readOrder(content, health)) {
@@ -57,6 +60,7 @@ const openFirst = async (
     if (!backend) continue
     const fail = () => health?.mark(replica.backendId)
     try {
+      if (isWhole && !replica.encrypted && await backend.isThere?.(replica) === false) throw replaced()
       const source = await backend.open(replica, replica.key ?? content.key, signal)
       return { replica, size: source.size, read: (start, end, read) => (health ? watched(source.read(start, end, read), fail, read) : source.read(start, end, read)) }
     } catch (error) {
@@ -78,26 +82,27 @@ export const openContent = async (
 /**
  * A content for a new copy of it: the copy it comes from, and `whole` for all its bytes. What lies at the place of a
  * readable copy can be another file by now, and a folder on this device another one than that of the device which made the
- * copy. Then that stream fails before its end, while `read` does not tell.
+ * copy. One of another size is passed over. Else that stream fails before its end, while `read` does not tell.
  */
 export const readWhole = async (
   backends: ReadonlyMap<string, Backend>,
   content: Content,
   health?: Health,
 ): Promise<ByteSource & { replica: Replica, whole: () => ReadableStream<Uint8Array> }> => {
-  const { replica, size, read } = await openFirst(backends, content, undefined, health)
+  const { replica, size, read } = await openFirst(backends, content, undefined, health, true)
   const whole = () => {
     if (replica.encrypted) return read(0, size)
     const hash = createSha256()
     let left = size
     const check = (isWhole: boolean) => {
-      if (!isWhole) throw platformError('not-found', 'Another file has taken the place of this copy.')
+      if (!isWhole) throw replaced()
     }
     return read(0, size).pipeThrough(new TransformStream<Uint8Array, Uint8Array>({
-      transform: (chunk, controller) => {
+      transform: async (chunk, controller) => {
         hash.update(chunk)
         left -= chunk.length
-        check(left > 0 || !content.sha256 || hash.digest() === content.sha256)
+        // Without a hash the size is looked at again: a file that has grown meanwhile has more than these bytes.
+        check(left > 0 || (content.sha256 ? hash.digest() === content.sha256 : await backends.get(replica.backendId)?.isThere?.(replica) !== false))
         controller.enqueue(chunk)
       },
       flush: () => check(left === 0),

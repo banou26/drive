@@ -15,9 +15,6 @@ export const placePath = (path: string): string => {
   return (segments.length > 0 ? segments : ['unnamed']).join('/')
 }
 
-/** A path as storage that ignores case takes it, like OneDrive and the disks of macOS and Windows. */
-export const folded = (path: string): string => path.normalize('NFC').toLowerCase()
-
 /** The tag that belongs to `id`. It starts with a letter, since digits alone could be a date that a person has put in a name. */
 export const tagOf = (id: string): string => {
   const hash = createSha256()

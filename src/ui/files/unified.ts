@@ -1,9 +1,9 @@
-import type { CrawledFile, CrawlState } from '../../domain/crawl'
+import type { CrawlState } from '../../domain/crawl'
 import type { ProviderInfo } from '../../domain/providers'
 import type { Id, LibraryView, Node } from '../../domain/types'
 import type { Row, Sort } from './listing'
 
-import { crawledFileId, crawledFolderId, filterCrawledEntries } from '../../domain/crawl'
+import { crawledFileId, crawledFolderId, listedFiles } from '../../domain/crawl'
 import { allProviders, contentProviders, providerInfoOf } from '../../domain/providers'
 import { isTrashed, pathOf } from '../../domain/tree'
 import { isFile } from '../../domain/types'
@@ -13,32 +13,14 @@ import {
 
 export type UnifiedLocation = { folderId: Id | null, crawledPath: string | null, providerFilter: string | null }
 
-const folderNode = (id: Id, name: string, modified: number): Node =>
+export const folderNode = (id: Id, name: string, modified: number): Node =>
   ({ id, parentId: null, name, createdAt: modified, starred: false, trashedAt: null, sharedAt: null })
 
-const fileNode = (id: Id, name: string, modified: number): Node =>
+export const fileNode = (id: Id, name: string, modified: number): Node =>
   ({ id, parentId: null, name, createdAt: modified, starred: false, trashedAt: null, sharedAt: null, contentId: id, modifiedAt: modified })
 
-const filteredCache = new WeakMap<LibraryView, WeakMap<CrawlState, ReadonlyMap<Id, readonly CrawledFile[]>>>()
 const driveFoldersCache = new WeakMap<LibraryView, ReadonlyMap<string, ReadonlySet<Id>>>()
 const crawledDirsCache = new WeakMap<LibraryView, WeakMap<CrawlState, ReadonlyMap<Id, ReadonlySet<string>>>>()
-
-const filteredCrawlOf = (view: LibraryView, crawl: CrawlState): ReadonlyMap<Id, readonly CrawledFile[]> => {
-  let byCrawl = filteredCache.get(view)
-  if (!byCrawl) {
-    byCrawl = new WeakMap()
-    filteredCache.set(view, byCrawl)
-  }
-  const cached = byCrawl.get(crawl)
-  if (cached) return cached
-  const map = new Map<Id, readonly CrawledFile[]>()
-  for (const [id, backendCrawl] of crawl.byBackend) {
-    const entry = view.backends.get(id)
-    if (entry) map.set(id, filterCrawledEntries(entry, view, backendCrawl.entries))
-  }
-  byCrawl.set(crawl, map)
-  return map
-}
 
 const driveFoldersByProvider = (view: LibraryView): ReadonlyMap<string, ReadonlySet<Id>> => {
   const cached = driveFoldersCache.get(view)
@@ -63,7 +45,8 @@ const driveFoldersByProvider = (view: LibraryView): ReadonlyMap<string, Readonly
   return byProvider
 }
 
-const crawledDirsByProvider = (view: LibraryView, crawl: CrawlState): ReadonlyMap<Id, ReadonlySet<string>> => {
+/** The paths of all folders with a listed file in them, by storage. */
+export const listedFolders = (view: LibraryView, crawl: CrawlState): ReadonlyMap<Id, ReadonlySet<string>> => {
   let byCrawl = crawledDirsCache.get(view)
   if (!byCrawl) {
     byCrawl = new WeakMap()
@@ -72,7 +55,7 @@ const crawledDirsByProvider = (view: LibraryView, crawl: CrawlState): ReadonlyMa
   const cached = byCrawl.get(crawl)
   if (cached) return cached
   const byProvider = new Map<Id, Set<string>>()
-  for (const [id, entries] of filteredCrawlOf(view, crawl)) {
+  for (const [id, entries] of listedFiles(view, crawl)) {
     const dirs = new Set<string>()
     for (const item of entries) {
       let at = item.path.indexOf('/')
@@ -102,7 +85,7 @@ const folderMatchesProvider = (
   providerFilter: string,
 ): boolean =>
   (driveFoldersByProvider(view).get(providerFilter)?.has(folderId) ?? false)
-  || (crawledDirsByProvider(view, crawl).get(providerFilter)?.has(segments.join('/')) ?? false)
+  || (listedFolders(view, crawl).get(providerFilter)?.has(segments.join('/')) ?? false)
 
 const enrichDriveRow = (view: LibraryView, row: Row): Row => {
   if (row.crawled || !isFile(row.node)) return row
@@ -122,7 +105,7 @@ const matchingCrawledRows = (
   predicate: (name: string) => boolean,
 ): Row[] => {
   const rows: Row[] = []
-  const filtered = filteredCrawlOf(view, crawl)
+  const filtered = listedFiles(view, crawl)
   for (const provider of allProviders(view)) {
     if (providerFilter && provider.id !== providerFilter) continue
     const entries = filtered.get(provider.id)
@@ -189,7 +172,7 @@ export const unifiedFolderRows = (
   }>()
   const directCrawled: Row[] = []
 
-  const filtered = filteredCrawlOf(view, crawl)
+  const filtered = listedFiles(view, crawl)
   for (const provider of allProviders(view)) {
     if (providerFilter && provider.id !== providerFilter) continue
     const entries = filtered.get(provider.id)

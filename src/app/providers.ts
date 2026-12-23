@@ -1,22 +1,19 @@
 import type { Health } from '../backends/open'
 import type { Id } from '../domain/types'
 import type { Parts } from '../transfer/purge'
-import type { CrawlStore } from './crawl'
 
-import { crawledFileId, normalizeCrawlPath } from '../domain/crawl'
 import { isLinked } from '../domain/share-manifest'
 import { isTrashed } from '../domain/tree'
 import { FKN_BACKEND, isFile } from '../domain/types'
 import { withdraw } from '../transfer/purge'
 import { replicate } from '../transfer/reconcile'
 
-/** One in-flight replica add, remove, or adopt operation for a file or crawled item. */
+/** Work under way on the copy of a file, or on a file or folder that Drive only lists. */
 export type ProviderUpdate = {
   rowId: Id
   contentId: Id | null
   name: string
   backendId: string
-  enabled: boolean
 }
 
 /** Commands for managing which configured providers hold a copy of a file. */
@@ -26,16 +23,14 @@ export type ProviderCommands = {
   view: () => readonly ProviderUpdate[]
   /** Copies a file to `backendId` or leaves its copy there to the reconciler to remove. Refuses for its last copy or an FKN copy a link opens. */
   set: (fileId: Id, backendId: string, enabled: boolean) => Promise<void>
-  /** Copies a crawled file onto `targetBackendId` and adopts it into Drive while tracking in-flight state. */
-  adopt: (sourceBackendId: Id, path: string, modified: number, targetBackendId: string) => Promise<Id>
+  /** Shows `update` in the view while `run` is under way. */
+  track: <T>(update: ProviderUpdate, run: () => Promise<T>) => Promise<T>
   close: () => void
 }
 
 type Deps = Parts & {
   health?: Health
   refreshQuota?: () => void
-  onRemoved?: (backendId: string, locator: string) => void
-  adopt?: CrawlStore['adopt']
 }
 
 /** Per-file provider toggle commands, serialized per content so concurrent toggles cannot drop the last copy. */
@@ -53,16 +48,13 @@ export const createProviders = (deps: Deps): ProviderCommands => {
     for (const listener of listeners) listener()
   }
 
-  const add = (entry: ProviderUpdate) => {
-    active.push(entry)
+  const track: ProviderCommands['track'] = (update, run) => {
+    active.push(update)
     publish()
-  }
-
-  const remove = (entry: ProviderUpdate) => {
-    const index = active.indexOf(entry)
-    if (index < 0) return
-    active.splice(index, 1)
-    publish()
+    return run().finally(() => {
+      active.splice(active.indexOf(update), 1)
+      publish()
+    })
   }
 
   const serialize = <T>(contentId: Id, run: () => Promise<T>): Promise<T> => {
@@ -94,15 +86,8 @@ export const createProviders = (deps: Deps): ProviderCommands => {
         return Promise.reject(new Error('That storage is gone.'))
       }
 
-      const entry: ProviderUpdate = {
-        rowId: fileId,
-        contentId: initialNode.contentId,
-        name: initialNode.name,
-        backendId,
-        enabled,
-      }
-      add(entry)
-      return serialize(initialNode.contentId, async () => {
+      const { contentId, name } = initialNode
+      return track({ rowId: fileId, contentId, name, backendId }, () => serialize(contentId, async () => {
         // Another device may have switched off the other copy.
         await library.sync()
         const view = library.view()
@@ -118,32 +103,15 @@ export const createProviders = (deps: Deps): ProviderCommands => {
           return
         }
 
-        const replica = content.replicas.find(each => each.backendId === backendId)
-        if (!replica) return
+        if (!content.replicas.some(each => each.backendId === backendId)) return
         if (await withdraw(deps, backendId, [content.id], { lasting: true }) === 0) {
           throw new Error(backendId === FKN_BACKEND && isLinked(library.view(), content.id)
             ? 'Stop sharing this file before removing it from FKN Storage.'
             : 'A file must be kept on at least one storage.')
         }
-        deps.onRemoved?.(backendId, replica.locator)
-      }).finally(() => remove(entry))
+      }))
     },
-    adopt: (sourceBackendId, path, modified, targetBackendId) => {
-      if (!deps.adopt) return Promise.reject(new Error('This storage is not available here.'))
-      const normalized = normalizeCrawlPath(path)
-      if (normalized === null) return Promise.reject(new Error('This file is gone.'))
-      if (sourceBackendId === targetBackendId) return Promise.reject(new Error('Choose another storage.'))
-
-      const entry: ProviderUpdate = {
-        rowId: crawledFileId(sourceBackendId, normalized),
-        contentId: null,
-        name: normalized.split('/').at(-1) ?? normalized,
-        backendId: targetBackendId,
-        enabled: true,
-      }
-      add(entry)
-      return deps.adopt(sourceBackendId, normalized, modified, targetBackendId).finally(() => remove(entry))
-    },
+    track,
     close: () => {
       listeners.clear()
     },

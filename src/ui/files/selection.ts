@@ -11,6 +11,7 @@ export type SelectionAction =
   | { type: 'extend', id: Id, ids: readonly Id[] }
   | { type: 'replace', ids: readonly Id[], anchor?: Id | null, active?: Id | null }
   | { type: 'mark', ids: readonly Id[], on: boolean }
+  | { type: 'rename', from: Id, to: Id }
   | { type: 'clear' }
   | { type: 'reset' }
 
@@ -23,7 +24,10 @@ const between = (ids: readonly Id[], from: Id, to: Id): Set<Id> => {
   return new Set(ids.slice(Math.min(a, b), Math.max(a, b) + 1))
 }
 
-/** `clear` keeps the active row so the keyboard carries on from it; `reset` forgets everything. */
+/**
+ * `clear` keeps the active row so the keyboard carries on from it; `reset` forgets everything. `rename` follows a file that
+ * is only listed, whose id is its path.
+ */
 export const select = (state: Selection, action: SelectionAction): Selection => {
   switch (action.type) {
     case 'click':
@@ -69,6 +73,10 @@ export const select = (state: Selection, action: SelectionAction): Selection => 
         else selected.delete(id)
       }
       return { ...state, selected }
+    }
+    case 'rename': {
+      const now = <T extends Id | null>(id: T) => (id === action.from ? action.to : id)
+      return { selected: new Set([...state.selected].map(now)), anchor: now(state.anchor), active: now(state.active) }
     }
     case 'clear':
       return { selected: new Set(), anchor: null, active: state.active }

@@ -2,9 +2,9 @@
 // adds CORS, the folder through a picker that answers a real directory handle from the origin's private file system.
 import type { Page } from '@playwright/test'
 
-import { expect, shell, test, within } from '../e2e/fixture'
+import { expect, grid, rename, row, rowMenu, shell, test, within } from '../e2e/fixture'
 import { png } from '../e2e/make-media'
-import { dav, davFolder, field, go, opensImage, paths, save, storageMenu, storageRow, stored, uploaded } from './rig'
+import { dav, davFolder, field, go, opensImage, paths, runTag, save, storageMenu, storageRow, stored, text, uploaded } from './rig'
 
 const addDialog = async (page: Page, kind: string, name: string) => {
   await page.getByRole('button', { name: 'Add storage' }).click()
@@ -12,16 +12,20 @@ const addDialog = async (page: Page, kind: string, name: string) => {
   await field(page, 'Name').fill(name)
 }
 
-test('a WebDAV storage with a password takes an upload as the default, and the file opens', async ({ page }) => {
+const addDav = async (page: Page, folder = '') => {
   const server = dav()
-  await shell(page)
   await go(page, 'Storage')
   await addDialog(page, 'WebDAV', 'Dav')
-  await field(page, 'Address').fill(server.url)
+  await field(page, 'Address').fill(`${server.url}${folder}`)
   await field(page, 'Sign-in').selectOption({ label: 'Password' })
   await field(page, 'Username').fill(server.username)
   await field(page, 'Password').fill(server.password)
   await save(page)
+}
+
+test('a WebDAV storage with a password takes an upload as the default, and the file opens', async ({ page }) => {
+  await shell(page)
+  await addDav(page)
   await expect(storageRow(page, 'Dav')).toContainText('WebDAV · Encrypted')
   await storageMenu(page, 'Dav', 'Make default')
 
@@ -29,6 +33,38 @@ test('a WebDAV storage with a password takes an upload as the default, and the f
   await uploaded(page, 'green.png', png(5, 3, [0, 200, 0]))
   await expect.poll(() => paths(davFolder(), 'objects'), { timeout: 15_000 }).toEqual([expect.stringMatching(/^objects\/[0-9a-f-]{36}-[0-9a-f]{32}$/)])
   await opensImage(page, 'green.png')
+})
+
+test('files that were on a WebDAV server before are renamed, copied, moved and deleted for good there', async ({ page }) => {
+  const folder = `own-${runTag()}/`
+  for (const [path, said] of [['letter.txt', 'Dear Ada'], ['trip/plan.txt', 'Go north'], ['trip/day 1/map.txt', 'A map']] as const) {
+    await davFolder().put(`${folder}${path}`, new Blob([said]))
+  }
+  const server = davFolder(folder)
+  await shell(page)
+  await addDav(page, folder)
+  await go(page, 'Files')
+
+  await expect(await rename(page, 'letter.txt', 'note.txt')).toHaveCount(0)
+  await rowMenu(page, 'note.txt', 'Make a copy')
+  await expect(row(page, 'note (copy).txt')).toBeVisible()
+  await expect(await rename(page, 'trip', 'journey')).toHaveCount(0)
+  await row(page, 'note.txt').getByText('note.txt').dragTo(row(page, 'journey'))
+  await expect(row(page, 'note.txt')).toHaveCount(0)
+  await expect.poll(() => paths(server)).toEqual(['journey/day 1/map.txt', 'journey/note.txt', 'journey/plan.txt', 'note (copy).txt'])
+  expect([await text(server, 'journey/note.txt'), await text(server, 'note (copy).txt')]).toEqual(['Dear Ada', 'Dear Ada'])
+
+  await row(page, 'note (copy).txt').click()
+  await grid(page).press('Delete')
+  const confirm = page.getByRole('dialog', { name: 'Delete forever' })
+  await expect(confirm).toContainText('1 item will be deleted for good.')
+  await confirm.getByRole('button', { name: 'Cancel' }).click()
+  await expect(row(page, 'note (copy).txt')).toBeVisible()
+  await rowMenu(page, 'journey', 'Delete forever')
+  await expect(confirm).toContainText('3 items will be deleted for good.')
+  await confirm.getByRole('button', { name: 'Delete forever' }).click()
+  await expect(row(page, 'journey')).toHaveCount(0)
+  await expect.poll(() => paths(server)).toEqual(['note (copy).txt'])
 })
 
 const pickedObjects = (page: Page) =>

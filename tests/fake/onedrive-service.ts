@@ -421,7 +421,9 @@ export const createOnedriveService = (options: OnedriveOptions = {}) => {
         const name = typeof body.name === 'string' ? body.name : target.name
         const replace = body['@name.conflictBehavior'] === 'replace'
         if (!name || name.includes('?')) return error(400, 'invalidRequest')
-        const parentId = target.parentId ?? ROOT
+        const reference = body.parentReference as { id?: string } | undefined
+        const parentId = reference?.id ?? target.parentId ?? ROOT
+        if (!items.get(parentId)?.folder) return error(404, 'itemNotFound')
         const existing = findChild(parentId, name)
         if (existing && existing.id !== target.id) {
           if (!replace || existing.folder) return error(409, 'nameAlreadyExists', 'Name already exists')
@@ -429,6 +431,7 @@ export const createOnedriveService = (options: OnedriveOptions = {}) => {
         }
         clock += 1_000
         target.name = name
+        target.parentId = parentId
         target.modified = clock
         target.metaVersion++
         return json(200, metadata(target, true))

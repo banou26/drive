@@ -361,7 +361,7 @@ const FileGrid = (props: Props) => {
                     aria-label={node.name}
                     aria-selected={selected}
                     data-active={active || undefined}
-                    data-folder={folder && !link && !row.crawled ? node.id : undefined}
+                    data-folder={folder && !link ? node.id : undefined}
                     css={[cardStyle, target === node.id && dropStyle]}
                     onClick={event => itemClick(event, row, selecting, marquee.touch.current, pick, onOpen)}
                     onDoubleClick={event => {
@@ -405,7 +405,7 @@ const FileGrid = (props: Props) => {
                         <div css={metaRowStyle}>
                           <span css={metaStyle} title={detail}>{detail}</span>
                           {updating ? <UpdatingBadge updating={updating} variant="meta" /> : null}
-                          {onStar && !row.crawled ? <ItemStar row={row} onStar={onStar} /> : null}
+                          {onStar ? <ItemStar row={row} onStar={onStar} /> : null}
                         </div>
                       </>
                     )}

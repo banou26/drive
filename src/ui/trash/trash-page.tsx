@@ -12,6 +12,7 @@ import Toolbar from '../files/toolbar'
 import { useSelection } from '../files/use-selection'
 import Button from '../shared/button'
 import ConfirmDialog from '../shared/confirm-dialog'
+import { forGood } from '../shared/format'
 import { messageOf } from '../shared/message'
 
 const titleStyle = css`
@@ -27,8 +28,6 @@ const noticeStyle = css`
   color: var(--danger);
   font-size: 13px;
 `
-
-export const forGood = (count: number) => `${count} ${count === 1 ? 'item' : 'items'} will be deleted for good.`
 
 type Confirm = { ids: readonly Id[] } | 'all'
 

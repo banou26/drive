@@ -2,6 +2,7 @@
 // and it must never offer a moved folder, a folder inside it, or a trashed one as a target.
 import { describe, expect, test } from 'vite-plus/test'
 
+import { crawledFolderId } from '../../../src/domain/crawl'
 import { pathTo, treeRows } from '../../../src/ui/files/move-tree'
 import { file, folder, viewOf } from '../view'
 
@@ -37,7 +38,27 @@ describe('treeRows', () => {
   })
 })
 
+describe('beside folders of added storage', () => {
+  const beside = new Set(['archive', 'archive/old', 'archive/old/taxes', 'archive/New', 'trip', 'trip/day 1'])
+
+  test('a folder that Drive has too is drawn once, and the others among them by name', () => {
+    expect(drawn(treeRows(view, ['f'], new Set([null, 'a', 'a1', crawledFolderId('trip')]), beside))).toEqual([
+      'Files +', '  archive +', '    New', '    old +', '      deep', '      taxes', '    Older', '  Photos', '  trip +', '    day 1',
+    ])
+    expect(treeRows(view, ['f'], new Set([null]), beside).map(row => row.id)).toEqual([null, 'a', 'p', crawledFolderId('trip')])
+  })
+
+  test('a moved one is left out with all it holds', () => {
+    expect(drawn(treeRows(view, [crawledFolderId('trip')], new Set([null, crawledFolderId('trip')]), beside))).toEqual(['Files +', '  archive +', '  Photos'])
+  })
+})
+
 describe('pathTo', () => {
+  test('opens a folder of added storage through those of Drive on the way', () => {
+    expect(pathTo(view, crawledFolderId('archive/old/taxes/2025')))
+      .toEqual(new Set([null, 'a', 'a1', crawledFolderId('archive/old/taxes'), crawledFolderId('archive/old/taxes/2025')]))
+  })
+
   test('opens the root and every folder down to the current one', () => {
     expect(pathTo(view, 'a1')).toEqual(new Set([null, 'a', 'a1']))
     expect(pathTo(view, null)).toEqual(new Set([null]))

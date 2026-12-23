@@ -3,6 +3,7 @@ import type { RawEntry, RawStore } from '../raw'
 
 import { rawError } from '../raw'
 import { emptyStream, lazyStream } from './http'
+import { moveByCopy } from './move'
 import { probe } from './probe'
 
 type Listable = { entries: () => AsyncIterable<[string, FileSystemDirectoryHandle | FileSystemFileHandle]> }
@@ -12,7 +13,7 @@ const nameOf = (error: unknown) => (error as { name?: unknown } | null)?.name
 const isMissing = (error: unknown) => nameOf(error) === 'NotFoundError' || nameOf(error) === 'TypeMismatchError'
 
 const translate = (error: unknown): never => {
-  if ((error as { code?: unknown } | null)?.code) throw error
+  if (typeof (error as { code?: unknown } | null)?.code === 'string') throw error
   if (isMissing(error)) throw rawError('not-found', String(error))
   if (nameOf(error) === 'NotAllowedError' || nameOf(error) === 'SecurityError') throw rawError('denied', String(error))
   throw rawError('unavailable', String(error))
@@ -90,7 +91,7 @@ export const createLocalStore = (backendId: string, handles: LocalHandles): RawS
     return entries
   }
 
-  const store: Omit<RawStore, 'test'> = {
+  const store: Omit<RawStore, 'move' | 'test'> = {
     put: (path, data, options) =>
       write(path, data.size, data instanceof Blob ? data.stream() : data.stream, options).catch(translate),
     read: (path, start, end) =>
@@ -111,5 +112,5 @@ export const createLocalStore = (backendId: string, handles: LocalHandles): RawS
       return folder ? walk(folder, prefix) : []
     },
   }
-  return { ...store, test: () => probe(store) }
+  return { ...store, move: moveByCopy(store), test: () => probe(store) }
 }

@@ -31,11 +31,12 @@ export const filesOfFolder = (view: LibraryView, folderId: Id): Picked => {
 export const filesOfAlbum = (view: LibraryView, albumId: Id): Picked => ({ folders: [], files: albumItems(view, albumId) })
 
 const OF_LINK = '_link_'
+const OF_CHANGE = '_v_'
 
 /**
  * A new id for a copy of a content that one link alone hands out: a photo or video without where it was taken, or a file
  * that nothing else keeps on FKN. It is a content of its own, with an FKN copy and no file, and its id says whose copy it
- * is. It is needed only as long as a file has the original and the link lives.
+ * is. It is needed only as long as a file has the original, or what that was changed to, and the link lives.
  */
 export const linkCopyId = (contentId: Id): Id => `${contentId}${OF_LINK}${crypto.randomUUID().slice(0, 8)}`
 
@@ -44,6 +45,15 @@ export const originalOf = (contentId: Id): Id | null => {
   const at = contentId.indexOf(OF_LINK)
   return at < 0 ? null : contentId.slice(0, at)
 }
+
+/** What the ids of all contents begin with that a file has had since it was made, and of the copies for links to them. */
+export const firstOf = (contentId: Id): Id => contentId.split(/_(?:link|v)_/)[0] ?? contentId
+
+/**
+ * The id for the content of a file whose bytes a person changed. `tag`, of 8 characters, stands for what it was and is now.
+ * A link that was made before goes on opening what it did then.
+ */
+export const changedId = (contentId: Id, tag: string): Id => `${firstOf(contentId)}${OF_CHANGE}${tag}`
 
 /** The content the link of a file opens. */
 export const linkedOf = (file: FileNode): Id => file.linkCopy ?? file.contentId

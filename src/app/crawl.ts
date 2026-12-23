@@ -1,24 +1,18 @@
 import type { ByteSource } from '../backends/port'
-import type { CrawlState, CrawlStatus, ProviderCrawl } from '../domain/crawl'
-import type { Draft } from '../domain/ops'
-import type { BackendEntry, FolderNode, Id, LibraryView, Node } from '../domain/types'
+import type { CrawledFile, CrawlState, CrawlStatus, ProviderCrawl } from '../domain/crawl'
+import type { BackendEntry, Id } from '../domain/types'
 import type { FileEntry, Platform } from '../platform/port'
 import type { DownloadParts } from '../transfer/download'
-import type { Parts } from '../transfer/purge'
 import type { StorageStatus } from './storage'
 
-import {
-  adoptedNodeOf, crawlLocatorOf, crawlPath, emptyCrawlState, filterCrawledEntries, normalizeCrawlPath, parseCrawlPath,
-} from '../domain/crawl'
-import { safeName, validName } from '../domain/name'
-import { childrenOf, isTrashed } from '../domain/tree'
-import { FKN_BACKEND, isFile } from '../domain/types'
+import { crawlPath, emptyCrawlState, filterCrawledEntries, normalizeCrawlPath, parseCrawlPath } from '../domain/crawl'
 import { decodeCrawl, encodeCrawl } from '../library/crawl-codec'
 import { pool } from '../library/sync'
 import { errorCode, platformError } from '../platform/port'
-import { placeFor, targetsOf } from '../transfer/policy'
-import { replicate, tagFor } from '../transfer/reconcile'
+import { followed } from '../transfer/plan'
 import { download } from '../transfer/streams'
+
+type Update = (files: readonly CrawledFile[]) => readonly CrawledFile[]
 
 /** Separate third-party file index controller, kept distinct from Drive's uploaded library log. */
 export type CrawlStore = {
@@ -33,14 +27,12 @@ export type CrawlStore = {
   ensure: () => Promise<void>
   /** Scans `backendId` (or all ready external backends when omitted) and updates its cached crawl index. */
   refresh: (backendId?: Id) => Promise<void>
-  /** Removes a deleted or adopted locator from the cached crawl index of `backendId`. */
-  dropPath: (backendId: Id, locator: string) => void
+  /** Changes what is listed of `backendId`, and what a scan that is under way will list. */
+  change: (backendId: Id, update: Update) => void
   /** Clears cached state and deletes persisted `v2/crawl/<id>` when a backend is removed. */
   forgetBackend: (backendId: Id) => void
   open: (backendId: Id, path: string, signal?: AbortSignal) => Promise<ByteSource>
   download: (backendId: Id, path: string) => Promise<void>
-  /** Copies a third-party crawled file onto `targetBackendId` and adopts it into Drive while keeping the source replica. */
-  adopt: (sourceBackendId: Id, path: string, modified: number, targetBackendId: string) => Promise<Id>
   close: () => void
 }
 
@@ -48,8 +40,6 @@ export type CrawlDeps = DownloadParts & {
   files: Platform['files']
   status: (id: Id) => Promise<StorageStatus>
   now: () => number
-  refreshQuota?: () => void
-  newId?: () => Id
 }
 
 const errorLine = (error: unknown) =>
@@ -57,45 +47,16 @@ const errorLine = (error: unknown) =>
 
 const configSignature = (entry: BackendEntry) => JSON.stringify(entry)
 
-const isLiveFolder = (view: LibraryView) => (node: Node): node is FolderNode =>
-  !isFile(node) && !isTrashed(view, node.id)
-
-const buildFolderChain = (
-  view: LibraryView,
-  dirNames: readonly string[],
-  now: number,
-  makeId: () => Id,
-): { parentId: Id | null, drafts: Draft[] } => {
-  const drafts: Draft[] = []
-  let parentId: Id | null = null
-  for (const dirName of dirNames) {
-    const matched: Node | undefined = childrenOf(view, parentId).find(node => isLiveFolder(view)(node) && node.name === dirName)
-    if (matched) {
-      parentId = matched.id
-    } else {
-      const dirId = makeId()
-      drafts.push(
-        { e: 'folder', id: dirId, g: 'born', v: now },
-        { e: 'folder', id: dirId, g: 'name', v: dirName },
-        { e: 'folder', id: dirId, g: 'parent', v: parentId },
-      )
-      parentId = dirId
-    }
-  }
-  return { parentId, drafts }
-}
-
 const CRAWL_READERS = 16
 
 export const createCrawl = (deps: CrawlDeps): CrawlStore => {
   const { library, backends } = deps
-  // As in `createProviders`: another tab may be at the same copy.
-  const parts: Parts = { ...deps, seed: crypto.randomUUID() }
-  const makeId = deps.newId ?? (() => crypto.randomUUID())
   const listeners = new Set<() => void>()
   const attempted = new Map<Id, string>()
   const inFlight = new Map<Id, Promise<void>>()
-  const adoptQueues = new Map<string, Promise<unknown>>()
+  /** What changed on storage while it is being scanned. */
+  const missed = new Map<Id, Update[]>()
+  const storing = new Map<Id, Promise<void>>()
   const prefetched = new Map<Id, ProviderCrawl>()
   const prefetching = new Map<Id, Promise<void>>()
   const failedPrefetch = new Set<Id>()
@@ -111,10 +72,17 @@ export const createCrawl = (deps: CrawlDeps): CrawlStore => {
     for (const listener of listeners) listener()
   }
 
-  const persistCrawl = (id: Id, crawl: ProviderCrawl): Promise<void> =>
-    encodeCrawl(crawl)
-      .then(bytes => (closed ? undefined : deps.files.write(crawlPath(id), bytes)))
-      .catch(() => {})
+  /** Stores what is listed once the write before is over, so the last of several changes in a row is the one that stays. */
+  const persist = (id: Id): Promise<void> => {
+    const next = (storing.get(id) ?? Promise.resolve()).then(async () => {
+      const crawl = byBackend.get(id)
+      if (storing.get(id) !== next || !crawl) return
+      const bytes = await encodeCrawl(crawl)
+      if (!closed) await deps.files.write(crawlPath(id), bytes)
+    }).catch(() => {})
+    storing.set(id, next)
+    return next
+  }
 
   const stopLibrary = library.subscribe(() => {
     const known = library.view().backends
@@ -269,8 +237,10 @@ export const createCrawl = (deps: CrawlDeps): CrawlStore => {
 
       try {
         const viewBefore = library.view()
-        const rawEntries = await backend.crawl.list()
+        missed.set(id, [])
+        const found: readonly CrawledFile[] = await backend.crawl.list()
         if (closed) return
+        const rawEntries = missed.get(id)?.reduce((files, update) => update(files), found) ?? found
         const viewNow = library.view()
         const entryNow = viewNow.backends.get(id)
         if (!entryNow) return
@@ -283,7 +253,13 @@ export const createCrawl = (deps: CrawlDeps): CrawlStore => {
         byBackend = new Map(byBackend).set(id, crawl)
         status = new Map(status).set(id, 'idle')
         publish()
-        await persistCrawl(id, crawl)
+        const drafts = () => followed(library.view(), viewBefore, entryNow, rawEntries, deps.seed)
+        if (drafts().length > 0) {
+          // Another device can have done this and moved the file since.
+          await library.sync()
+          if (library.status() === 'ready') void library.commit(drafts()).catch(() => {})
+        }
+        await persist(id)
       } catch (error) {
         if (closed) return
         status = new Map(status).set(id, 'error')
@@ -292,23 +268,22 @@ export const createCrawl = (deps: CrawlDeps): CrawlStore => {
         if (throwOnError) throw error
       }
     })().finally(() => {
+      missed.delete(id)
       if (inFlight.get(id) === run) inFlight.delete(id)
     })
     inFlight.set(id, run)
     return run
   }
 
-  const dropPath = (backendId: Id, locator: string) => {
-    const entry = library.view().backends.get(backendId)
-    const normalized = entry?.kind === 'site' && locator.startsWith('/') ? locator.slice(1) : locator
+  const change: CrawlStore['change'] = (backendId, update) => {
+    missed.get(backendId)?.push(update)
     const existing = byBackend.get(backendId)
     if (!existing) return
-    const filtered = existing.entries.filter(item => item.path !== normalized)
-    if (filtered.length === existing.entries.length) return
-    const next: ProviderCrawl = { ...existing, entries: filtered }
-    byBackend = new Map(byBackend).set(backendId, next)
+    const entries = update(existing.entries)
+    if (entries.length === existing.entries.length && entries.every((file, at) => file === existing.entries[at])) return
+    byBackend = new Map(byBackend).set(backendId, { ...existing, entries })
     publish()
-    void persistCrawl(backendId, next)
+    void persist(backendId)
   }
 
   const forgetBackend = (backendId: Id) => {
@@ -338,17 +313,6 @@ export const createCrawl = (deps: CrawlDeps): CrawlStore => {
     void deps.files.remove(crawlPath(backendId)).catch(() => {})
   }
 
-  const serializeAdopt = <T>(key: string, run: () => Promise<T>): Promise<T> => {
-    const previous = adoptQueues.get(key) ?? Promise.resolve()
-    const next = previous.then(run, run)
-    const settled = next.catch(() => {})
-    adoptQueues.set(key, settled)
-    void settled.then(() => {
-      if (adoptQueues.get(key) === settled) adoptQueues.delete(key)
-    })
-    return next
-  }
-
   const open: CrawlStore['open'] = (backendId, path, signal) => {
     const normalized = normalizeCrawlPath(path)
     if (!normalized) return Promise.reject(platformError('not-found', 'This file is gone.'))
@@ -376,77 +340,12 @@ export const createCrawl = (deps: CrawlDeps): CrawlStore => {
       const ids = [...library.view().backends.keys()]
       await Promise.allSettled(ids.map(id => refreshOne(id, false, false)))
     },
-    dropPath,
+    change,
     forgetBackend,
     open,
     download: async (backendId, path) => {
       const { size, read } = await open(backendId, path)
       return (deps.save ?? download)(path.split('/').at(-1) ?? 'file', { size, read: signal => read(0, size, signal) })
-    },
-    adopt: (sourceBackendId, path, modified, targetBackendId) => {
-      const normalized = normalizeCrawlPath(path)
-      if (!normalized) return Promise.reject(new Error('This file is gone.'))
-      if (sourceBackendId === targetBackendId) return Promise.reject(new Error('Choose another storage.'))
-
-      return serializeAdopt(`${sourceBackendId}\0${normalized}`, async () => {
-        const view = library.view()
-        const sourceEntry = view.backends.get(sourceBackendId)
-        if (!sourceEntry) throw new Error('That storage is gone.')
-        if (targetBackendId !== FKN_BACKEND && !view.backends.has(targetBackendId)) throw new Error('That storage is gone.')
-
-        const sourceLocator = crawlLocatorOf(sourceEntry, normalized)
-        const existingNode = adoptedNodeOf(view, sourceBackendId, normalized)
-        if (existingNode) {
-          const existing = view.contents.get(existingNode.contentId)
-          if (existing && !existing.replicas.some(replica => replica.backendId === targetBackendId)) {
-            await replicate(parts, existing, targetBackendId, deps.health, { clearOmit: true })
-            if (targetBackendId === FKN_BACKEND) deps.refreshQuota?.()
-          }
-          return existingNode.id
-        }
-
-        const stores = backends()
-        const sourceBackend = stores.get(sourceBackendId)
-        if (!sourceBackend?.crawl) throw new Error('This storage is not available here.')
-        const targetBackend = stores.get(targetBackendId)
-        if (!targetBackend) throw new Error('This storage is not available here.')
-
-        const source = await sourceBackend.crawl.open(normalized)
-        const latestView = library.view()
-        const segments = normalized.split('/')
-        const rawFileName = segments.pop() ?? 'file'
-        const fileName = validName(rawFileName) ?? safeName(rawFileName)
-        const dirNames = segments.map(segment => validName(segment) ?? safeName(segment))
-        const now = deps.now()
-        const { parentId, drafts: folderDrafts } = buildFolderChain(latestView, dirNames, now, makeId)
-
-        const fileId = makeId()
-        const contentId = makeId()
-        const tag = tagFor(parts, `${sourceBackendId}\0${normalized}\0${source.size}\0${modified}`, targetBackendId)
-        const place = placeFor(library.view(), targetBackendId, { path: [...dirNames, fileName].join('/'), tag })
-        const stored = await targetBackend.put({ size: source.size, stream: source.read(0, source.size) }, { place })
-        const { backendId: storedBackendId, ...targetReplica } = stored.replica
-        const omitDrafts: Draft[] = targetsOf(library.view())
-          .filter(target => target !== sourceBackendId && target !== targetBackendId)
-          .map(target => ({ e: 'content', id: contentId, g: 'omit', k: target, v: true }))
-
-        // When this fails the copy stays: a commit that was cut off may be stored all the same.
-        await library.commit([
-          ...folderDrafts,
-          { e: 'content', id: contentId, g: 'blob', v: { size: source.size, mime: 'application/octet-stream', key: stored.key } },
-          { e: 'content', id: contentId, g: 'replica', k: sourceBackendId, v: { locator: sourceLocator, encrypted: false, storedSize: source.size } },
-          { e: 'content', id: contentId, g: 'replica', k: storedBackendId, v: targetReplica },
-          ...omitDrafts,
-          { e: 'file', id: fileId, g: 'born', v: now },
-          { e: 'file', id: fileId, g: 'name', v: fileName },
-          { e: 'file', id: fileId, g: 'parent', v: parentId },
-          { e: 'file', id: fileId, g: 'body', v: { contentId, modifiedAt: Number.isSafeInteger(modified) ? modified : now } },
-        ])
-
-        dropPath(sourceBackendId, sourceLocator)
-        if (targetBackendId === FKN_BACKEND) deps.refreshQuota?.()
-        return fileId
-      })
     },
     close: () => {
       closed = true

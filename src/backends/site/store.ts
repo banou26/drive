@@ -43,6 +43,8 @@ export const createSiteStore = (session: Pick<SiteSession, 'call' | 'read' | 'up
     remove: path => guard(session.call('remove', [path])).then(() => {}),
     removeFile: (path, size, forGood) => guard(session.call('removeFile', [path, size, forGood])).then(() => {}),
     copy: (from, to, { createOnly = false } = {}) => guard(session.call('copy', [from, to, createOnly])).then(() => {}),
+    move: (from, to, size) => guard(session.call('move', [from, to, size])).then(() => {}),
+    moveFolder: (from, to) => guard(session.call('moveFolder', [from, to])).then(() => {}),
     list: prefix => guard(session.call('list', [prefix])),
   }
   return { ...store, test: () => probe(store) }

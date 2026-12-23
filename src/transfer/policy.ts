@@ -2,9 +2,10 @@ import type { Backend, Place } from '../backends/port'
 import type { Draft } from '../domain/ops'
 import type { Content, FileNode, Id, LibraryView, Replica } from '../domain/types'
 
-import { folded, placePath, taggedPath, tagOf } from '../backends/place'
+import { placePath, taggedPath, tagOf } from '../backends/place'
+import { folded } from '../domain/name'
 import { isPack, packsInUse, packsOf } from '../domain/photos'
-import { exposure, originalOf } from '../domain/share-manifest'
+import { exposure, firstOf, originalOf } from '../domain/share-manifest'
 import { isTrashed, pathOf } from '../domain/tree'
 import { FKN_BACKEND, isFile } from '../domain/types'
 
@@ -103,28 +104,51 @@ export const missingCopies = (view: LibraryView): MissingCopy[] => {
 }
 
 // An `omit` for no storage at all says something of the content itself. `leaving`: every copy of it is to be removed,
-// wherever it is. `passing`: an app saved it, and its FKN copy is there only until the storages of the settings have one.
+// wherever it is. `passing-<storage>`: the copy there stays only until the storages of the settings have one, since an app
+// saved the file on FKN or a person moved it into Drive from there. `here-<tag>`: the file is from the folder that one browser
+// has for a storage, while another browser can have another folder for it.
 const LEAVING = 'leaving'
-const PASSING = 'passing'
+const passingOn = (backendId: string) => `passing-${backendId}`
+const hereIn = (backendId: string, seed = '') => `here-${tagOf(`${seed} ${backendId}`)}`
 
-export const isPassing = (content: Content): boolean => content.omitted?.includes(PASSING) ?? false
+export const isPassing = (content: Content, backendId: string): boolean => content.omitted?.includes(passingOn(backendId)) ?? false
 
-export const pass = (contentId: Id, v: boolean): Draft => ({ e: 'content', id: contentId, g: 'omit', k: PASSING, v })
+export const pass = (contentId: Id, backendId: string, v: boolean): Draft => ({ e: 'content', id: contentId, g: 'omit', k: passingOn(backendId), v })
 
-/** Whether the FKN copy of a content has done its part: every storage of the settings has one, and no link opens it. */
-export const isPassed = (view: LibraryView, content: Content): boolean => {
-  if (!isPassing(content) || exposure(view).has(content.id)) return false
+/** Whether the content is a file of the folder that this browser, told by its `seed`, has for `backendId`. */
+export const isHere = (content: Content, backendId: string, seed?: string): boolean => content.omitted?.includes(hereIn(backendId, seed)) ?? false
+
+export const liesHere = (contentId: Id, backendId: string, seed?: string): Draft => ({ e: 'content', id: contentId, g: 'omit', k: hereIn(backendId, seed), v: true })
+
+/** Whether the copy on `backendId` has done its part: every storage of the settings has one, and no link opens it. */
+export const isPassed = (view: LibraryView, content: Content, backendId: string): boolean => {
+  if (!isPassing(content, backendId) || (backendId === FKN_BACKEND && exposure(view).has(content.id))) return false
   const targets = targetsOf(view)
   const wanted = targets.filter(target => !content.omitted?.includes(target))
   const held = new Set(content.replicas.map(replica => replica.backendId))
-  return held.has(FKN_BACKEND) && !targets.includes(FKN_BACKEND) && wanted.length > 0 && wanted.every(target => held.has(target))
+  return held.has(backendId) && !targets.includes(backendId) && wanted.length > 0 && wanted.every(target => held.has(target))
 }
 
-export const passedContents = (view: LibraryView): Content[] => liveContents(view).filter(content => isPassed(view, content))
+/** The contents that have such a copy, by its storage. */
+export const passedContents = (view: LibraryView): Map<string, Id[]> => {
+  const passed = new Map<string, Id[]>()
+  for (const content of liveContents(view)) {
+    for (const { backendId } of content.replicas) {
+      if (!isPassed(view, content, backendId)) continue
+      const ids = passed.get(backendId) ?? []
+      ids.push(content.id)
+      passed.set(backendId, ids)
+    }
+  }
+  return passed
+}
 
 export const isLeaving = (content: Content): boolean => content.omitted?.includes(LEAVING) ?? false
 
 export const leave = (contentId: Id): Draft => ({ e: 'content', id: contentId, g: 'omit', k: LEAVING, v: true })
+
+/** What is said of a content that goes on for the next one of its file: not what is under way with a copy of this one. */
+export const lastingMarks = ({ omitted = [] }: Content): string[] => omitted.filter(key => key !== LEAVING && !key.startsWith('gone-'))
 
 type Spot = Pick<Replica, 'backendId' | 'locator'>
 
@@ -189,15 +213,13 @@ export const leavingContents = (view: LibraryView): ReadonlySet<Id> => {
   const cached = leavings.get(view)
   if (cached) return cached
   const files = referencedContents(view)
+  const firsts = new Set([...files].map(firstOf))
   const packs = packsInUse(view)
   const links = exposure(view)
   const held = heldCopies(view)
-  const isLeft = (content: Content) => {
-    const original = originalOf(content.id)
-    return original === null
-      ? isLeaving(content) && !files.has(content.id) && !packs.has(content.id) && !held.has(content.key)
-      : !files.has(original) || !links.has(content.id)
-  }
+  const isLeft = (content: Content) => (originalOf(content.id) === null
+    ? isLeaving(content) && !files.has(content.id) && !packs.has(content.id) && !held.has(content.key)
+    : !firsts.has(firstOf(content.id)) || !links.has(content.id))
   const left = new Set([...view.contents.values()].filter(isLeft).map(({ id }) => id))
   leavings.set(view, left)
   return left
@@ -238,11 +260,18 @@ export const placeFor = (view: LibraryView, backendId: string, { path, tag }: Pl
   return { path, taken: isNamed(view, { backendId, locator: plain }), ...(isTagFree ? { tag } : {}) }
 }
 
-export const misplacedCopies = (view: LibraryView, backends: ReadonlyMap<string, Backend>): MisplacedCopy[] =>
-  liveContents(view).flatMap(content => {
+/** The copies that lie where their file was before it moved, and files that moved into Drive on a storage of the settings itself. */
+export const misplacedCopies = (view: LibraryView, backends: ReadonlyMap<string, Backend>): MisplacedCopy[] => {
+  const targets = targetsOf(view)
+  return liveContents(view).flatMap(content => {
     const place = placeOf(view, content.id)
     if (!place) return []
-    return content.replicas
-      .filter(replica => backends.get(replica.backendId)?.inPlace?.(replica, place) === false)
-      .map(replica => ({ content, replica, place }))
+    const isMisplaced = (replica: Replica) => {
+      const backend = backends.get(replica.backendId)
+      // An encrypted copy is one that Drive made, and moving it would encrypt it once more.
+      if (isPassing(content, replica.backendId) && !replica.encrypted) return backend?.move !== undefined && targets.includes(replica.backendId)
+      return backend?.inPlace?.(replica, place) === false
+    }
+    return content.replicas.filter(isMisplaced).map(replica => ({ content, replica, place }))
   })
+}

@@ -3,9 +3,11 @@ import type { Readable } from '../../src/crypto/dkc1'
 
 import { describe, expect, test } from 'vite-plus/test'
 
+import { keyBytes } from '../../src/crypto/bytes'
 import {
   cipherSize,
   decrypt,
+  derivedKey,
   encrypt,
   encryptBytes,
   HEADER_SIZE,
@@ -75,6 +77,13 @@ describe('DKC1', () => {
       expect(new DataView(sealed.buffer).getUint32(8, false)).toBe(1024)
       expect(await decodeBySpec(sealed, key)).toEqual(plain)
     }
+  })
+
+  test('a derived key is the SHA-256 of the key and the name, so every device makes the same one', async () => {
+    const key = newKey()
+    const derived = derivedKey(key, 'c1_v_f0123456')
+    expect(keyBytes(derived)).toEqual(new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(`${key} c1_v_f0123456`))))
+    expect(await decodeBySpec(await encryptBytes(pattern(10), derived), derived)).toEqual(pattern(10))
   })
 
   test('the default chunk is 1 MiB', async () => {

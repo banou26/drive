@@ -16,6 +16,7 @@ import type { Actions } from './actions'
 import type { Albums } from './albums'
 import type { AppCommands } from './apps'
 import type { CrawlStore } from './crawl'
+import type { ListedCommands } from './listed'
 import type { ProviderCommands } from './providers'
 import type { StorageCommands } from './storage'
 
@@ -39,6 +40,7 @@ import { createActions } from './actions'
 import { createAlbums } from './albums'
 import { createApps } from './apps'
 import { createCrawl } from './crawl'
+import { createListed } from './listed'
 import { createProviders } from './providers'
 import { createStorage } from './storage'
 
@@ -55,6 +57,8 @@ export type Session = {
   storage: StorageCommands
   providers: ProviderCommands
   crawl: CrawlStore
+  /** What a person does with the files that Drive only lists. */
+  listed: ListedCommands
   quota: QuotaStore
   actions: Actions
   albums: Albums
@@ -238,9 +242,10 @@ export const createSession = (options: SessionOptions): Session => {
     changed: reconciler.kick,
     onRemoved: id => crawl.forgetBackend(id),
   })
-  const crawl = createCrawl({ ...parts, files: platform.files, status: storage.status, now, refreshQuota: refresh })
+  const crawl = createCrawl({ ...parts, files: platform.files, status: storage.status, now })
   crawlRef = crawl
-  const providers = createProviders({ ...parts, refreshQuota: refresh, onRemoved: crawl.dropPath, adopt: crawl.adopt })
+  const providers = createProviders({ ...parts, refreshQuota: refresh })
+  const listed = createListed({ ...parts, now, crawl, track: providers.track })
   const actions = createActions(library, { now })
   const albums = createAlbums(library, { now })
   const apps = createApps(library, { now })
@@ -289,6 +294,7 @@ export const createSession = (options: SessionOptions): Session => {
     storage,
     providers,
     crawl,
+    listed,
     quota,
     actions,
     albums,

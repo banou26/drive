@@ -6,6 +6,7 @@ import type { Data } from './http'
 import { rawError } from '../raw'
 import { createRelayRead } from '../relay-read'
 import { brief, collect, drain, emptyStream, failure, lazyStream, partsOf, rangeOf, send } from './http'
+import { moveByCopy } from './move'
 import { probe } from './probe'
 import { EMPTY_SHA256, encodeKey, presignGet, sha256Hex, signRequest } from './sigv4'
 import { escapeXml, xmlAll, xmlText } from './xml'
@@ -151,7 +152,7 @@ export const createS3Store = (config: S3Config & { encrypted: boolean }, options
     }
   }
 
-  const store: Omit<RawStore, 'test'> = {
+  const store: Omit<RawStore, 'move' | 'test'> = {
     put: async (path, data, putOptions = {}) => {
       const { createOnly, signal, onProgress } = putOptions
       if (createOnly && (await taken(path))) throw rawError('exists', `${path} already exists`)
@@ -223,5 +224,5 @@ export const createS3Store = (config: S3Config & { encrypted: boolean }, options
       return entries
     },
   }
-  return { ...store, test: () => probe(store) }
+  return { ...store, move: moveByCopy(store), test: () => probe(store) }
 }

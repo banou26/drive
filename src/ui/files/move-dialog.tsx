@@ -1,20 +1,20 @@
 import type { KeyboardEvent } from 'react'
 import type { Id } from '../../domain/types'
+import type { Row } from './listing'
 import type { TreeRow } from './move-tree'
 
 import { css } from '@emotion/react'
 import { ChevronDown, ChevronRight, Folder, FolderPlus } from 'lucide-react'
 import { useLayoutEffect, useMemo, useState } from 'react'
 
-import { parentOf } from '../../domain/tree'
-import { useLibrary } from '../context'
+import { useCrawl, useLibrary } from '../context'
 import Button from '../shared/button'
 import Dialog, { dialogActions, dialogError } from '../shared/dialog'
 import { applied, messageOf } from '../shared/message'
 import { useVirtual } from '../shared/use-virtual'
+import { foldersBeside, parentOfRow, placeOf } from './listed'
 import { pathTo, treeRows } from './move-tree'
 import NewFolderDialog from './new-folder-dialog'
-import { useMove } from './use-move'
 
 const OPTION_HEIGHT = 40
 
@@ -114,15 +114,20 @@ const optionStyle = css`
   }
 `
 
-const optionId = (row: TreeRow) => `move-${row.id ?? 'root'}`
+const optionId = (index: number) => `move-${index}`
 
-const MoveDialog = ({ ids, onClose }: { ids: readonly Id[], onClose: () => void }) => {
-  const moveItems = useMove()
+type Props = { items: readonly Row[], onMove: (target: Id | null) => Promise<unknown>, onClose: () => void }
+
+const MoveDialog = ({ items, onMove, onClose }: Props) => {
   const { view } = useLibrary()
-  const parents = new Set(ids.map(id => parentOf(view, id)))
+  const crawl = useCrawl()
+  const parents = new Set(items.map(item => parentOfRow(view, item)))
   const here = parents.size === 1 ? [...parents][0] : undefined
   const [expanded, setExpanded] = useState(() => pathTo(view, here))
-  const rows = useMemo(() => treeRows(view, ids, expanded), [view, ids, expanded])
+  const rows = useMemo(
+    () => treeRows(view, items.map(item => item.node.id), expanded, foldersBeside(view, crawl, items)),
+    [view, crawl, items, expanded],
+  )
   const [target, setTarget] = useState<Id | null | undefined>(undefined)
   const [cursorId, setCursor] = useState<Id | null | undefined>(undefined)
   const [error, setError] = useState<string | null>(null)
@@ -170,7 +175,7 @@ const MoveDialog = ({ ids, onClose }: { ids: readonly Id[], onClose: () => void 
   const move = async () => {
     if (target === undefined) return
     try {
-      await applied(moveItems(ids, target))
+      await applied(onMove(target))
       onClose()
     } catch (failure) {
       setError(messageOf(failure))
@@ -180,6 +185,7 @@ const MoveDialog = ({ ids, onClose }: { ids: readonly Id[], onClose: () => void 
   const current = rows[cursor]
   const [creating, setCreating] = useState(false)
   const parent = target === undefined ? here ?? null : target
+  const isOnStorage = placeOf(view, parent).id === undefined
   const created = (id: Id) => {
     setExpanded(pathTo(view, parent))
     setTarget(id)
@@ -194,7 +200,7 @@ const MoveDialog = ({ ids, onClose }: { ids: readonly Id[], onClose: () => void 
           role="radiogroup"
           aria-label="Folder"
           tabIndex={0}
-          aria-activedescendant={current && cursor >= start && cursor < end ? optionId(current) : undefined}
+          aria-activedescendant={current && cursor >= start && cursor < end ? optionId(cursor) : undefined}
           style={{ height: rows.length * OPTION_HEIGHT }}
           onKeyDown={onKeyDown}
         >
@@ -216,7 +222,7 @@ const MoveDialog = ({ ids, onClose }: { ids: readonly Id[], onClose: () => void 
                   </button>
                 ) : <span css={{ width: 24, flex: 'none' }} />}
                 <div
-                  id={optionId(row)}
+                  id={optionId(index)}
                   role="radio"
                   aria-checked={row.id === target}
                   aria-disabled={row.id === here}
@@ -239,6 +245,7 @@ const MoveDialog = ({ ids, onClose }: { ids: readonly Id[], onClose: () => void 
           aria-label="New folder"
           title={`New folder in ${parent ? view.nodes.get(parent)?.name : 'Files'}`}
           css={createStyle}
+          disabled={isOnStorage}
           onClick={() => setCreating(true)}
         >
           <FolderPlus size={19} aria-hidden />

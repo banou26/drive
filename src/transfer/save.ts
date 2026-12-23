@@ -165,7 +165,7 @@ export const saveFile = async (
     ...after.drafts,
     { e: 'content', id: contentId, g: 'blob', v: blob },
     { e: 'content', id: contentId, g: 'replica', k: backendId, v: replica },
-    ...(targetsOf(library.view()).includes(FKN_BACKEND) ? [] : [pass(contentId, true)]),
+    ...(targetsOf(library.view()).includes(FKN_BACKEND) ? [] : [pass(contentId, FKN_BACKEND, true)]),
     { e: 'file', id: nodeId, g: 'born', v: context.now },
     { e: 'file', id: nodeId, g: 'name', v: after.name },
     { e: 'file', id: nodeId, g: 'parent', v: after.parent },

@@ -62,19 +62,23 @@ describe('passedContents', () => {
       contents: [{ ...content('c1', ...replicas.map(id => replica(id))), omitted }],
       ...parts,
     })
-    return passedContents(view).map(({ id }) => id)
+    return [...passedContents(view)].flatMap(([id, contents]) => contents.map(each => `${each}:${id}`))
   }
 
   test.for<[string, string[], string[]]>([
-    ['the FKN copy goes once every storage has one', passed(['fkn', 'b1', 'b2'], ['passing']), ['c1']],
-    ['it stays while one of them has none', passed(['fkn', 'b1'], ['passing']), []],
-    ['a storage the file is kept off does not count', passed(['fkn', 'b1'], ['b2', 'passing']), ['c1']],
+    ['the FKN copy goes once every storage has one', passed(['fkn', 'b1', 'b2'], ['passing-fkn']), ['c1:fkn']],
+    ['it stays while one of them has none', passed(['fkn', 'b1'], ['passing-fkn']), []],
+    ['a storage the file is kept off does not count', passed(['fkn', 'b1'], ['b2', 'passing-fkn']), ['c1:fkn']],
     ['one that no app saved stays, also when it is switched off there', passed(['fkn', 'b1', 'b2'], ['fkn']), []],
-    ['it stays while a link opens it', passed(['fkn', 'b1', 'b2'], ['passing'], {}, 5), []],
-    ['it stays once the settings want one on FKN', passed(['fkn', 'b1', 'b2'], ['passing'], { storage: { primary: 'b1', fknMirror: true } }), []],
-    ['nothing goes when there is none any more', passed(['b1', 'b2'], ['passing']), []],
-    ['nothing goes when the file is kept off every other storage', passed(['fkn', 'b1'], ['b1', 'b2', 'passing']), []],
-    ['a file in the trash is left as it is', passed(['fkn', 'b1', 'b2'], ['passing'], { nodes: [file('f1', 'a.txt', 'c1', null, 5)] }), []],
+    ['it stays while a link opens it', passed(['fkn', 'b1', 'b2'], ['passing-fkn'], {}, 5), []],
+    ['it stays once the settings want one on FKN', passed(['fkn', 'b1', 'b2'], ['passing-fkn'], { storage: { primary: 'b1', fknMirror: true } }), []],
+    ['nothing goes when there is none any more', passed(['b1', 'b2'], ['passing-fkn']), []],
+    ['nothing goes when the file is kept off every other storage', passed(['fkn', 'b1'], ['b1', 'b2', 'passing-fkn']), []],
+    ['a file in the trash is left as it is', passed(['fkn', 'b1', 'b2'], ['passing-fkn'], { nodes: [file('f1', 'a.txt', 'c1', null, 5)] }), []],
+    ['the copy that a person moved the file into Drive from goes too', passed(['b3', 'b1', 'b2'], ['passing-b3']), ['c1:b3']],
+    ['that one stays while a storage has none', passed(['b3', 'b1'], ['passing-b3']), []],
+    ['a link does not keep it', passed(['fkn', 'b3', 'b1', 'b2'], ['passing-b3'], {}, 5), ['c1:b3']],
+    ['it stays once the settings want one there', passed(['b1', 'b2'], ['passing-b2']), []],
   ])('%s', ([, found, wanted]) => {
     expect(found).toEqual(wanted)
   })
@@ -176,8 +180,9 @@ describe('misplacedCopies', () => {
     ['a copy at an old path is misplaced', replica('r', 'a.txt', false), ['c1:r:Docs/a.txt']],
     ['an encrypted copy has no place', replica('e', 'objects/x'), []],
     ['an FKN copy has no place', replica('fkn'), []],
-  ] as const)('%s', ([, copy, misplaced]) => {
-    const view = viewOf({ nodes, backends: [readable, entry('e')], contents: [content('c1', copy), content('c3', replica('r', 'old.txt', false))] })
+    ['a copy that a person moved the file into Drive from stays where it is until it goes', replica('r', 'a.txt', false), [], ['passing-r']],
+  ] as const)('%s', ([, copy, misplaced, omitted = []]) => {
+    const view = viewOf({ nodes, backends: [readable, entry('e')], contents: [{ ...content('c1', copy), omitted }, content('c3', replica('r', 'old.txt', false))] })
     expect(misplacedCopies(view, backends).map(each => `${each.content.id}:${each.replica.backendId}:${each.place.path}`)).toEqual(misplaced)
   })
 })

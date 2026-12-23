@@ -112,6 +112,13 @@ export const createMemoryService = () => {
     }
     if (parts[0] === 'files') {
       const item = items.get(parts[1] ?? '')
+      if (item && method === 'PATCH') {
+        const { parent, name } = await request.json() as { parent: string, name: string }
+        if (!items.get(parent)?.folder) return status(404)
+        if (childrenOf(parent).some(each => each.name === name)) return status(409)
+        Object.assign(item, { parent, name })
+        return json({ id: item.id })
+      }
       if (!item || item.folder) return status(404)
       if (parts[2] === 'copy' && method === 'POST') {
         const { parent, name } = await request.json() as { parent: string, name: string }

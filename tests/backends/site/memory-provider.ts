@@ -21,6 +21,7 @@ export const memoryAgent: SiteAgent = (port, options) => {
     const response = await fetch(`${API}${path}`, init)
     if (response.ok) return response
     if (response.status === 401) throw failure('signed-out', 'The service has no session.')
+    if (response.status === 409 && init.method === 'PATCH') throw failure('exists', 'The name is taken.')
     throw failure(response.status === 404 ? 'not-found' : 'unavailable', `The service answered ${response.status}.`)
   }
   const send = async (path: string, method: string, body: unknown) =>
@@ -58,15 +59,30 @@ export const memoryAgent: SiteAgent = (port, options) => {
     return parent
   }
 
-  const fileAt = async (path: string) => {
+  const itemAt = async (path: string) => {
     const segments = segmentsOf(path)
     const name = segments.pop() ?? ''
     const parent = await folderAt(segments, false)
-    const found = parent ? await child(parent, name) : null
+    return parent ? child(parent, name) : null
+  }
+
+  const fileAt = async (path: string) => {
+    const found = await itemAt(path)
     return found && !found.folder ? found : null
   }
 
-  const parentFor = (path: string) => folderAt([...base, ...split(path).slice(0, -1)], true)
+  const parentFor = (path: string) => folderAt(segmentsOf(path).slice(0, -1), true)
+
+  const moveTo = async (isIt: (item: Listed) => boolean, from: string, to: string) => {
+    const [item, there] = [await itemAt(from), await itemAt(to)]
+    if (item && isIt(item)) {
+      await send(`/files/${item.id}`, 'PATCH', { parent: await parentFor(to), name: split(to).at(-1) })
+      folders.clear()
+    } else if (!there || !isIt(there)) {
+      throw failure('not-found', `${from} is gone.`)
+    }
+    return null
+  }
 
   const walk = async (folder: string, prefix: string): Promise<{ path: string, size: number, modified: number }[]> => {
     const found = await Promise.all((await children(folder)).map(async item => {
@@ -98,6 +114,8 @@ export const memoryAgent: SiteAgent = (port, options) => {
       await send(`/files/${file.id}/copy`, 'POST', { parent: await parentFor(to), name: split(to).at(-1) })
       return null
     },
+    move: (from: string, to: string, size: number) => moveTo(item => !item.folder && item.size === size, from, to),
+    moveFolder: (from: string, to: string) => moveTo(item => item.folder, from, to),
     list: async (prefix: string) => {
       const folder = await folderAt(segmentsOf(prefix), false)
       const normalized = split(prefix.startsWith('/') ? prefix.slice(1) : prefix).join('/')

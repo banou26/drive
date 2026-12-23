@@ -18,7 +18,7 @@ export const isPageLost = (error: unknown) => (error as { lost?: unknown } | nul
 /**
  * What each operation takes and answers. `open` answers no value: it starts a ranged read that each `pull` advances.
  * `removeFile` removes the newest file of `size` bytes at `path`, for good or into the service's own trash, and does
- * nothing when there is none.
+ * nothing when there is none. `move` and `moveFolder` keep the promises of `RawStore`, also when they are asked twice.
  * `begin` answers the service's upload handle, which `write`, `commit`, `abort` and `offset` name. With `createOnly` the
  * path was free a moment ago: a service that keeps several files of one name leaves another one that came since. `offset`
  * answers how many bytes the service holds for an upload, and rejects `not-found` once it no longer knows it. `ping`
@@ -35,6 +35,8 @@ export type SiteOps = {
   remove: { args: [path: string], value: null }
   removeFile: { args: [path: string, size: number, forGood: boolean], value: null }
   copy: { args: [from: string, to: string, createOnly: boolean], value: null }
+  move: { args: [from: string, to: string, size: number], value: null }
+  moveFolder: { args: [from: string, to: string], value: null }
   list: { args: [prefix: string], value: RawEntry[] }
   open: { args: [path: string, start: number, end: number], value: never }
   begin: { args: [path: string, size: number, createOnly: boolean], value: string }

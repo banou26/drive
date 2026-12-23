@@ -31,7 +31,7 @@ const toolbarStyle = css`
 
 const icons = new Map([
   ['Download', Download], ['Share', Share2], ['Star', Star], ['Unstar', StarOff],
-  ['Move', FolderInput], ['Restore', RotateCcw], ['Move to trash', Trash2], ['Delete forever', Trash2],
+  ['Move', FolderInput], ['Restore', RotateCcw], ['Move to trash', Trash2], ['Delete forever', Trash2], ['Delete', Trash2],
 ])
 
 const countStyle = css`

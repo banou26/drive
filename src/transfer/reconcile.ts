@@ -14,8 +14,8 @@ import { FKN_BACKEND } from '../domain/types'
 import { pool } from '../library/sync'
 import { errorCode, platformError } from '../platform/port'
 import {
-  hasCopy, isGone, isNamed, isPassed, isTaken, leaveCopy, leavingContents, leavingCopies, liveContents, markGone, misplacedCopies, missingCopies,
-  passedContents, placeFor, placeOf, targetsOf, withHeld,
+  hasCopy, isGone, isNamed, isPassed, isPassing, isTaken, leaveCopy, leavingContents, leavingCopies, liveContents, markGone, misplacedCopies, missingCopies,
+  pass, passedContents, placeFor, placeOf, targetsOf, withHeld,
 } from './policy'
 import { withdraw } from './purge'
 
@@ -155,7 +155,11 @@ export const relocate = async (parts: Parts, { content, replica, place }: Mispla
   const latest = library.view().contents.get(content.id)?.replicas.find(each => each.backendId === replica.backendId)
   if (latest?.locator === replica.locator) {
     const { backendId, ...v } = moved
-    return announce(parts, backend, content, moved, [{ e: 'content', id: content.id, g: 'replica', k: backendId, v }, ...leaveCopy(content, replica)])
+    return announce(parts, backend, content, moved, [
+      { e: 'content', id: content.id, g: 'replica', k: backendId, v },
+      ...leaveCopy(content, replica),
+      ...(isPassing(content, backendId) ? [pass(content.id, backendId, false)] : []),
+    ])
   }
   await drop(library, backend, content, moved)
   return null
@@ -363,12 +367,26 @@ export const createReconciler = (options: {
     }
   }
 
+  /** Those of `ids` whose other copies are really there. The one on `backendId` can be a person's own file, and the last one there is. */
+  const arrivedOf = async (backendId: string, ids: readonly Id[]): Promise<Id[]> => {
+    const arrived: Id[] = []
+    await pool(ids, REMOVERS, async id => {
+      const { replicas = [] } = library.view().contents.get(id) ?? {}
+      const looks = replicas.filter(replica => replica.backendId !== backendId)
+        .map(async replica => parts.backends().get(replica.backendId)?.isThere?.(replica))
+      if (!(await Promise.all(looks).catch(() => [false])).includes(false)) arrived.push(id)
+    })
+    return arrived
+  }
+
   const work = async () => {
     try {
       while (ready()) {
         const before = library.view()
-        const passed = passedContents(before).slice(0, REMOVALS)
-        if (passed.length > 0) await withdraw(parts, FKN_BACKEND, passed.map(({ id }) => id), { isDone: isPassed })
+        for (const [backendId, ids] of passedContents(before)) {
+          const arrived = await arrivedOf(backendId, ids.slice(0, REMOVALS))
+          if (arrived.length > 0) await withdraw(parts, backendId, arrived, { isDone: (view, content) => isPassed(view, content, backendId) })
+        }
         // The removals go on beside the copies: neither a long run of these nor a storage that never answers holds up the other.
         const beside: Promise<unknown>[] = []
         const remove = () => void beside.push(...removals().map(attempt))

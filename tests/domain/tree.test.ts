@@ -3,7 +3,7 @@ import type { FileNode, FolderNode, Node } from '../../src/domain/types'
 
 import { describe, expect, test } from 'vite-plus/test'
 
-import { childrenOf, expiredTrash, isTrashed, parentOf, pathOf, subtreeOf, trashRoots } from '../../src/domain/tree'
+import { childrenOf, expiredTrash, folderAt, isTrashed, parentOf, pathOf, subtreeOf, trashRoots } from '../../src/domain/tree'
 import { TRASH_RETENTION_MS } from '../../src/domain/types'
 import { emptyView } from '../../src/domain/view'
 
@@ -69,6 +69,12 @@ describe('selectors', () => {
     const files = Array.from({ length: 200_000 }, (_, index) => file(`f${index}`, 'photos'))
     expect(subtreeOf(viewOf([folder('photos', null), ...files]), ['photos'])).toHaveLength(200_001)
   })
+})
+
+test('folderAt finds a live folder by the names on the way to it', () => {
+  const view = viewOf([folder('a', null), folder('b', 'a'), folder('gone', 'a', 5), file('f', 'a'), folder('c', 'b')])
+  expect(['', 'a', 'a/b', 'a/b/c', 'b', 'a/gone', 'a/f', 'a/b/x'].map(path => folderAt(view, path)))
+    .toEqual([null, 'a', 'b', 'c', undefined, undefined, undefined, undefined])
 })
 
 describe('trash', () => {

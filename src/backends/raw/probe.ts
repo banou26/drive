@@ -10,7 +10,7 @@ const reasonOf = (error: unknown): Exclude<TestResult, { ok: true }>['reason'] =
 }
 
 /** `RawStore.test` for any store: writes, reads back and removes `.drive-probe-<random>`. */
-export const probe = async (store: Omit<RawStore, 'test'>): Promise<TestResult> => {
+export const probe = async (store: Pick<RawStore, 'put' | 'read' | 'remove' | 'list'>): Promise<TestResult> => {
   const bytes = crypto.getRandomValues(new Uint8Array(16))
   const path = `.drive-probe-${Array.from(bytes.subarray(0, 8), byte => byte.toString(16).padStart(2, '0')).join('')}`
   try {

@@ -1,7 +1,20 @@
 // A file keeps the name it was uploaded with, so a link has to be able to carry any name without refusing the folder.
 import { describe, expect, test } from 'vite-plus/test'
 
-import { safeName, validName } from '../../src/domain/name'
+import { copyName, safeName, validName } from '../../src/domain/name'
+
+test.for([
+  ['a.txt', [], 'a (copy).txt'],
+  ['a.txt', ['a (copy).txt', 'a (copy 2).txt'], 'a (copy 3).txt'],
+  ['a (copy).txt', [], 'a (copy) (copy).txt'],
+  ['README', [], 'README (copy)'],
+  ['.env', [], '.env (copy)'],
+  ['a.tar.gz', [], 'a.tar (copy).gz'],
+  [`${'x'.repeat(250)}.txt`, [], `${'x'.repeat(200)} (copy).txt`],
+] as const)('a copy of %s beside %s', ([name, taken, expected]) => {
+  const copy = copyName(name, each => (taken as readonly string[]).includes(each))
+  expect([copy, validName(copy)]).toEqual([expected, expected])
+})
 
 describe('safeName', () => {
   test.for([

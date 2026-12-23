@@ -25,8 +25,9 @@ afterEach(() => {
   for (const close of closers.splice(0)) close()
 })
 
+/** Each name has a store of its own, so an address of its own too. */
 export const dav = (name: string, encrypted: boolean, mirror = false): BackendConfig =>
-  ({ kind: 'webdav', name, url: 'https://dav.example.test/files/', auth: null, encrypted, mirror })
+  ({ kind: 'webdav', name, url: `https://dav.example.test/${name}/`, auth: null, encrypted, mirror })
 
 /** A fake account on a clock that moves only when advanced, whose added backends are in-memory stores every device shares. */
 export const storageWorld = () => {

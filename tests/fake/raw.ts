@@ -1,6 +1,7 @@
 import type { RawStore } from '../../src/backends/raw'
 
 import { rawError } from '../../src/backends/raw'
+import { moveByCopy } from '../../src/backends/raw/move'
 import { probe } from '../../src/backends/raw/probe'
 
 const CHUNK = 65_536
@@ -12,7 +13,7 @@ export const createMemoryStore = () => {
   const check = () => {
     if (state.fail) throw rawError(state.fail, `memory store: ${state.fail}`)
   }
-  const store: Omit<RawStore, 'test'> = {
+  const store: Omit<RawStore, 'move' | 'test'> = {
     put: async (path, data, options = {}) => {
       check()
       if (options.createOnly && objects.has(path)) throw rawError('exists', `${path} exists`)
@@ -59,5 +60,5 @@ export const createMemoryStore = () => {
         .map(([path, object]) => ({ path, size: object.bytes.byteLength, modified: object.modified }))
     },
   }
-  return { store: { ...store, test: () => probe(store) } as RawStore, objects, state }
+  return { store: { ...store, move: moveByCopy(store), test: () => probe(store) } as RawStore, objects, state }
 }

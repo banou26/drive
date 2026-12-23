@@ -2,6 +2,8 @@ const UNITS = ['B', 'KB', 'MB', 'GB', 'TB', 'PB']
 
 export const itemsText = (count: number): string => `${count} ${count === 1 ? 'item' : 'items'}`
 
+export const forGood = (count: number): string => `${itemsText(count)} will be deleted for good.`
+
 const round = (value: number) => Number(value.toFixed(value < 10 ? 1 : 0))
 
 /** A byte count in decimal units, as the platform counts its quota: one decimal under 10, none above. */

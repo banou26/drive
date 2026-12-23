@@ -72,6 +72,17 @@ export const pathOf = (view: LibraryView, id: Id): Node[] => {
   return path.reverse()
 }
 
+/** The folder at `path`, a live one, `null` for the root and `undefined` where there is none. */
+export const folderAt = (view: LibraryView, path: string): Id | null | undefined => {
+  let at: Id | null = null
+  for (const name of path === '' ? [] : path.split('/')) {
+    const folder: Node | undefined = childrenOf(view, at).find(node => !isFile(node) && node.name === name && node.trashedAt === null)
+    if (!folder) return undefined
+    at = folder.id
+  }
+  return at
+}
+
 export const isTrashed = (view: LibraryView, id: Id | null): boolean =>
   id !== null && pathOf(view, id).some(node => node.trashedAt !== null)
 

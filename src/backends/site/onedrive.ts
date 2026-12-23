@@ -415,6 +415,18 @@ export const onedriveAgent: SiteAgent = (port, options) => {
     throw unavailable('OneDrive took too long to copy.')
   }
 
+  const moveTo = async (api: string, id: string, from: string, to: string) => {
+    const segments = segmentsOf(to)
+    const name = segments.pop() ?? ''
+    const isRenamed = segments.join('/') === segmentsOf(from).slice(0, -1).join('/')
+    await accepted(await send(`${api}/drive/items/${encodeURIComponent(id)}`, {
+      method: 'PATCH',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ name, ...(isRenamed ? {} : { parentReference: { id: await ensureFolder(api, segments) } }), '@name.conflictBehavior': 'fail' }),
+    }), to)
+    return null
+  }
+
   const ops: Record<string, (...args: never[]) => Promise<unknown>> = {
     whoami: async () => (await probe()).id,
     size: async (path: string) => {
@@ -482,6 +494,21 @@ export const onedriveAgent: SiteAgent = (port, options) => {
         throw error
       }
       return null
+    },
+    move: async (from: string, to: string, size: number) => {
+      const api = await baseOf()
+      const isIt = (item: Item | null) => Boolean(item?.file) && item?.size === size
+      const item = await metaOf(api, from)
+      if (item && isIt(item)) return moveTo(api, item.id, from, to)
+      if (isIt(await metaOf(api, to))) return null
+      throw failure('not-found', `${from} is not in OneDrive.`)
+    },
+    moveFolder: async (from: string, to: string) => {
+      const api = await baseOf()
+      const item = await metaOf(api, from)
+      if (item?.folder) return moveTo(api, item.id, from, to)
+      if ((await metaOf(api, to))?.folder) return null
+      throw failure('not-found', `${from} is not in OneDrive.`)
     },
     list: async (prefix: string) => {
       const api = await baseOf()

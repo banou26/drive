@@ -9,7 +9,6 @@ import { readFileSync } from 'node:fs'
 
 import { afterEach, describe, expect, test, vi } from 'vite-plus/test'
 
-import { createCrawl } from '../../src/app/crawl'
 import { hashFile } from '../../src/crypto/sha256'
 import { parseShare } from '../../src/domain/share-codec'
 import { exposure, includesPlaces, isPhoto, linkedOf, originalOf } from '../../src/domain/share-manifest'
@@ -22,6 +21,7 @@ import { createMemoryJobStore } from '../../src/transfer/journal'
 import { purge } from '../../src/transfer/purge'
 import { mayHavePlace, shareFile, stopSharing } from '../../src/transfer/reshare'
 import { linkOf } from '../../src/ui/sharing/share-link'
+import { listedOn } from '../app/listed-rig'
 import { ACCOUNT, folder } from '../library/helpers'
 import { addPhoto } from './photo-rig'
 import { fknOf, manifestOf, openAnonymously, pairOf, shareParts, textAnonymously, tripTree } from './share-rig'
@@ -467,9 +467,7 @@ describe('a link to a file', () => {
     const nas = await d.storage.add(dav('Nas', false))
     const save = (text: string, modified: number) => w.storeOf(nas).objects.set('plan.txt', { bytes: new TextEncoder().encode(text), modified })
     save('The first plan.', 1)
-    const crawl = createCrawl({ ...d.parts, files: d.platform.files, status: d.storage.status, now: w.server.time })
-    const id = await crawl.adopt(nas, 'plan.txt', 1, FKN_BACKEND)
-    crawl.close()
+    const id = await listedOn(w, d).copyTo(nas, 'plan.txt', FKN_BACKEND)
     save('Another plan, and a longer one.', 2)
     let opens = 0
     d.wraps.set(FKN_BACKEND, backend => ({ ...backend, open: (...args) => (++opens === 1 ? Promise.reject(platformError('unavailable', 'Down')) : backend.open(...args)) }))

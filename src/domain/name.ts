@@ -12,6 +12,16 @@ export const validName = (name: string): string | null => {
   return Array.from(trimmed).some(isControl) ? null : trimmed
 }
 
+/** What a copy beside `name` is called: `name (copy).ext`, or with a number when that is taken. */
+export const copyName = (name: string, isTaken: (name: string) => boolean): string => {
+  const dot = name.lastIndexOf('.')
+  const [stem, extension] = dot > 0 ? [name.slice(0, dot), name.slice(dot)] : [name, '']
+  for (let count = 1; ; count++) {
+    const copy = `${safeName(stem, 200)} (copy${count > 1 ? ` ${count}` : ''})${extension}`
+    if (!isTaken(copy)) return copy
+  }
+}
+
 /**
  * A name a link can carry for a file whose own name is not a valid one (a file keeps whatever name it was uploaded
  * with): control characters and `/` become `_`, it is cut to `max` characters, never inside of one that takes two, half
@@ -25,3 +35,6 @@ export const safeName = (name: string, max = MAX_NAME): string => {
   }
   return cleaned.trim() || 'file'
 }
+
+/** A path as storage that ignores case takes it, like OneDrive and the disks of macOS and Windows. */
+export const folded = (path: string): string => path.normalize('NFC').toLowerCase()

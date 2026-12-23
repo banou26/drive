@@ -56,6 +56,12 @@ describe('select', () => {
     expect(chosen(select(grown, { type: 'move', by: -1, extend: true, ids }))).toEqual(['b', 'c'])
   })
 
+  test('a file that is only listed keeps its place in the selection under its new name', () => {
+    const state = run({ type: 'click', id: 'b' }, { type: 'toggle', id: 'd' }, { type: 'rename', from: 'd', to: 'z' })
+    expect([chosen(state), state.anchor, state.active]).toEqual([['b', 'z'], 'z', 'z'])
+    expect(run({ type: 'click', id: 'b' }, { type: 'rename', from: 'd', to: 'z' })).toEqual(run({ type: 'click', id: 'b' }))
+  })
+
   test('select all keeps the active row', () => {
     const state = run({ type: 'click', id: 'c' }, { type: 'all', ids })
     expect(chosen(state)).toEqual(ids)

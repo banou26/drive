@@ -11,7 +11,7 @@ import { siteError } from './protocol'
  * `locate` names the file and `unlock` asks Drive for an address its reader can use.
  */
 export const googleAgent: SiteAgent = (port, options) => {
-  type Item = { id: string, title: string, mimeType: string, fileSize?: string, createdDate: string }
+  type Item = { id: string, title: string, mimeType: string, fileSize?: string, createdDate: string, parents?: { id: string }[] }
   type Failure = { code: string, message: string }
   type Handle = { path: string, title: string, parent: string, total: number, createOnly: boolean, location: string | null }
 
@@ -20,7 +20,7 @@ export const googleAgent: SiteAgent = (port, options) => {
   const UPLOAD = 'https://clients6.google.com/upload/drive/v2internal/files?uploadType=resumable'
   const UC = 'https://drive.usercontent.google.com/uc'
   const FOLDER = 'application/vnd.google-apps.folder'
-  const FIELDS = 'items(id,title,mimeType,fileSize,createdDate),nextPageToken'
+  const FIELDS = 'items(id,title,mimeType,fileSize,createdDate,parents(id)),nextPageToken'
   const HASHES = [['SAPISID', 'SAPISIDHASH'], ['__Secure-1PAPISID', 'SAPISID1PHASH'], ['__Secure-3PAPISID', 'SAPISID3PHASH']]
   const FULL = ['quotaExceeded', 'storageQuotaExceeded']
   const RATE = ['rateLimitExceeded', 'userRateLimitExceeded']
@@ -173,8 +173,16 @@ export const googleAgent: SiteAgent = (port, options) => {
   const WALK_CONCURRENCY = 4
   const WALK_MAX_FILES = 5_000
 
-  const foldersIn = async (parents: string[], title: string) =>
-    (await query(`mimeType = ${quote(FOLDER)} and title = ${quote(title)} and ${within(parents)}`)).sort(oldest).map(item => item.id)
+  // Google compares a title without its case.
+  const spelled = (items: Item[], title: string) => {
+    const exact = items.filter(item => item.title === title)
+    return exact.length > 0 ? exact : items
+  }
+
+  const foldersNamed = async (parents: string[], title: string) =>
+    spelled(await query(`mimeType = ${quote(FOLDER)} and title = ${quote(title)} and ${within(parents)}`), title).sort(oldest)
+
+  const foldersIn = async (parents: string[], title: string) => (await foldersNamed(parents, title)).map(item => item.id)
 
   // Asked again on every lookup, so a folder another device made since is seen.
   const folderSet = async (segments: string[]) => {
@@ -229,7 +237,30 @@ export const googleAgent: SiteAgent = (port, options) => {
     const parents = await folderSet(dirs)
     if (parents.length === 0) return []
     const items = await query(`mimeType != ${quote(FOLDER)} and title = ${quote(title)} and ${within(parents)}`)
-    return items.filter(item => item.fileSize !== undefined).sort(oldest).reverse()
+    return spelled(items.filter(item => item.fileSize !== undefined), title).sort(oldest).reverse()
+  }
+
+  const foldersAt = async (path: string) => {
+    const { title, dirs } = where(path)
+    const parents = await folderSet(dirs)
+    return parents.length === 0 ? [] : foldersNamed(parents, title)
+  }
+
+  /** Google keeps several items of one name in a folder, so what is at `to` is looked at here. */
+  const moveTo = async (items: Item[], from: string, to: string) => {
+    const [source, target] = [where(from), where(to)]
+    const patch = (parent?: string) => Promise.all(items.map(({ id, parents = [] }) => {
+      const params = new URLSearchParams({ modifiedDateBehavior: 'noChange' })
+      if (parent) {
+        params.set('addParents', parent)
+        params.set('removeParents', parents.map(each => each.id).join(','))
+      }
+      return api(`/files/${encodeURIComponent(id)}?${params}`, 'a move', 'PATCH', { title: target.title })
+    }))
+    if (source.dirs.join('/') === target.dirs.join('/')) return patch()
+    // The folder that this page remembers there can have another name by now.
+    const [parent] = await folderSet(target.dirs)
+    return parent ? patch(parent) : into(target.dirs, patch)
   }
 
   const removeAll = (ids: string[]) =>
@@ -336,6 +367,24 @@ export const googleAgent: SiteAgent = (port, options) => {
       const { title, dirs } = where(to)
       const copied = await into(dirs, parent => api(`/files/${encodeURIComponent(source.id)}/copy`, 'a copy', 'POST', { title, parents: [{ id: parent }] }))
       await removeAll(existing.map(item => item.id).filter(id => id !== copied.id))
+      return null
+    },
+    move: async (from: string, to: string, size: number) => {
+      const isIt = (item: Item) => Number(item.fileSize) === size
+      const [item, there] = [(await filesAt(from)).find(isIt), await filesAt(to)]
+      if (!item && there.some(isIt)) return null
+      if (!item) throw failure('not-found', `${from} is not in Google Drive.`)
+      if (there.length > 0) throw failure('exists', `${to} exists.`)
+      await moveTo([item], from, to)
+      return null
+    },
+    moveFolder: async (from: string, to: string) => {
+      const [items, there] = [await foldersAt(from), await foldersAt(to)]
+      if (items.length === 0 && there.length > 0) return null
+      if (items.length === 0) throw failure('not-found', `${from} is not in Google Drive.`)
+      if (there.length > 0) throw failure('exists', `${to} exists.`)
+      await moveTo(items, from, to)
+      folders.clear()
       return null
     },
     list: async (prefix: string) => {

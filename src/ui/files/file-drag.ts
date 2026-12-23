@@ -4,52 +4,45 @@ import type { Row } from './listing'
 
 import { useRef, useState } from 'react'
 
-import { parentOf, subtreeOf } from '../../domain/tree'
+import { parseCrawledFolderId } from '../../domain/crawl'
+import { subtreeOf } from '../../domain/tree'
 import { useSession } from '../context'
+import { canMove, ownIds } from './listed'
 import { carriesFiles } from './pick'
 
 const LOCAL = 'application/x-drive-move'
 
-type Drag = { ids: Id[], excluded: Set<Id> }
-
-/** Only this tab knows the dragged IDs. The browser carries an inert marker, never file names or links. */
+/** Only this tab knows the dragged rows. The browser carries an inert marker, never file names or links. */
 export const useFileDrag = (
   chosen: readonly Row[],
   upload: (parent: Id | null, transfer: DataTransfer) => void,
-  move: (ids: Id[], parent: Id | null) => void,
+  move: (rows: readonly Row[], parent: Id | null) => void,
 ) => {
-  const { library } = useSession()
-  const drag = useRef<Drag | null>(null)
-  const source = (row: Row) => {
-    if (row.crawled) return {}
-    return {
-      draggable: true,
-      onDragStart: (event: DragEvent) => {
-        const picked = chosen.includes(row) ? chosen : [row]
-        if (picked.some(item => item.crawled)) {
-          event.preventDefault()
-          return
-        }
-        const ids = picked.map(item => item.node.id)
-        drag.current = { ids, excluded: new Set(subtreeOf(library.view(), ids)) }
-        event.dataTransfer.effectAllowed = 'move'
-        event.dataTransfer.setData(LOCAL, '1')
-      },
-      onDragEnd: () => {
-        drag.current = null
-      },
-    }
-  }
+  const { library, crawl } = useSession()
+  const drag = useRef<{ rows: readonly Row[], excluded: ReadonlySet<Id> } | null>(null)
+  const source = (row: Row) => ({
+    draggable: true,
+    onDragStart: (event: DragEvent) => {
+      const rows = chosen.includes(row) ? chosen : [row]
+      drag.current = { rows, excluded: new Set(subtreeOf(library.view(), ownIds(rows))) }
+      event.dataTransfer.effectAllowed = 'move'
+      event.dataTransfer.setData(LOCAL, '1')
+    },
+    onDragEnd: () => {
+      drag.current = null
+    },
+  })
   const accepts = (target: Id | null, transfer: DataTransfer) => {
-    if (carriesFiles(transfer)) return true
+    // Drive keeps what it uploads in folders of its own.
+    if (carriesFiles(transfer)) return target === null || parseCrawledFolderId(target) === null
     const current = drag.current
     if (!current || !transfer.types.includes(LOCAL) || (target !== null && current.excluded.has(target))) return false
-    return current.ids.some(id => parentOf(library.view(), id) !== target)
+    return canMove(library.view(), crawl.view(), current.rows, target)
   }
   const drop = (target: Id | null, transfer: DataTransfer) => {
     if (!accepts(target, transfer)) return
     if (carriesFiles(transfer)) upload(target, transfer)
-    else if (drag.current) move(drag.current.ids, target)
+    else if (drag.current) move(drag.current.rows, target)
     drag.current = null
   }
   return { source, accepts, drop }

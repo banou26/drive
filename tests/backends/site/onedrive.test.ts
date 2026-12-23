@@ -580,6 +580,20 @@ describe('root-anchored crawl', () => {
     await expect(backend.remove(taken(9))).rejects.toMatchObject({ code: 'not-found' })
   })
 
+  test('a listed file or folder moves to where nothing is, also when it is asked for again', async () => {
+    const rig = await onedriveRig()
+    const { crawl } = createExternalBackend(
+      { id: 'od1', kind: 'site', name: 'OneDrive', provider: 'onedrive', jar: 'persistent', folder: FOLDER, encrypted: true, mirror: false },
+      rig.store,
+    )
+    for (const path of ['Trip/a.txt', 'Trip/Days/b.txt', 'Kept/a.txt']) rig.onedrive.seed(path, new TextEncoder().encode(path))
+    for (let time = 0; time < 2; time++) await crawl!.moveFolder!('Trip', 'Years/2025')
+    for (let time = 0; time < 2; time++) await crawl!.move('Years/2025/a.txt', 'Years/2025/z.txt', 10)
+    await expect(crawl!.move('Years/2025/Days/b.txt', 'Kept/a.txt', 15)).rejects.toMatchObject({ code: 'invalid' })
+    await expect(crawl!.moveFolder!('Years/2025', 'Kept')).rejects.toMatchObject({ code: 'invalid' })
+    expect(rig.onedrive.files()).toEqual(['Kept/a.txt', 'Years/2025/Days/b.txt', 'Years/2025/z.txt'])
+  })
+
   test('a copy Drive made goes for good, unless another file has taken its place', async () => {
     const rig = await onedriveRig()
     const backend = createExternalBackend(

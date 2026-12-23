@@ -1,4 +1,5 @@
-import type { Id, Node } from '../../domain/types'
+import type { Listed } from '../../app/listed'
+import type { Id } from '../../domain/types'
 import type { Anchor } from '../shared/menu'
 import type { Row, Sort } from './listing'
 import type { RowCommands } from './row-menu'
@@ -9,13 +10,15 @@ import { Loader2, RefreshCw, SearchX, Star, Upload } from 'lucide-react'
 import { useEffect, useMemo, useState } from 'react'
 import { Link, useLocation, useSearch } from 'wouter'
 
-import { normalizeCrawlPath } from '../../domain/crawl'
+import { crawledFolderId, normalizeCrawlPath, parseCrawledFolderId } from '../../domain/crawl'
 import { allProviders, providerInfoOf } from '../../domain/providers'
-import { parentOf } from '../../domain/tree'
 import { isFile } from '../../domain/types'
 import { useCrawl, useLibrary, useProviderUpdates, useReconcileActive, useSession } from '../context'
 import Button from '../shared/button'
+import ConfirmDialog from '../shared/confirm-dialog'
+import { useFeedback } from '../shared/feedback'
 import FolderArt from '../shared/folder-art'
+import { forGood, itemsText } from '../shared/format'
 import Menu from '../shared/menu'
 import { messageOf } from '../shared/message'
 import LinkDialog from '../sharing/link-dialog'
@@ -31,6 +34,7 @@ import FileList from './file-list'
 import { filterOf } from './filter'
 import { filterRows, filtersOf } from './kinds'
 import { spinStyle } from './list-style'
+import { deletionOf, listedOf, ownIds, parentOfRow } from './listed'
 import MoveDialog from './move-dialog'
 import { dropped, pickFiles } from './pick'
 import RenameDialog from './rename-dialog'
@@ -42,14 +46,6 @@ import { useMove } from './use-move'
 import { useSelection } from './use-selection'
 import { useTrash } from './use-trash'
 import { getFilesViewMode, setFilesViewMode } from './view-mode'
-
-const noticeStyle = css`
-  flex: none;
-  margin: 0;
-  padding: 0 16px 8px;
-  color: var(--danger);
-  font-size: 13px;
-`
 
 const workspaceStyle = css`
   display: flex;
@@ -181,12 +177,15 @@ const updatingTagStyle = css`
   font-weight: 500;
 `
 
-type Open = { rename: Node } | { move: readonly Id[] } | { share: Id, social?: boolean } | { link: Id, social?: boolean }
+type Open =
+  | { rename: Row }
+  | { move: readonly Row[] }
+  | { share: Id, social?: boolean }
+  | { link: Id, social?: boolean }
+  | { remove: readonly Row[], files: readonly Listed[], lost: number, label: string }
 
 const NAME_SORT: Sort = { key: 'name', dir: 'asc' }
 const RECENT_SORT: Sort = { key: 'date', dir: 'desc' }
-
-const idsOf = (rows: readonly Row[]) => rows.map(row => row.node.id)
 
 const FilesPage = ({ folderId }: { folderId: Id | null }) => {
   const session = useSession()
@@ -197,6 +196,7 @@ const FilesPage = ({ folderId }: { folderId: Id | null }) => {
   const [, navigate] = useLocation()
   const viewer = useViewer()
   const trash = useTrash()
+  const notify = useFeedback()
   const [details, setDetails] = useState(false)
   const search = useSearch()
   const [chosenSort, setSort] = useState<Sort | null>(null)
@@ -241,29 +241,22 @@ const FilesPage = ({ folderId }: { folderId: Id | null }) => {
   const place = JSON.stringify([folderId, crawledPath, providerFilter, mode, query, filters])
   const [selection, dispatch] = useSelection(place, history.state?.driveReveal)
   const chosen = rows.filter(row => selection.selected.has(row.node.id))
-  const [notice, setNotice] = useState<{ place: string, text: string } | null>(null)
   const [open, setOpen] = useState<Open | null>(null)
   const [menu, setMenu] = useState<{ row: Row, anchor: Anchor } | null>(null)
 
+  // Told on whatever page is shown by then: files on added storage can take minutes.
   const run = (work: Promise<unknown>) => {
-    setNotice(null)
-    work.catch((error: unknown) => setNotice({ place, text: messageOf(error) }))
+    work.catch((error: unknown) => notify({ text: messageOf(error), error: true }))
   }
 
-  const withProvider = (href: string) => {
-    if (!providerFilter) return href
-    const sep = href.includes('?') ? '&' : '?'
-    return `${href}${sep}provider=${encodeURIComponent(providerFilter)}`
+  const hrefOf = (folder: Id | null) => {
+    const path = folder === null ? null : parseCrawledFolderId(folder)
+    const params = new URLSearchParams({ ...(path === null ? {} : { path }), ...(providerFilter ? { provider: providerFilter } : {}) })
+    return `/files${folder !== null && path === null ? `/${folder}` : ''}${params.size > 0 ? `?${params}` : ''}`
   }
 
   const locate = (row: Row) => {
-    const parent = parentOf(view, row.node.id)
-    let href = parent ? `/files/${parent}` : '/files'
-    if (row.crawled) {
-      const slash = row.crawled.path.lastIndexOf('/')
-      if (slash >= 0) href = `/files?path=${encodeURIComponent(row.crawled.path.slice(0, slash))}`
-    }
-    navigate(withProvider(href), { state: { driveReveal: row.node.id } })
+    navigate(hrefOf(parentOfRow(view, row)), { state: { driveReveal: row.node.id } })
     dispatch({ type: 'click', id: row.node.id })
   }
 
@@ -277,16 +270,17 @@ const FilesPage = ({ folderId }: { folderId: Id | null }) => {
     return serialized ? `${base}?${serialized}` : base
   }
 
+  const remove = (picked: readonly Row[], files: readonly Listed[], isTrashed: boolean) => {
+    dispatch({ type: 'clear' })
+    const own = ownIds(picked)
+    run(Promise.all([trash(own), session.listed.remove(files)]).then(() => {
+      const names = new Set(files.map(({ backendId }) => providerInfoOf(view, backendId)?.name))
+      if (isTrashed && own.length === 0) notify({ text: `${itemsText(picked.length)} moved to the trash of ${[...names].join(' and ')}` })
+    }))
+  }
+
   const commands: RowCommands = {
-    open: row => {
-      if (row.crawled) {
-        if (row.crawled.folder) navigate(withProvider(`/files?path=${encodeURIComponent(row.crawled.path)}`))
-        else viewer.open(row.node.id, filesOf(rows))
-        return
-      }
-      if (isFile(row.node)) viewer.open(row.node.id, filesOf(rows))
-      else navigate(withProvider(`/files/${row.node.id}`))
-    },
+    open: row => (isFile(row.node) ? viewer.open(row.node.id, filesOf(rows)) : navigate(hrefOf(row.node.id))),
     locate,
     details: row => {
       dispatch({ type: 'click', id: row.node.id })
@@ -297,28 +291,25 @@ const FilesPage = ({ folderId }: { folderId: Id | null }) => {
         run(session.crawl.download(picked[0].crawled.backendId, picked[0].crawled.path))
         return
       }
-      const driveRows = picked.filter(item => !item.crawled)
-      if (driveRows.length > 0) run(session.download.selection(idsOf(driveRows)))
+      const own = ownIds(picked)
+      if (own.length > 0) run(session.download.selection(own))
     },
-    rename: row => {
-      if (!row.crawled) setOpen({ rename: row.node })
+    rename: row => setOpen({ rename: row }),
+    share: (row, social) => setOpen(isFile(row.node) ? { share: row.node.id, social } : { link: row.node.id, social }),
+    move: picked => setOpen({ move: picked }),
+    copy: row => {
+      const [listed] = listedOf([row])
+      run(listed ? session.listed.copy(listed) : session.listed.duplicate(row.node.id))
     },
-    share: (row, social) => {
-      if (!row.crawled) setOpen(isFile(row.node) ? { share: row.node.id, social } : { link: row.node.id, social })
-    },
-    move: picked => {
-      const driveRows = picked.filter(item => !item.crawled)
-      if (driveRows.length > 0) setOpen({ move: idsOf(driveRows) })
-    },
-    star: (picked, starred) => {
-      const driveRows = picked.filter(item => !item.crawled)
-      if (driveRows.length > 0) run(session.actions.star(idsOf(driveRows), starred))
-    },
+    star: (picked, starred) => run(Promise.all([
+      session.actions.star(ownIds(picked), starred),
+      session.listed.take(listedOf(picked), { starred }),
+    ])),
     trash: picked => {
-      const driveRows = picked.filter(item => !item.crawled)
-      if (driveRows.length === 0 || driveRows.length !== picked.length) return
-      dispatch({ type: 'clear' })
-      run(trash(idsOf(driveRows)))
+      if (picked.length === 0) return
+      const { files, lost, label } = deletionOf(view, crawl, picked)
+      if (lost > 0) setOpen({ remove: picked, files, lost, label })
+      else remove(picked, files, true)
     },
   }
 
@@ -326,27 +317,23 @@ const FilesPage = ({ folderId }: { folderId: Id | null }) => {
   const drag = useFileDrag(
     chosen,
     (target, transfer) => run(dropped(transfer).then(picked => session.uploads.add(picked, target))),
-    (ids, target) => {
+    (picked, target) => {
       dispatch({ type: 'clear' })
-      run(move(ids, target))
+      run(move(picked, target))
     },
   )
 
-  const hasCrawled = chosen.some(row => row.crawled !== undefined)
+  const hasListed = chosen.some(row => row.crawled)
+  const hasListedFolder = chosen.some(row => row.crawled?.folder)
   const single = chosen.length === 1 ? chosen[0] : undefined
   const allStarred = chosen.length > 0 && chosen.every(row => row.node.starred)
-  const canDownloadSelection = !hasCrawled || (single !== undefined && !single.crawled?.folder)
-  const actions = hasCrawled
-    ? canDownloadSelection
-      ? [{ label: 'Download', run: () => commands.download(chosen) }]
-      : [{ label: 'Details', run: () => setDetails(true) }]
-    : [
-        { label: 'Download', run: () => commands.download(chosen) },
-        ...(single ? [{ label: 'Share', run: () => commands.share(single) }] : []),
-        { label: 'Move', run: () => commands.move(chosen) },
-        { label: allStarred ? 'Unstar' : 'Star', run: () => commands.star(chosen, !allStarred) },
-        { label: 'Move to trash', run: () => commands.trash(chosen) },
-      ]
+  const actions = [
+    ...(!hasListed || (single && !hasListedFolder) ? [{ label: 'Download', run: () => commands.download(chosen) }] : []),
+    ...(single && !hasListedFolder ? [{ label: 'Share', run: () => commands.share(single) }] : []),
+    { label: 'Move', run: () => commands.move(chosen) },
+    ...(hasListedFolder ? [] : [{ label: allStarred ? 'Unstar' : 'Star', run: () => commands.star(chosen, !allStarred) }]),
+    { label: deletionOf(view, crawl, chosen).label, run: () => commands.trash(chosen) },
+  ]
   const providers = allProviders(view)
   const syncing = [...crawl.status.values()].some(state => state === 'crawling')
   const updating = useMemo(
@@ -394,8 +381,8 @@ const FilesPage = ({ folderId }: { folderId: Id | null }) => {
     onDownload: (row: Row) => commands.download([row]),
     onDelete: () => commands.trash(chosen),
     onRename: (active: Row) => commands.rename(single ?? active),
-    drag: crawledPath === null ? drag : undefined,
-    parent: folderId,
+    drag,
+    parent: crawledPath === null ? folderId : crawledFolderId(crawledPath),
     empty,
   }
 
@@ -458,7 +445,6 @@ const FilesPage = ({ folderId }: { folderId: Id | null }) => {
             </ul>
           </div>
         ) : null}
-        {notice?.place === place ? <p role="alert" css={noticeStyle}>{notice.text}</p> : null}
         {viewMode === 'grid'
           ? <FileGrid {...listProps} thumbOf={row => cardThumb(view, row)} />
           : <FileList {...listProps} sort={sort} onSort={setSort} dateLabel="Modified" />}
@@ -474,12 +460,30 @@ const FilesPage = ({ folderId }: { folderId: Id | null }) => {
           current={menu.row.node.id === folderId}
           anchor={menu.anchor}
           commands={commands}
-          onError={text => setNotice({ place, text })}
           onClose={() => setMenu(null)}
         />
       ) : null}
-      {open && 'rename' in open ? <RenameDialog node={open.rename} onClose={() => setOpen(null)} /> : null}
-      {open && 'move' in open ? <MoveDialog ids={open.move} onClose={() => setOpen(null)} /> : null}
+      {open && 'rename' in open ? <RenameDialog row={open.rename} onRenamed={(from, to) => dispatch({ type: 'rename', from, to })} onClose={() => setOpen(null)} /> : null}
+      {open && 'move' in open ? (
+        <MoveDialog
+          items={open.move}
+          onMove={target => {
+            const work = move(open.move, target)
+            run(work)
+            return work
+          }}
+          onClose={() => setOpen(null)}
+        />
+      ) : null}
+      {open && 'remove' in open ? (
+        <ConfirmDialog
+          title={open.label}
+          sentence={forGood(open.lost)}
+          confirm={open.label}
+          onConfirm={async () => remove(open.remove, open.files, false)}
+          onClose={() => setOpen(null)}
+        />
+      ) : null}
       {open && 'share' in open ? <ShareDialog id={open.share} social={open.social} onClose={() => setOpen(null)} /> : null}
       {open && 'link' in open ? <LinkDialog kind="folder" target={open.link} social={open.social} onClose={() => setOpen(null)} /> : null}
     </div>

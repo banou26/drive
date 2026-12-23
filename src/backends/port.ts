@@ -34,6 +34,8 @@ export type Backend = {
     onProgress?: (loaded: number) => void
   }) => Promise<Stored>
   open: (replica: Replica, key: string, signal?: AbortSignal) => Promise<ByteSource>
+  /** Only on storage a person added: whether there is still a file of this size at the place of a copy. */
+  isThere?: (replica: Replica) => Promise<boolean>
   /**
    * Resolves for a copy already gone, but not in a folder on this device, which may be another one than that which has it.
    * The `sha256` of the content tells the copy from the person's own files there.
@@ -43,11 +45,24 @@ export type Backend = {
   list: () => Promise<StoredCopy[]>
   /** Only on a backend that stores readable names: whether a copy already sits where `place` puts it. */
   inPlace?: (replica: Replica, place: Place) => boolean
-  /** Only on such a backend: copies a copy to where `place` puts it and answers the new one. The caller removes the old. */
+  /**
+   * Only on storage a person added: copies a readable copy to where `place` puts it, or seals it where copies are sealed,
+   * and answers the new one. The caller removes the old.
+   */
   move?: (replica: Replica, place: Place, sha256?: string) => Promise<Replica>
-  /** Separate read and list access to unencrypted third-party files outside Drive's own managed objects. */
+  /** Separate access to unencrypted third-party files outside Drive's own managed objects. */
   crawl?: {
-    list: () => Promise<CrawledObject[]>
+    /** All of them, or those under `folder`. */
+    list: (folder?: string) => Promise<CrawledObject[]>
     open: (path: string, signal?: AbortSignal) => Promise<ByteSource>
+    /** Only in a folder on this device: the SHA-256 of a file. The folder of another device can have another one of its name and size. */
+    hash?: (path: string, size: number) => Promise<string>
+    /** Moves the file of `size` bytes at `from`. This and the two after it reject `invalid` when something is at `to`. */
+    move: (from: string, to: string, size: number) => Promise<void>
+    /** Only where the service itself moves folders: the one at `from` with everything in it, also what is not listed. */
+    moveFolder?: (from: string, to: string) => Promise<void>
+    copy: (from: string, to: string) => Promise<void>
+    /** Removes the file of `size` bytes at `path`, into the service's own trash where it has one. Rejects `not-found` when it is another one by now. */
+    remove: (path: string, size: number) => Promise<void>
   }
 }

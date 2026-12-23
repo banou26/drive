@@ -150,7 +150,7 @@ const Row = ({
       aria-rowindex={index + 2}
       aria-selected={selected}
       data-active={active || undefined}
-      data-folder={folder && !link && !row.crawled ? node.id : undefined}
+      data-folder={folder && !link ? node.id : undefined}
       css={[columnsStyle(location !== undefined), style, dropping && dropStyle]}
       style={{ top: index * ROW_HEIGHT }}
       onClick={event => itemClick(event, row, selecting, touch.current, onPick, onOpen)}
@@ -202,11 +202,11 @@ const Row = ({
       <div role="gridcell" css={actionsStyle} onClick={event => {
         if ((event.target as Element).closest('button')) event.stopPropagation()
       }}>
-        {onStar && !row.crawled ? (
+        {onStar && !row.crawled?.folder ? (
           <span data-star data-reveal={!node.starred || undefined}><ItemStar row={row} onStar={onStar} /></span>
         ) : null}
         <span data-reveal>
-          {onShare && !row.crawled ? <IconButton icon={Share2} label="Share" tabIndex={-1} onClick={() => onShare(row)} /> : null}
+          {onShare && !row.crawled?.folder ? <IconButton icon={Share2} label="Share" tabIndex={-1} onClick={() => onShare(row)} /> : null}
           {onDownload && !row.crawled?.folder ? <IconButton icon={Download} label="Download" tabIndex={-1} onClick={() => onDownload(row)} /> : null}
         </span>
         {onMenu ? (

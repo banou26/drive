@@ -35,6 +35,13 @@ export type RawStore = {
   removeFile?: (path: string, size: number, forGood: boolean) => Promise<void>
   /** A copy made by the store itself where it can. With `createOnly` an existing target rejects `exists`. */
   copy: (from: string, to: string, options?: { createOnly?: boolean }) => Promise<void>
+  /**
+   * Moves the file of `size` bytes at `from` to `to`. Rejects `exists` when something is there, and `not-found` when none
+   * of that size is at `from`, unless one lies at `to`: then an earlier move did it whose answer was lost.
+   */
+  move: (from: string, to: string, size: number) => Promise<void>
+  /** Only where the service itself moves folders: the one at `from` with everything in it, by the same rules. */
+  moveFolder?: (from: string, to: string) => Promise<void>
   list: (prefix: string) => Promise<RawEntry[]>
   /** Writes, reads back and removes a small probe object. */
   test: () => Promise<TestResult>

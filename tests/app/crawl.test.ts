@@ -97,71 +97,10 @@ describe('crawl', () => {
     crawl.close()
   })
 
-  test('adopt creates folder chain, preserves source copy, skips unrelated global mirrors, and allows deleting source replica later', async () => {
+  test('a found file that has grown since it was listed is opened and downloaded whole', async () => {
     const w = storageWorld()
     const d = await w.device()
     const source = await d.storage.add(dav('Source', false))
-    const mirror = await d.storage.add(dav('Mirror', true, true))
-    w.storeOf(source).objects.set('Docs/Taxes/2025.txt', { bytes: encodeText('tax 2025'), modified: 1_700_000_002_000 })
-
-    const crawl = createCrawl({
-      ...d.parts,
-      files: d.platform.files,
-      status: d.storage.status,
-      now: w.server.time,
-    })
-    const providers = createProviders({
-      ...d.parts,
-      health: d.health,
-      onRemoved: crawl.dropPath,
-    })
-
-    await crawl.refresh(source)
-    const fileId = await crawl.adopt(source, 'Docs/Taxes/2025.txt', 1_700_000_002_000, FKN_BACKEND)
-
-    const view = d.library.view()
-    const node = view.nodes.get(fileId)
-    expect(node).toBeDefined()
-    expect(pathOf(view, fileId).map(each => each.name)).toEqual(['Docs', 'Taxes', '2025.txt'])
-
-    const content = node && 'contentId' in node ? view.contents.get(node.contentId) : undefined
-    expect(content).toBeDefined()
-    if (content) {
-      expect(replicaOn(d.library, content.id, source)?.locator).toBe('Docs/Taxes/2025.txt')
-      expect(replicaOn(d.library, content.id, FKN_BACKEND)).toBeDefined()
-      expect(content.omitted).toEqual([mirror])
-    }
-    expect(missingCopies(view)).toEqual([])
-    expect(w.storeOf(source).objects.has('Docs/Taxes/2025.txt')).toBe(true)
-    expect(crawl.view().byBackend.get(source)?.entries).toEqual([])
-
-    await providers.set(fileId, source, false)
-    await d.pass()
-    expect(pathsOf(w.storeOf(source))).toEqual([])
-    if (content) expect(replicaOn(d.library, content.id, source)).toBeUndefined()
-    expect(await d.read('2025.txt')).toBe('tax 2025')
-    crawl.close()
-  })
-
-  // Another device may still be about to remove the deleted one, and only its path and size tell it.
-  test('adopt gives the copy a name of its own where the library still names one that was deleted', async () => {
-    const w = storageWorld()
-    const d = await w.device()
-    const [source, box] = [await d.storage.add(dav('Source', false)), await d.storage.add(dav('Box', false))]
-    w.storeOf(source).objects.set('a.txt', { bytes: encodeText('one'), modified: 1 })
-    await d.addFile('f1', 'a.txt', 'one', [box])
-    await purge(d.parts, ['f1'])
-    w.storeOf(box).objects.delete('a.txt')
-    const crawl = createCrawl({ ...d.parts, files: d.platform.files, status: d.storage.status, now: w.server.time })
-    await crawl.adopt(source, 'a.txt', 1, box)
-    expect(pathsOf(w.storeOf(box))).toEqual([expect.stringMatching(/^a \([0-9a-f]{8}\)\.txt$/)])
-    crawl.close()
-  })
-
-  test('a found file that has grown since it was listed is opened, downloaded and copied whole', async () => {
-    const w = storageWorld()
-    const d = await w.device()
-    const [source, box] = [await d.storage.add(dav('Source', false)), await d.storage.add(dav('Box', false))]
     await w.storeOf(source).store.put('a.txt', new Blob(['one']))
     const saved: unknown[] = []
     const save: Save = async (name, { size, read }) => void saved.push([name, size, await new Response(read(new AbortController().signal)).text()])
@@ -171,74 +110,81 @@ describe('crawl', () => {
     expect((await crawl.open(source, 'a.txt')).size).toBe(8)
     await crawl.download(source, 'a.txt')
     expect(saved).toEqual([['a.txt', 8, 'one, two']])
-    await crawl.adopt(source, 'a.txt', 1, box)
-    expect(textAt(w.storeOf(box), 'a.txt')).toBe('one, two')
     await expect(crawl.open(source, 'b.txt')).rejects.toMatchObject({ code: 'not-found' })
     crawl.close()
   })
 
-  test('a found file that changed after a try that failed has its new bytes, though that try arrives late', async () => {
+  test('a change shows at once, is stored, and holds for a scan that is under way', async () => {
     const w = storageWorld()
     const d = await w.device()
-    const [source, box] = [await d.storage.add(dav('Source', false)), await d.storage.add(dav('Box', false))]
-    await w.storeOf(box).store.put('a.txt', new Blob(['taken']))
-    await w.storeOf(source).store.put('a.txt', new Blob(['old']))
-    let arrive: (() => Promise<unknown>) | null = null
-    d.wraps.set(box, backend => ({ ...backend, put: async (data, options) => {
-      if (arrive) return backend.put(data, options)
-      const bytes = await new Response((data as { stream: ReadableStream<Uint8Array> }).stream).blob()
-      arrive = () => backend.put(bytes, options)
-      throw platformError('unavailable', 'PUT answered 504')
-    } }))
-    const crawl = createCrawl({ ...d.parts, files: d.platform.files, status: d.storage.status, now: w.server.time })
-    await expect(crawl.adopt(source, 'a.txt', 1, box)).rejects.toMatchObject({ code: 'unavailable' })
-    await w.storeOf(source).store.put('a.txt', new Blob(['new and longer']))
-    const id = await crawl.adopt(source, 'a.txt', 2, box)
-    await arrive!()
+    const nas = await d.storage.add(dav('Nas', false))
+    for (const path of ['a.txt', 'b.txt']) await w.storeOf(nas).store.put(path, new Blob([path]))
+    const crawl = createCrawl({ ...d.parts, files: d.platform.files, status: async () => 'ready', now: w.server.time })
+    const shown = () => crawl.view().byBackend.get(nas)?.entries.map(({ path }) => path)
+    const kept = async () => {
+      const reloaded = createCrawl({ ...d.parts, files: d.platform.files, status: async () => 'signed-out', now: w.server.time })
+      await reloaded.load()
+      reloaded.close()
+      return reloaded.view().byBackend.get(nas)?.entries.map(({ path }) => path)
+    }
+    crawl.change(nas, () => [])
+    expect(shown()).toBeUndefined()
+    await crawl.refresh(nas)
+    let told = 0
+    crawl.subscribe(() => void told++)
+    crawl.change(nas, files => files.filter(({ path }) => path !== 'c.txt'))
+    expect(told).toBe(0)
+    crawl.change(nas, files => files.map(file => (file.path === 'a.txt' ? { ...file, path: 'c.txt' } : file)))
+    expect([told, shown()]).toEqual([1, ['c.txt', 'b.txt']])
+    await expect.poll(kept).toEqual(['c.txt', 'b.txt'])
+
+    const [listing, change] = [Promise.withResolvers<void>(), Promise.withResolvers<void>()]
+    d.wraps.set(nas, backend => ({ ...backend, crawl: { ...backend.crawl!, list: async () => {
+      const found = await backend.crawl!.list()
+      listing.resolve()
+      await change.promise
+      return found
+    } } }))
+    const scan = crawl.refresh(nas)
+    await listing.promise
+    crawl.change(nas, files => files.filter(({ path }) => path !== 'b.txt'))
+    change.resolve()
+    await scan
+    expect([shown(), await kept()]).toEqual([['a.txt'], ['a.txt']])
     crawl.close()
-    const node = d.library.view().nodes.get(id)
-    const copy = node && isFile(node) ? replicaOn(d.library, node.contentId, box) : undefined
-    expect(textAt(w.storeOf(box), copy!.locator)).toBe('new and longer')
   })
 
-  // Both see the name taken, and would give their copy the same other one. Deleting one of the two files then took both.
-  test('two tabs of one browser that take in the same file at once have a copy each', async () => {
+  test('of many changes in a row the last one is stored', async () => {
     const w = storageWorld()
-    const tabs = [await w.device({ seed: 'one browser' }), await w.device({ seed: 'one browser' })] as const
-    const [source, box] = [await tabs[0].storage.add(dav('Source', false)), await tabs[0].storage.add(dav('Box', false))]
-    await tabs[1].library.sync()
-    await w.storeOf(box).store.put('a.txt', new Blob(['taken']))
-    await w.storeOf(source).store.put('a.txt', new Blob(['one']))
-    const copies = await Promise.all(tabs.map(async d => {
-      const crawl = createCrawl({ ...d.parts, files: d.platform.files, status: d.storage.status, now: w.server.time })
-      const id = await crawl.adopt(source, 'a.txt', 1, box)
-      crawl.close()
-      const node = d.library.view().nodes.get(id)
-      return node && isFile(node) ? replicaOn(d.library, node.contentId, box)!.locator : ''
-    }))
-    expect(new Set(copies).size).toBe(2)
-    expect(copies.map(copy => textAt(w.storeOf(box), copy))).toEqual(['one', 'one'])
-  })
-
-  test('a file adopted while the tab closes has both copies, since that may be stored all the same', async () => {
-    const w = storageWorld()
-    let slow = false
-    let writes!: ReturnType<typeof gate>
-    const d = await w.device({ files: files => {
-      writes = gate(files, 'write', path => slow && path.startsWith('v2/log/'))
-      return writes.files
-    } })
-    const [source, box] = [await d.storage.add(dav('Source', false)), await d.storage.add(dav('Box', false))]
-    w.storeOf(source).objects.set('a.txt', { bytes: encodeText('one'), modified: 1 })
-    const crawl = createCrawl({ ...d.parts, files: d.platform.files, status: d.storage.status, now: w.server.time })
-    slow = true
-    const refused = expect(crawl.adopt(source, 'a.txt', 1, box)).rejects.toThrow('closed')
-    await writes.arrived
-    d.library.close()
-    await refused
-    writes.release()
+    let hold: Promise<void> | null = null
+    const writes: string[] = []
+    const d = await w.device()
+    const nas = await d.storage.add(dav('Nas', false))
+    const files: typeof d.platform.files = { ...d.platform.files, write: async (path, bytes) => {
+      writes.push(path)
+      await hold
+      return d.platform.files.write(path, bytes)
+    } }
+    const crawl = createCrawl({ ...d.parts, files, status: async () => 'ready', now: w.server.time })
+    await crawl.refresh(nas)
+    const held = Promise.withResolvers<void>()
+    hold = held.promise
+    writes.length = 0
+    const add = (size: number) => crawl.change(nas, found => [...found, { path: `${size}.txt`, size, modified: 1 }])
+    add(1)
+    await expect.poll(() => writes.length).toBe(1)
+    for (let size = 2; size <= 20; size++) add(size)
+    await new Promise(resolve => setTimeout(resolve, 20))
+    expect(writes.length).toBe(1)
+    held.resolve()
+    await expect.poll(async () => {
+      const reloaded = createCrawl({ ...d.parts, files: d.platform.files, status: async () => 'signed-out', now: w.server.time })
+      await reloaded.load()
+      reloaded.close()
+      return reloaded.view().byBackend.get(nas)?.entries.length
+    }).toBe(20)
+    expect(writes.length).toBe(2)
     crawl.close()
-    expect(pathsOf(w.storeOf(box))).toEqual(['a.txt'])
   })
 
   test('a file deleted for good while its storage is listed does not come back as one that was found there', async () => {

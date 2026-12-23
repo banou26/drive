@@ -95,6 +95,36 @@ export const rawContract = (open: () => Promise<Stores>) => {
     expect(await text(store().read('copy/src.txt', 0, 6))).toBe('source')
   })
 
+  test('move takes a file to where nothing is, and never another one than that of its size', async () => {
+    await store().put('move/src.txt', new Blob(['source']))
+    await store().put('move/taken.txt', new Blob(['taken']))
+    await expect(store().move('move/src.txt', 'move/taken.txt', 6)).rejects.toMatchObject({ code: 'exists' })
+    await expect(store().move('move/src.txt', 'move/other.txt', 7)).rejects.toMatchObject({ code: 'not-found' })
+    await expect(store().move('move/none.txt', 'move/other.txt', 6)).rejects.toMatchObject({ code: 'not-found' })
+    await store().move('move/src.txt', 'move/new name.txt', 6)
+    await store().move('move/new name.txt', 'move/new/deeper/dst.txt', 6)
+    await store().move('move/new name.txt', 'move/new/deeper/dst.txt', 6)
+    expect((await store().list('move')).map(({ path, size }) => `${path}: ${size}`).sort()).toEqual(['move/new/deeper/dst.txt: 6', 'move/taken.txt: 5'])
+    expect(await text(store().read('move/new/deeper/dst.txt', 0, 6))).toBe('source')
+    expect(await text(store().read('move/taken.txt', 0, 5))).toBe('taken')
+  })
+
+  test('a store that moves folders takes everything in one along, and none over another', async () => {
+    const { moveFolder } = store()
+    if (!moveFolder) return
+    for (const path of ['trip/a.txt', 'trip/b/c.txt', 'taken trip/d.txt', 'trips.txt']) await store().put(path, new Blob([path]))
+    await expect(moveFolder('trip', 'taken trip')).rejects.toMatchObject({ code: 'exists' })
+    await expect(moveFolder('no trip', 'new trip')).rejects.toMatchObject({ code: 'not-found' })
+    await moveFolder('trip', 'new trip')
+    await moveFolder('new trip', 'years/2025/trip')
+    await moveFolder('new trip', 'years/2025/trip')
+    expect((await store().list('')).map(entry => entry.path).filter(path => path.includes('trip')).sort())
+      .toEqual(['taken trip/d.txt', 'trips.txt', 'years/2025/trip/a.txt', 'years/2025/trip/b/c.txt'])
+    await store().put('trip/e.txt', new Blob(['new']))
+    expect((await store().list('trip')).map(entry => entry.path)).toEqual(['trip/e.txt'])
+    expect(await text(store().read('years/2025/trip/b/c.txt', 0, 12))).toBe('trip/b/c.txt')
+  })
+
   test('remove resolves, and again for an object already gone', async () => {
     await store().put('remove/e.txt', new Blob(['e']))
     await store().remove('remove/e.txt')

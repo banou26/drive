@@ -40,9 +40,10 @@ export const createBucket = async () => {
 /** The bucket under `prefix`, read with the app's own store. */
 export const bucket = (prefix: string): RawStore => createS3Store(s3Config(prefix))
 
-export const davFolder = (): RawStore => {
+/** What lies on the WebDAV server, or in `folder` there, a path that ends in `/`. */
+export const davFolder = (folder = ''): RawStore => {
   const { url, username, password } = dav()
-  return createWebDavStore({ kind: 'webdav', name: 'look', url, auth: { username, password } })
+  return createWebDavStore({ kind: 'webdav', name: 'look', url: `${url}${folder}`, auth: { username, password } })
 }
 
 export const paths = async (store: RawStore, under = '') => (await store.list(under)).map(entry => entry.path).sort()

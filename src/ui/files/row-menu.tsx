@@ -4,7 +4,7 @@ import type { Row } from './listing'
 
 import { css } from '@emotion/react'
 import {
-  Check, ChevronRight, Download, FolderInput, FolderOpen, HardDrive, Info, Link2, Loader2,
+  Check, ChevronRight, Copy, Download, FolderInput, FolderOpen, HardDrive, Info, Link2, Loader2,
   Pencil, Send, Share2, SquareArrowOutUpRight, Star, StarOff, Trash2,
 } from 'lucide-react'
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
@@ -13,7 +13,7 @@ import { adoptedNodeOf } from '../../domain/crawl'
 import { allProviders, contentProviders } from '../../domain/providers'
 import { exposure } from '../../domain/share-manifest'
 import { FKN_BACKEND, isFile } from '../../domain/types'
-import { useLibrary, useProviderUpdates, useReconcileActive, useSession } from '../context'
+import { useCrawl, useLibrary, useProviderUpdates, useReconcileActive, useSession } from '../context'
 import { useFeedback } from '../shared/feedback'
 import Menu from '../shared/menu'
 import MenuItem from '../shared/menu-item'
@@ -22,6 +22,7 @@ import { linkState } from '../sharing/links'
 import { linkOf } from '../sharing/share-link'
 import { sendToSocial } from '../sharing/social-share'
 import { spinStyle } from './list-style'
+import { deletionOf } from './listed'
 
 export type RowCommands = {
   open: (row: Row) => void
@@ -31,6 +32,7 @@ export type RowCommands = {
   locate: (row: Row) => void
   details: (row: Row) => void
   move: (rows: readonly Row[]) => void
+  copy: (row: Row) => void
   star: (rows: readonly Row[], starred: boolean) => void
   trash: (rows: readonly Row[]) => void
 }
@@ -298,12 +300,13 @@ const ProviderChecklist = ({
   )
 }
 
-type Props = { row: Row, anchor: Anchor, commands: RowCommands, current?: boolean, onError?: (text: string) => void, onClose: () => void }
+type Props = { row: Row, anchor: Anchor, commands: RowCommands, current?: boolean, onClose: () => void }
 
-const RowMenu = ({ row, anchor, commands, current, onError, onClose }: Props) => {
+const RowMenu = ({ row, anchor, commands, current, onClose }: Props) => {
   const session = useSession()
   const notify = useFeedback()
   const { view } = useLibrary()
+  const crawl = useCrawl()
   const providerUpdates = useProviderUpdates()
   const reconcileActive = useReconcileActive()
   const [providersMenu, setProvidersMenu] = useState<{ anchor: HTMLElement, focusFirst: boolean } | null>(null)
@@ -319,6 +322,7 @@ const RowMenu = ({ row, anchor, commands, current, onError, onClose }: Props) =>
   }, [])
 
   const crawled = row.crawled
+  const isListedFolder = crawled?.folder === true
   const showProviders = view.backends.size > 0 && (crawled ? !crawled.folder : isFile(row.node))
   const folderLink = !crawled && !isFile(row.node) ? linkState(view, 'folder', row.node.id) : null
   const link = folderLink && 'live' in folderLink ? session.shares.url(folderLink.live) : linkOf(view, row.node.id)
@@ -363,13 +367,13 @@ const RowMenu = ({ row, anchor, commands, current, onError, onClose }: Props) =>
     const work = activeFileId
       ? session.providers.set(activeFileId, targetId, !currentlyChecked)
       : crawled && !crawled.folder && !currentlyChecked
-        ? session.providers.adopt(crawled.backendId, crawled.path, row.date, targetId)
+        ? session.listed.take([crawled]).then(([id]) => (id === undefined ? undefined : session.providers.set(id, targetId, true)))
         : null
     if (!work) return
     void work.catch((failure: unknown) => {
-      const message = messageOf(failure)
-      if (mountedRef.current) setError(message)
-      else onError?.(message)
+      const text = messageOf(failure)
+      if (mountedRef.current) setError(text)
+      else notify({ text, error: true })
     })
   }
 
@@ -381,23 +385,26 @@ const RowMenu = ({ row, anchor, commands, current, onError, onClose }: Props) =>
   return (
     <Menu anchor={anchor} label={row.node.name} onClose={onClose}>
       {current ? null : <MenuItem onSelect={() => commands.open(row)}><SquareArrowOutUpRight size={17} aria-hidden />Open</MenuItem>}
-      {!crawled?.folder ? <MenuItem onSelect={() => commands.download([row])}><Download size={17} aria-hidden />Download</MenuItem> : null}
-      {!crawled ? (
+      {!isListedFolder ? <MenuItem onSelect={() => commands.download([row])}><Download size={17} aria-hidden />Download</MenuItem> : null}
+      <MenuItem onSelect={() => commands.rename(row)}><Pencil size={17} aria-hidden />Rename</MenuItem>
+      <hr />
+      {!isListedFolder ? (
         <>
-          <MenuItem onSelect={() => commands.rename(row)}><Pencil size={17} aria-hidden />Rename</MenuItem>
-          <hr />
           <MenuItem onSelect={() => commands.share(row)}><Share2 size={17} aria-hidden />Share</MenuItem>
           {link ? <MenuItem onSelect={copy}><Link2 size={17} aria-hidden />Copy link</MenuItem> : null}
           {!folderLink || 'live' in folderLink ? (
             <MenuItem onSelect={send}><Send size={17} aria-hidden />Send to Social</MenuItem>
           ) : null}
           <hr />
-          <MenuItem onSelect={() => commands.move([row])}><FolderInput size={17} aria-hidden />Move</MenuItem>
-          <MenuItem onSelect={() => commands.star([row], !row.node.starred)}>
-            {row.node.starred ? <StarOff size={17} aria-hidden /> : <Star size={17} aria-hidden />}
-            {row.node.starred ? 'Unstar' : 'Star'}
-          </MenuItem>
         </>
+      ) : null}
+      <MenuItem onSelect={() => commands.move([row])}><FolderInput size={17} aria-hidden />Move</MenuItem>
+      {isFile(row.node) ? <MenuItem onSelect={() => commands.copy(row)}><Copy size={17} aria-hidden />Make a copy</MenuItem> : null}
+      {!isListedFolder ? (
+        <MenuItem onSelect={() => commands.star([row], !row.node.starred)}>
+          {row.node.starred ? <StarOff size={17} aria-hidden /> : <Star size={17} aria-hidden />}
+          {row.node.starred ? 'Unstar' : 'Star'}
+        </MenuItem>
       ) : null}
       {showProviders ? (
         <button
@@ -425,12 +432,8 @@ const RowMenu = ({ row, anchor, commands, current, onError, onClose }: Props) =>
       ) : null}
       <MenuItem onSelect={() => commands.locate(row)}><FolderOpen size={17} aria-hidden />Show in folder</MenuItem>
       {current ? null : <MenuItem onSelect={() => commands.details(row)}><Info size={17} aria-hidden />Details</MenuItem>}
-      {!crawled ? (
-        <>
-          <hr />
-          <MenuItem onSelect={() => commands.trash([row])}><Trash2 size={17} aria-hidden />Move to trash</MenuItem>
-        </>
-      ) : null}
+      <hr />
+      <MenuItem onSelect={() => commands.trash([row])}><Trash2 size={17} aria-hidden />{deletionOf(view, crawl, [row]).label}</MenuItem>
       {showProviders && providersMenu ? (
         <ProviderChecklist
           anchor={providersMenu.anchor}

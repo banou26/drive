@@ -15,6 +15,7 @@ import IconButton from '../shared/icon-button'
 import Menu from '../shared/menu'
 import MenuItem from '../shared/menu-item'
 import { dropStyle } from './list-style'
+import { shownFolder } from './listed'
 
 export const crumbsStyle = css`
   display: flex;
@@ -105,7 +106,7 @@ const withProvider = (href: string, providerFilter?: string | null) => {
   return `${href}${sep}provider=${encodeURIComponent(providerFilter)}`
 }
 
-/** "Files" and each folder down to the open one. Every crumb is a link, and Drive folders accept dropped files. */
+/** "Files" and each folder down to the open one. Every crumb is a link, and files can be dropped on it. */
 const Breadcrumb = ({ folderId, crawledPath = null, providerFilter, drag, onMenu }: Props) => {
   const { view } = useLibrary()
   const [, navigate] = useLocation()
@@ -131,6 +132,7 @@ const Breadcrumb = ({ folderId, crawledPath = null, providerFilter, drag, onMenu
             key: `crawl:${subpath}`,
             name: segment,
             href: withProvider(`/files?path=${encodeURIComponent(subpath)}`, providerFilter),
+            dropTarget: shownFolder(view, subpath),
             current: index === all.length - 1,
           }
         }),
