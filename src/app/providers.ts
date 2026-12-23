@@ -41,6 +41,8 @@ type Deps = Parts & {
 /** Per-file provider toggle commands, serialized per content so concurrent toggles cannot drop the last copy. */
 export const createProviders = (deps: Deps): ProviderCommands => {
   const { library } = deps
+  // Not the seed of the browser: another of its tabs may be at the same copy, and drops the one it made when that is for nothing.
+  const parts: Parts = { ...deps, seed: crypto.randomUUID() }
   const queues = new Map<Id, Promise<unknown>>()
   const listeners = new Set<() => void>()
   const active: ProviderUpdate[] = []
@@ -117,7 +119,7 @@ export const createProviders = (deps: Deps): ProviderCommands => {
             }
             return
           }
-          await replicate(deps, content, backendId, deps.health, { clearOmit: true })
+          await replicate(parts, content, backendId, deps.health, { clearOmit: true })
           if (backendId === FKN_BACKEND) deps.refreshQuota?.()
           return
         }

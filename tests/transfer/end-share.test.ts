@@ -318,6 +318,21 @@ describe('endShare', () => {
       expect(away.library.view().shares.get(shareId)?.ending).toBe(true)
     })
 
+    // It would be stored for whoever signs in next.
+    test('leave no list of a new one behind when the session is closed meanwhile', async () => {
+      const { d, away, shareId, making } = await twoDevices()
+      await d.library.commit([{ e: 'share', id: shareId, g: 'ending', v: true }])
+      await away.library.sync()
+      let lists = 0
+      away.wraps.set(FKN_BACKEND, backend => ({ ...backend, put: (...args) => {
+        if (args[0] instanceof Blob) lists++
+        else away.library.close()
+        return backend.put(...args)
+      } }))
+      await expect(making()).rejects.toThrow('The library is closed.')
+      expect(lists).toBe(0)
+    })
+
     // As a large video on a weak connection. The person has just stopped the link to make it again without places.
     test('hold up no new one when a file cannot be stored again now, whose old copy goes once the new one ends too', async () => {
       const { w, d, away, shareId, texts, making } = await twoDevices()

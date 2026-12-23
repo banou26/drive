@@ -119,8 +119,7 @@ export const replicate = async (
     throw platformError('not-found', 'No other copy of this content can be read.')
   })
   const path = placeOf(library.view(), content.id)
-  // Another tab may still be moving the copy of a file that is switched off and on here, and drops the one it makes.
-  const tag = tagFor(parts, options?.clearOmit ? `${content.id}\0switched` : content.id, target)
+  const tag = tagFor(parts, content.id, target)
   const place = path ? placeFor(library.view(), target, { ...path, tag }) : undefined
   // An FKN copy is what a link hands out, so it gets a key of its own and never the one that opens the other copies.
   const key = target === FKN_BACKEND ? undefined : content.key

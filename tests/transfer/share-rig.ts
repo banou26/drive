@@ -26,7 +26,7 @@ export const manifestOf = async (w: World, share: Share) => {
   return bytes && decodeManifest(bytes)
 }
 
-const MOST_ASKS = 5_000
+const MOST_ASKS = 500
 
 /** Gives up on a link that is made over and over, which would never leave a timer the time to end the test. */
 export const shareParts = (w: World, d: Device) => {

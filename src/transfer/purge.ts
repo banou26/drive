@@ -76,8 +76,11 @@ export const withdraw = async (
   await library.sync()
   const view = library.view()
   const seen = library.status() === 'ready'
-  const kept = ids.flatMap(id => view.contents.get(id) ?? []).filter(({ replicas, omitted }) => seen
-    && replicas.some(({ backendId: other }) => other !== backendId && isAdded(view, other) && !omitted?.includes(other)))
+  const kept = ids.flatMap(id => view.contents.get(id) ?? []).filter(({ replicas, omitted = [] }) => {
+    // Whoever has taken the mark back since asks for the copy again.
+    const isAsked = !omitted.includes(backendId) && replicas.some(replica => replica.backendId === backendId)
+    return seen && !isAsked && replicas.some(({ backendId: other }) => other !== backendId && isAdded(view, other) && !omitted.includes(other))
+  })
   const marked = new Set(lasting ? kept.map(({ id }) => id) : [])
   await library.commit([
     ...kept.flatMap(content => content.replicas.filter(replica => replica.backendId === backendId).flatMap((replica): Draft[] =>

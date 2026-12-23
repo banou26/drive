@@ -1,4 +1,5 @@
 import type { Backend } from '../../src/backends/port'
+import type { Library } from '../../src/library/library'
 
 import { describe, expect, test } from 'vite-plus/test'
 
@@ -6,7 +7,7 @@ import { createCrawl } from '../../src/app/crawl'
 import { createProviders } from '../../src/app/providers'
 import { openContent } from '../../src/backends/open'
 import { crawledFileId } from '../../src/domain/crawl'
-import { FKN_BACKEND } from '../../src/domain/types'
+import { FKN_BACKEND, isFile } from '../../src/domain/types'
 import { platformError } from '../../src/platform/port'
 import { missingCopies } from '../../src/transfer/policy'
 import { ACCOUNT, KEY } from '../library/helpers'
@@ -111,6 +112,37 @@ describe('providers', () => {
     expect(textAt(w.storeOf(nas), replicaOn(clicked.library, 'c-f1', nas)!.locator)).toBe('one')
   })
 
+  test.for([['a file', false], ['a found file', true]] as const)('%s that two tabs copy at once keeps the copy of one when the other drops its own', async ([, isFound]) => {
+    const w = storageWorld()
+    const [one, two] = [await w.device({ seed: 'one browser' }), await w.device({ seed: 'one browser' })]
+    const [box, nas] = [await one.storage.add(dav('Box', false)), await one.storage.add(dav('Nas', false))]
+    await w.storeOf(box).store.put('a.txt', new Blob(['one']))
+    const crawlOf = ({ parts, platform, storage }: typeof one) => createCrawl({ ...parts, files: platform.files, status: storage.status, now: w.server.time })
+    const id = await crawlOf(one).adopt(box, 'a.txt', 1, FKN_BACKEND)
+    await one.addFile('f0', 'a.txt', 'other file', [nas])
+    await two.library.sync()
+    const copy = (device: typeof one) => (isFound ? crawlOf(device).adopt(box, 'a.txt', 1, nas) : createProviders(device.parts).set(id, nas, true))
+    const [looked, dropped] = [Promise.withResolvers<void>(), Promise.withResolvers<void>()]
+    // The first has looked for the last time, and the name of its copy is on its way while the second drops its own.
+    const library: Library = { ...one.library, commit: async drafts => {
+      looked.resolve()
+      await dropped.promise
+      return one.library.commit(drafts)
+    } }
+    two.wraps.set(nas, backend => ({ ...backend, put: async (...args) => {
+      const stored = await backend.put(...args)
+      await looked.promise
+      await two.library.commit([{ e: 'file', id, g: 'trash', v: 1 }])
+      return stored
+    } }))
+    const copying = copy({ ...one, parts: { ...one.parts, library } })
+    await copy(two)
+    dropped.resolve()
+    await copying
+    const node = one.library.view().nodes.get(id)
+    expect(textAt(w.storeOf(nas), replicaOn(one.library, node && isFile(node) ? node.contentId : '', nas)!.locator)).toBe('one')
+  })
+
   test('refuses removing the last remaining provider and keeps the remote copy intact', async () => {
     const { w, d, providers } = await setup()
     await d.addFile('f1', 'sole.txt', 'keep', [FKN_BACKEND])
@@ -188,6 +220,32 @@ describe('providers', () => {
     const ended = await Promise.allSettled([providers.set('f1', FKN_BACKEND, false), createProviders(away.parts).set('f1', box, false)])
     expect(ended.map(each => each.status)).toContain('rejected')
     for (const each of [d, away, d]) {
+      await each.library.sync()
+      await each.pass()
+    }
+    expect(await d.read('a.txt')).toBe('one')
+  })
+
+  // It is asked for after it was marked here and before the look at that, and the third looks while this one lets go.
+  test('a copy that a second device asks for again stays, though a third one switches off the other', async () => {
+    const { w, d } = await setup()
+    const box = await d.storage.add(dav('Box', false))
+    await d.addFile('f1', 'a.txt', 'one', [FKN_BACKEND, box])
+    const [second, third] = [await w.device(), await w.device()]
+    let [syncs, commits] = [0, 0]
+    const library: Library = {
+      ...d.library,
+      sync: async () => {
+        if (++syncs === 2) await createProviders(second.parts).set('f1', box, true)
+        return d.library.sync()
+      },
+      commit: async drafts => {
+        if (++commits === 2) await createProviders(third.parts).set('f1', FKN_BACKEND, false)
+        return d.library.commit(drafts)
+      },
+    }
+    await createProviders({ ...d.parts, library }).set('f1', box, false).catch(() => {})
+    for (const each of [d, second, third, d]) {
       await each.library.sync()
       await each.pass()
     }

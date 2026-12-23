@@ -149,6 +149,17 @@ describe('evacuate', () => {
     expect(await d.read('a.txt')).toBe('one')
   })
 
+  test('of two devices that empty one storage at once, the second does not say that it kept what the first has seen to', async () => {
+    const { w, d } = await setup()
+    const nas = await d.storage.add(dav('Nas', false))
+    await d.addFile('f1', 'a.txt', 'one', [FKN_BACKEND, nas])
+    const away = await w.device()
+    let first: Promise<unknown> | undefined
+    const library: Library = { ...away.library, sync: () => (first ??= d.storage.evacuate(nas)).then(() => away.library.sync()) }
+    const { evacuate } = createStorage({ library, backends: away.backends }, { relay: away.platform.relay, handles: createMemoryLocalHandles() })
+    expect([await evacuate(nas), await first]).toEqual([{ removed: 1, kept: 0 }, { removed: 1, kept: 0 }])
+  })
+
   // It marks the copies first, and the tab can be closed before the rest.
   test('asked for again after the tab was closed half way, it leaves no mark that keeps a file from being copied there later', async () => {
     const { w, d: first } = await setup()

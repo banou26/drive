@@ -4,6 +4,7 @@ import type { Draft } from '../domain/ops'
 import type { BackendEntry, FolderNode, Id, LibraryView, Node } from '../domain/types'
 import type { FileEntry, Platform } from '../platform/port'
 import type { DownloadParts } from '../transfer/download'
+import type { Parts } from '../transfer/purge'
 import type { StorageStatus } from './storage'
 
 import {
@@ -88,6 +89,8 @@ const CRAWL_READERS = 16
 
 export const createCrawl = (deps: CrawlDeps): CrawlStore => {
   const { library, backends } = deps
+  // As in `createProviders`: another tab may be at the same copy.
+  const parts: Parts = { ...deps, seed: crypto.randomUUID() }
   const makeId = deps.newId ?? (() => crypto.randomUUID())
   const listeners = new Set<() => void>()
   const attempted = new Map<Id, string>()
@@ -396,7 +399,7 @@ export const createCrawl = (deps: CrawlDeps): CrawlStore => {
         if (existingNode) {
           const existing = view.contents.get(existingNode.contentId)
           if (existing && !existing.replicas.some(replica => replica.backendId === targetBackendId)) {
-            await replicate(deps, existing, targetBackendId, deps.health, { clearOmit: true })
+            await replicate(parts, existing, targetBackendId, deps.health, { clearOmit: true })
             if (targetBackendId === FKN_BACKEND) deps.refreshQuota?.()
           }
           return existingNode.id
@@ -419,7 +422,7 @@ export const createCrawl = (deps: CrawlDeps): CrawlStore => {
 
         const fileId = makeId()
         const contentId = makeId()
-        const tag = tagFor(deps, `${sourceBackendId}\0${normalized}\0${source.size}\0${modified}`, targetBackendId)
+        const tag = tagFor(parts, `${sourceBackendId}\0${normalized}\0${source.size}\0${modified}`, targetBackendId)
         const place = placeFor(library.view(), targetBackendId, { path: [...dirNames, fileName].join('/'), tag })
         const stored = await targetBackend.put({ size: source.size, stream: source.read(0, source.size) }, { place })
         const { backendId: storedBackendId, ...targetReplica } = stored.replica
