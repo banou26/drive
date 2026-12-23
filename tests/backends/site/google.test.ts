@@ -610,7 +610,7 @@ describe('root-anchored crawl', () => {
     const crawled = (await crawl.list()).map(item => item.path).sort()
     expect(crawled).toEqual([`${FOLDER}/objects/gd1-managed`, 'Taxes/2025.txt', 'root-note.txt'])
 
-    const source = await crawl.open('Taxes/2025.txt', 9)
+    const source = await crawl.open('Taxes/2025.txt')
     expect(await text(source.read(0, 9))).toBe('tax-notes')
   })
 })

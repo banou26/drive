@@ -611,7 +611,7 @@ describe('root-anchored crawl', () => {
     const crawled = (await crawl.list()).map(item => item.path).sort()
     expect(crawled).toEqual([`${FOLDER}/objects/od1-managed`, 'Taxes/2025.txt', 'external.txt'])
 
-    const source = await crawl.open('Taxes/2025.txt', 14)
+    const source = await crawl.open('Taxes/2025.txt')
     expect(await text(source.read(0, 14))).toBe('onedrive-notes')
   })
 })

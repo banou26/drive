@@ -74,7 +74,7 @@ describe('providers', () => {
       await backend.put(...args)
       throw platformError('unavailable', 'PUT answered 504')
     } }))
-    const copy = () => (isFound ? providers.adopt(nas, 'film.mp4', 12, 1, box) : providers.set('f1', box, true))
+    const copy = () => (isFound ? providers.adopt(nas, 'film.mp4', 1, box) : providers.set('f1', box, true))
     for (let tries = 0; tries < 5; tries++) await expect(copy()).rejects.toMatchObject({ code: 'unavailable' })
     expect(pathsOf(w.storeOf(box))).toEqual([expect.stringMatching(/^film \([\w-]{8}\)\.mp4$/), 'film.mp4'])
   })
@@ -351,7 +351,7 @@ describe('providers', () => {
     expect(providers.view()).toEqual([])
     expect(snapshots).toHaveLength(2)
 
-    const pendingAdopt = providers.adopt(box, 'ext.txt', 8, 1_700_000_000_000, FKN_BACKEND)
+    const pendingAdopt = providers.adopt(box, 'ext.txt', 1_700_000_000_000, FKN_BACKEND)
     expect(providers.view()).toEqual([
       { rowId: crawledFileId(box, 'ext.txt'), contentId: null, name: 'ext.txt', backendId: FKN_BACKEND, enabled: true },
     ])

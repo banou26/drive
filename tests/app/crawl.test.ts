@@ -1,3 +1,5 @@
+import type { Save } from '../../src/transfer/download'
+
 import { describe, expect, test } from 'vite-plus/test'
 
 import { createCrawl } from '../../src/app/crawl'
@@ -115,7 +117,7 @@ describe('crawl', () => {
     })
 
     await crawl.refresh(source)
-    const fileId = await crawl.adopt(source, 'Docs/Taxes/2025.txt', 8, 1_700_000_002_000, FKN_BACKEND)
+    const fileId = await crawl.adopt(source, 'Docs/Taxes/2025.txt', 1_700_000_002_000, FKN_BACKEND)
 
     const view = d.library.view()
     const node = view.nodes.get(fileId)
@@ -151,8 +153,27 @@ describe('crawl', () => {
     await purge(d.parts, ['f1'])
     w.storeOf(box).objects.delete('a.txt')
     const crawl = createCrawl({ ...d.parts, files: d.platform.files, status: d.storage.status, now: w.server.time })
-    await crawl.adopt(source, 'a.txt', 3, 1, box)
+    await crawl.adopt(source, 'a.txt', 1, box)
     expect(pathsOf(w.storeOf(box))).toEqual([expect.stringMatching(/^a \([0-9a-f]{8}\)\.txt$/)])
+    crawl.close()
+  })
+
+  test('a found file that has grown since it was listed is opened, downloaded and copied whole', async () => {
+    const w = storageWorld()
+    const d = await w.device()
+    const [source, box] = [await d.storage.add(dav('Source', false)), await d.storage.add(dav('Box', false))]
+    await w.storeOf(source).store.put('a.txt', new Blob(['one']))
+    const saved: unknown[] = []
+    const save: Save = async (name, { size, read }) => void saved.push([name, size, await new Response(read(new AbortController().signal)).text()])
+    const crawl = createCrawl({ ...d.parts, save, files: d.platform.files, status: async () => 'ready', now: w.server.time })
+    await crawl.refresh(source)
+    await w.storeOf(source).store.put('a.txt', new Blob(['one, two']))
+    expect((await crawl.open(source, 'a.txt')).size).toBe(8)
+    await crawl.download(source, 'a.txt')
+    expect(saved).toEqual([['a.txt', 8, 'one, two']])
+    await crawl.adopt(source, 'a.txt', 1, box)
+    expect(textAt(w.storeOf(box), 'a.txt')).toBe('one, two')
+    await expect(crawl.open(source, 'b.txt')).rejects.toMatchObject({ code: 'not-found' })
     crawl.close()
   })
 
@@ -170,9 +191,9 @@ describe('crawl', () => {
       throw platformError('unavailable', 'PUT answered 504')
     } }))
     const crawl = createCrawl({ ...d.parts, files: d.platform.files, status: d.storage.status, now: w.server.time })
-    await expect(crawl.adopt(source, 'a.txt', 3, 1, box)).rejects.toMatchObject({ code: 'unavailable' })
+    await expect(crawl.adopt(source, 'a.txt', 1, box)).rejects.toMatchObject({ code: 'unavailable' })
     await w.storeOf(source).store.put('a.txt', new Blob(['new and longer']))
-    const id = await crawl.adopt(source, 'a.txt', 14, 2, box)
+    const id = await crawl.adopt(source, 'a.txt', 2, box)
     await arrive!()
     crawl.close()
     const node = d.library.view().nodes.get(id)
@@ -192,7 +213,7 @@ describe('crawl', () => {
     w.storeOf(source).objects.set('a.txt', { bytes: encodeText('one'), modified: 1 })
     const crawl = createCrawl({ ...d.parts, files: d.platform.files, status: d.storage.status, now: w.server.time })
     slow = true
-    const refused = expect(crawl.adopt(source, 'a.txt', 3, 1, box)).rejects.toThrow('closed')
+    const refused = expect(crawl.adopt(source, 'a.txt', 1, box)).rejects.toThrow('closed')
     await writes.arrived
     d.library.close()
     await refused

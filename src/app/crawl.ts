@@ -15,7 +15,6 @@ import { FKN_BACKEND, isFile } from '../domain/types'
 import { decodeCrawl, encodeCrawl } from '../library/crawl-codec'
 import { pool } from '../library/sync'
 import { errorCode, platformError } from '../platform/port'
-import { lazy } from '../transfer/download'
 import { placeFor, targetsOf } from '../transfer/policy'
 import { replicate, tagFor } from '../transfer/reconcile'
 import { download } from '../transfer/streams'
@@ -37,10 +36,10 @@ export type CrawlStore = {
   dropPath: (backendId: Id, locator: string) => void
   /** Clears cached state and deletes persisted `v2/crawl/<id>` when a backend is removed. */
   forgetBackend: (backendId: Id) => void
-  open: (backendId: Id, path: string, size: number, signal?: AbortSignal) => Promise<ByteSource>
-  download: (backendId: Id, path: string, size: number) => Promise<void>
+  open: (backendId: Id, path: string, signal?: AbortSignal) => Promise<ByteSource>
+  download: (backendId: Id, path: string) => Promise<void>
   /** Copies a third-party crawled file onto `targetBackendId` and adopts it into Drive while keeping the source replica. */
-  adopt: (sourceBackendId: Id, path: string, size: number, modified: number, targetBackendId: string) => Promise<Id>
+  adopt: (sourceBackendId: Id, path: string, modified: number, targetBackendId: string) => Promise<Id>
   close: () => void
 }
 
@@ -347,12 +346,12 @@ export const createCrawl = (deps: CrawlDeps): CrawlStore => {
     return next
   }
 
-  const open: CrawlStore['open'] = (backendId, path, size, signal) => {
+  const open: CrawlStore['open'] = (backendId, path, signal) => {
     const normalized = normalizeCrawlPath(path)
     if (!normalized) return Promise.reject(platformError('not-found', 'This file is gone.'))
     const crawl = backends().get(backendId)?.crawl
     if (!crawl) return Promise.reject(platformError('not-found', 'This storage is not available here.'))
-    return crawl.open(normalized, size, signal)
+    return crawl.open(normalized, signal)
   }
 
   return {
@@ -377,18 +376,11 @@ export const createCrawl = (deps: CrawlDeps): CrawlStore => {
     dropPath,
     forgetBackend,
     open,
-    download: (backendId, path, size) => {
-      const normalized = normalizeCrawlPath(path)
-      if (!normalized) return Promise.reject(platformError('not-found', 'This file is gone.'))
-      const name = normalized.split('/').at(-1) ?? 'file'
-      const crawl = backends().get(backendId)?.crawl
-      if (!crawl) return Promise.reject(platformError('not-found', 'This storage is not available here.'))
-      return (deps.save ?? download)(name, {
-        size,
-        read: signal => lazy(async () => (await crawl.open(normalized, size, signal)).read(0, size, signal)),
-      })
+    download: async (backendId, path) => {
+      const { size, read } = await open(backendId, path)
+      return (deps.save ?? download)(path.split('/').at(-1) ?? 'file', { size, read: signal => read(0, size, signal) })
     },
-    adopt: (sourceBackendId, path, size, modified, targetBackendId) => {
+    adopt: (sourceBackendId, path, modified, targetBackendId) => {
       const normalized = normalizeCrawlPath(path)
       if (!normalized) return Promise.reject(new Error('This file is gone.'))
       if (sourceBackendId === targetBackendId) return Promise.reject(new Error('Choose another storage.'))
@@ -416,7 +408,7 @@ export const createCrawl = (deps: CrawlDeps): CrawlStore => {
         const targetBackend = stores.get(targetBackendId)
         if (!targetBackend) throw new Error('This storage is not available here.')
 
-        const source = await sourceBackend.crawl.open(normalized, size)
+        const source = await sourceBackend.crawl.open(normalized)
         const latestView = library.view()
         const segments = normalized.split('/')
         const rawFileName = segments.pop() ?? 'file'
@@ -427,7 +419,7 @@ export const createCrawl = (deps: CrawlDeps): CrawlStore => {
 
         const fileId = makeId()
         const contentId = makeId()
-        const tag = tagFor(deps, `${sourceBackendId}\0${normalized}\0${size}\0${modified}`, targetBackendId)
+        const tag = tagFor(deps, `${sourceBackendId}\0${normalized}\0${source.size}\0${modified}`, targetBackendId)
         const place = placeFor(library.view(), targetBackendId, { path: [...dirNames, fileName].join('/'), tag })
         const stored = await targetBackend.put({ size: source.size, stream: source.read(0, source.size) }, { place })
         const { backendId: storedBackendId, ...targetReplica } = stored.replica

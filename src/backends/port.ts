@@ -48,6 +48,6 @@ export type Backend = {
   /** Separate read and list access to unencrypted third-party files outside Drive's own managed objects. */
   crawl?: {
     list: () => Promise<CrawledObject[]>
-    open: (path: string, size: number, signal?: AbortSignal) => Promise<ByteSource>
+    open: (path: string, signal?: AbortSignal) => Promise<ByteSource>
   }
 }

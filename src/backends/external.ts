@@ -105,8 +105,13 @@ export const createExternalBackend = (
   const toRawPath = (path: string) => crawlLocatorOf(entry, path)
   const crawl: NonNullable<Backend['crawl']> = {
     list: () => guard(raw.list(entry.kind === 'site' ? '/' : '')),
-    open: async (path, size, signal) =>
-      ({ size, read: (start, end, readSignal) => guardStream(raw.read(toRawPath(path), start, end, readSignal ?? signal)) }),
+    open: async (path, signal) => {
+      const locator = toRawPath(path)
+      // Not the size it was listed with, or a file that has grown since is read without its end.
+      const size = await guard(raw.size(locator))
+      if (size === null) throw platformError('not-found', 'This file is gone.')
+      return { size, read: (start, end, readSignal) => guardStream(raw.read(locator, start, end, readSignal ?? signal)) }
+    },
   }
 
   if (entry.encrypted) {

@@ -294,7 +294,7 @@ const FilesPage = ({ folderId }: { folderId: Id | null }) => {
     },
     download: picked => {
       if (picked.length === 1 && picked[0]?.crawled && !picked[0].crawled.folder) {
-        run(session.crawl.download(picked[0].crawled.backendId, picked[0].crawled.path, picked[0].size ?? 0))
+        run(session.crawl.download(picked[0].crawled.backendId, picked[0].crawled.path))
         return
       }
       const driveRows = picked.filter(item => !item.crawled)

@@ -363,7 +363,7 @@ const RowMenu = ({ row, anchor, commands, current, onError, onClose }: Props) =>
     const work = activeFileId
       ? session.providers.set(activeFileId, targetId, !currentlyChecked)
       : crawled && !crawled.folder && !currentlyChecked
-        ? session.providers.adopt(crawled.backendId, crawled.path, row.size ?? 0, row.date, targetId)
+        ? session.providers.adopt(crawled.backendId, crawled.path, row.date, targetId)
         : null
     if (!work) return
     void work.catch((failure: unknown) => {

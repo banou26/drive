@@ -180,7 +180,7 @@ const OpenCrawled = ({
     work.catch((failure: unknown) => setError({ id, text: messageOf(failure) }))
   }
 
-  const download = () => run(session.crawl.download(backendId, path, size))
+  const download = () => run(session.crawl.download(backendId, path))
 
   const onKeyDown = (event: KeyboardEvent<HTMLDialogElement>) => {
     if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return
@@ -221,7 +221,7 @@ const OpenCrawled = ({
         <div css={bodyStyle}>
           <IconButton css={edgeStyle} icon={ChevronLeft} label="Previous" disabled={!previous} onClick={() => previous && viewer.show(previous)} />
           <div>
-            <FileBody key={id} id={id} name={name} size={size} load={() => session.crawl.open(backendId, path, size)} onDownload={download} />
+            <FileBody key={id} id={id} name={name} size={size} load={() => session.crawl.open(backendId, path)} onDownload={download} />
           </div>
           <IconButton css={edgeStyle} icon={ChevronRight} label="Next" disabled={!next} onClick={() => next && viewer.show(next)} />
           {error?.id === id ? <p role="alert" css={errorStyle}>{error.text}</p> : null}

@@ -27,7 +27,7 @@ export type ProviderCommands = {
   /** Copies a file to `backendId` or leaves its copy there to the reconciler to remove. Refuses for its last copy or an FKN copy a link opens. */
   set: (fileId: Id, backendId: string, enabled: boolean) => Promise<void>
   /** Copies a crawled file onto `targetBackendId` and adopts it into Drive while tracking in-flight state. */
-  adopt: (sourceBackendId: Id, path: string, size: number, modified: number, targetBackendId: string) => Promise<Id>
+  adopt: (sourceBackendId: Id, path: string, modified: number, targetBackendId: string) => Promise<Id>
   close: () => void
 }
 
@@ -131,7 +131,7 @@ export const createProviders = (deps: Deps): ProviderCommands => {
         deps.onRemoved?.(backendId, replica.locator)
       }).finally(() => remove(entry))
     },
-    adopt: (sourceBackendId, path, size, modified, targetBackendId) => {
+    adopt: (sourceBackendId, path, modified, targetBackendId) => {
       if (!deps.adopt) return Promise.reject(new Error('This storage is not available here.'))
       const normalized = normalizeCrawlPath(path)
       if (normalized === null) return Promise.reject(new Error('This file is gone.'))
@@ -145,7 +145,7 @@ export const createProviders = (deps: Deps): ProviderCommands => {
         enabled: true,
       }
       add(entry)
-      return deps.adopt(sourceBackendId, normalized, size, modified, targetBackendId).finally(() => remove(entry))
+      return deps.adopt(sourceBackendId, normalized, modified, targetBackendId).finally(() => remove(entry))
     },
     close: () => {
       listeners.clear()
