@@ -300,6 +300,15 @@ describe('endShare', () => {
       expect(lists).toBeLessThanOrEqual(3)
     })
 
+    test('but one to other files does not wait for it', async () => {
+      const { w, d, away, shareId } = await twoDevices()
+      await d.library.commit([{ e: 'share', id: shareId, g: 'ending', v: true }, ...folder('other', 'Other')])
+      await d.addFile('f6', 'f6.txt', 'six', [FKN_BACKEND], 'other')
+      await away.library.sync()
+      await createShare(shareParts(w, away), { kind: 'folder', target: 'other' })
+      expect(away.library.view().shares.get(shareId)?.ending).toBe(true)
+    })
+
     test.for([['another device', false], ['the same device', true]] as const)('leave it every file when it ends on %s while the list of the new one is stored', async ([, same]) => {
       const { w, d, away, shareId, texts, making } = await twoDevices()
       await endShare(d.parts, shareId)

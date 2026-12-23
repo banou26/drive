@@ -649,7 +649,7 @@ group('what Google Takeout writes beside a photo', () => {
     ['the start of a place', '"geoData":{"latitude":1,'.repeat(40_000)],
     ['the start of a text', '\\"'.repeat(80_000)],
     ['the start of a text, cut short', `${'\\"'.repeat(80_000)}\\`],
-    ['the start of a text with a broken line', '"\\\n'.repeat(50_000)],
+    ['the start of a text, with a line broken in it', `${'\\"'.repeat(80_000)}\\\n`],
   ])('that is nothing but %s again and again is done at once', async ([, text]) => {
     const file = new TextEncoder().encode(`{"photoTakenTime":{${text}`)
     const start = performance.now()

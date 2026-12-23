@@ -124,7 +124,7 @@ describe('keeping a link alive', () => {
   })
 
   // Two devices that store a copy again in the same moment name the later one, and a link may list the other.
-  test('collect keeps a copy that only the list of a live link names, and removes it once the link is dead', async () => {
+  test('collect keeps a copy that only the list of a live link names, and removes it once the link is ending', async () => {
     const { w, d, share } = await setup()
     const id = await share('folder', 'top')
     const [, [contentId, locator]] = d.library.view().shares.get(id)!.exposed as [unknown, [string, string]]
@@ -134,7 +134,7 @@ describe('keeping a link alive', () => {
     const parts = { ...d.parts, journal: createMemoryJobStore() }
     await collect(parts, w.server.time())
     expect(w.server.state.objects.has(locator)).toBe(true)
-    await d.library.commit([{ e: 'share', id, g: 'dead', v: true }])
+    await d.library.commit([{ e: 'share', id, g: 'ending', v: true }])
     await collect(parts, w.server.time())
     expect([w.server.state.objects.has(locator), w.server.state.objects.has(replica.locator)]).toEqual([false, true])
   })
