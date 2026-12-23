@@ -5,13 +5,15 @@ import type { Id, LibraryView } from '../domain/types'
 import type { Library } from '../library/library'
 
 import { sealedSize } from '../backends/fkn'
+import { tagOf } from '../backends/place'
 import { createSha256 } from '../crypto/sha256'
-import { safeName } from '../domain/name'
+import { MAX_NAME, safeName } from '../domain/name'
 import { childrenOf } from '../domain/tree'
 import { FKN_BACKEND, isFile } from '../domain/types'
 import { errorCode, platformError } from '../platform/port'
 import { foldersUnder, liveFolder, mimeOf, newFolder } from './plan'
 import { pass, targetsOf } from './policy'
+import { isAdded } from './purge'
 import { drop } from './reconcile'
 
 /** A file an app hands over. `path` names it from the app's own folder, with `/` between the folders and the name. */
@@ -45,9 +47,17 @@ const bytesOf = (file: HandedFile, hash: Sha256): ReadableStream<Uint8Array> => 
   }, { highWaterMark: 0 })
 }
 
+/** A name Drive accepts. One that is too long is cut before its extension and gets a tag, or two that begin alike would be one file. */
+const nameOf = (name: string): string => {
+  const whole = safeName(name, Infinity)
+  if (whole.length <= MAX_NAME) return whole
+  const end = ` (${tagOf(whole)})${/\.[^. ]{1,20}$/.exec(whole)?.[0] ?? ''}`
+  return `${safeName(whole, MAX_NAME - end.length)}${end}`
+}
+
 /** The folders and the name in a path, each one Drive accepts. */
 const partsOf = (path: string) => {
-  const names = path.split('/').filter(name => name !== '' && name !== '.' && name !== '..').map(safeName)
+  const names = path.split('/').filter(name => name !== '' && name !== '.' && name !== '..').map(nameOf)
   return { folders: names.slice(0, -1), name: names.at(-1) ?? 'file' }
 }
 
@@ -68,13 +78,15 @@ const placeIn = (view: LibraryView, app: { id: Id, name: string }, file: HandedF
   const there = childrenOf(view, parent).find(node => {
     if (!isFile(node) || node.name !== name || node.trashedAt !== null) return false
     const content = view.contents.get(node.contentId)
-    return content?.size === file.size && (node.modifiedAt === file.modifiedAt || (sha256 !== undefined && content.sha256 === sha256))
+    const isSame = node.modifiedAt === file.modifiedAt || (sha256 !== undefined && content?.sha256 === sha256)
+    return isSame && content?.size === file.size && content.replicas.some(({ backendId }) => isAdded(view, backendId))
   })
   const made: Draft[] = own === null ? [...newFolder(root, app.name, null, context.now), { e: 'app', id: app.id, g: 'folder', v: root }] : []
   return { parent, name, drafts: [...made, ...under.drafts], there: there && { id: there.id, folder }, folder }
 }
 
 const pause = (ms: number, signal?: AbortSignal) => new Promise<void>((resolve, reject) => {
+  signal?.throwIfAborted()
   const timer = setTimeout(resolve, ms)
   signal?.addEventListener('abort', () => {
     clearTimeout(timer)
@@ -121,9 +133,14 @@ export const saveFile = async (
   const { library, fkn } = parts
   const { signal } = options
   const context = { now: options.now(), newId: options.newId ?? (() => crypto.randomUUID()) }
+  /** One that is there may be of another save, which is not stored itself yet. */
+  const stay = async (there: SavedFile) => {
+    await library.commit([])
+    return there
+  }
   const before = placeIn(library.view(), app, file, context)
   if (!before) return null
-  if (before.there) return before.there
+  if (before.there) return stay(before.there)
   if (sealedSize(file.size) > await parts.room()) throw platformError('quota', 'This file does not fit.')
 
   const stored = await store(parts, file, options)
@@ -136,7 +153,7 @@ export const saveFile = async (
   if (!after || after.there || signal?.aborted) {
     await drop(library, fkn, { id: contentId, ...blob, replicas: [] }, stored.replica)
     signal?.throwIfAborted()
-    return after?.there ?? null
+    return after?.there ? stay(after.there) : null
   }
   const { backendId, ...replica } = stored.replica
   await library.commit([

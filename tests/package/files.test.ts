@@ -2,6 +2,7 @@
 // yes as it is stored now, and each thing in the way has a word of its own that the app turns into a line for the person.
 import type { Access, FileToSave } from '../../src/package/contract'
 import type { Platform } from '../../src/platform/port'
+import type { FakeDevice } from '../fake/platform'
 
 import { afterEach, describe, expect, test, vi } from 'vite-plus/test'
 
@@ -9,6 +10,7 @@ import { createApps } from '../../src/app/apps'
 import { followAccount } from '../../src/app/follow'
 import { createFknBackend, roomIn } from '../../src/backends/fkn'
 import { APPS } from '../../src/domain/apps'
+import { isFile } from '../../src/domain/types'
 import { createLibrary } from '../../src/library/library'
 import { askerOf, filesFor } from '../../src/package/files'
 import { createFakePlatform } from '../fake/platform'
@@ -24,10 +26,16 @@ afterEach(() => {
 
 const world = () => {
   const server = createFakeServer({ now: () => 1_700_000_000_000 })
-  const tab = (options: { account?: string | null, locked?: boolean, files?: Partial<Platform['files']>, login?: Platform['account']['login'] } = {}) => {
-    const { account = 'alice', locked, files, login } = options
+  const tab = (options: {
+    account?: string | null
+    locked?: boolean
+    files?: Partial<Platform['files']>
+    /** What FKN does otherwise with the account. */
+    signIn?: (device: FakeDevice) => Partial<Platform['account']>
+  } = {}) => {
+    const { account = 'alice', locked, files, signIn } = options
     const device = createFakePlatform(server, { account, locked })
-    const platform = { ...device, files: { ...device.files, ...files }, account: { ...device.account, ...(login ? { login } : {}) } }
+    const platform = { ...device, files: { ...device.files, ...files }, account: { ...device.account, ...signIn?.(device) } }
     const app = followAccount(platform, who => {
       const library = createLibrary({ files: platform.files, now: server.time, flushDelay: 0 })
       return { account: who, library, fkn: createFknBackend(platform.objects), room: async () => roomIn(await platform.files.quota()), close: library.close }
@@ -129,11 +137,41 @@ describe('the question', () => {
     expect(question).toHaveBeenCalledTimes(1)
   })
 
+  test('comes after signing in, also when FKN tells of the account once more while Drive reads it', async () => {
+    const { tab } = world()
+    const slow = tab({ account: null, signIn: device => ({
+      login: async () => {
+        const done = await device.account.login()
+        setTimeout(() => void device.signIn(device.currentAccount()!), 0)
+        return done
+      },
+      info: async () => {
+        await new Promise(resolve => setTimeout(resolve, 5))
+        return device.account.info()
+      },
+    }) })
+    expect(await stateOf(slow.drive.ask())).toBe('allowed')
+    expect(slow.question).toHaveBeenCalledTimes(1)
+  })
+
+  test('is not answered for someone else who has signed in meanwhile', async () => {
+    const { tab } = world()
+    const { drive, question, device, app } = tab()
+    question.mockImplementationOnce(async () => {
+      const before = app.state().session
+      await device.switchAccount('bob')
+      await vi.waitFor(() => expect(app.state().session).not.toBe(before))
+      return true
+    })
+    expect(await drive.ask()).toEqual({ state: 'ask' })
+    expect([await stateOf(tab().drive.access()), await stateOf(tab({ account: 'bob' }).drive.access())]).toEqual(['ask', 'ask'])
+  })
+
   test('is not asked when signing in or unlocking is dismissed', async () => {
     const { tab } = world()
     const locked = tab({ locked: true, files: { unlock: async () => false } })
     expect([await locked.drive.access(), await locked.drive.ask()]).toEqual([{ state: 'locked' }, { state: 'locked' }])
-    const out = tab({ account: null, login: async () => false })
+    const out = tab({ account: null, signIn: () => ({ login: async () => false }) })
     expect(await out.drive.ask()).toEqual({ state: 'signed-out' })
     expect(locked.question).not.toHaveBeenCalled()
     expect(out.question).not.toHaveBeenCalled()
@@ -243,11 +281,19 @@ describe('saving', () => {
     expect(sleep).toHaveBeenCalledTimes(1)
   })
 
+  // The first is refused only once its bytes are stored, the second would count as Drive's own small pictures.
+  test.for([[['text/plain']], ['application/x-drive-pack']])('takes the type %j for none', async ([type]) => {
+    const { drive, library } = await allowed()
+    const id = idOf(await drive.save(file('a.txt', 'one', { type: type as string })))
+    const node = library.view().nodes.get(id)
+    expect(library.view().contents.get(node && isFile(node) ? node.contentId : '')?.mime).toBe('application/octet-stream')
+  })
+
   test('is refused as unavailable for a person who is signed out', async () => {
     expect(await world().tab({ account: null }).drive.save(file('a.txt'))).toEqual({ refused: 'unavailable' })
   })
 
-  test.for([{ path: 3 }, { size: -1 }, { size: 1.5 }, { modifiedAt: Number.NaN }, { read: 'bytes' }])('throws at an app that hands over %j', async fields => {
+  test.for([{ path: 3 }, { size: -1 }, { size: 1.5 }, { modifiedAt: Number.NaN }, { modifiedAt: 8.7e15 }, { read: 'bytes' }])('throws at an app that hands over %j', async fields => {
     const { drive } = await allowed()
     await expect(drive.save(file('a.txt', 'one', fields as unknown as Partial<FileToSave>))).rejects.toThrow('drive: save takes')
   })

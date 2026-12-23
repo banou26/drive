@@ -1,6 +1,7 @@
 import type { Media } from '../domain/types'
 import type { Exif } from './exif'
 
+import { isTime } from '../domain/clock'
 import { kindOf } from '../domain/sniff'
 import { EXIF_BYTES, readExif } from './exif'
 import { readHeifExif, readHeifSize } from './heif'
@@ -11,8 +12,6 @@ export type Decode = (file: Blob) => Promise<{ width: number, height: number } |
 
 const MINUTE = 60_000
 
-// Any time a `Date` can hold: a scan of an old print carries a capture date before 1970.
-const isTime = (value: number | undefined): value is number => Number.isSafeInteger(value) && Math.abs(value as number) <= 8.64e15
 const isSize = (value: number) => (Number.isSafeInteger(value) && value >= 0 ? value : 0)
 
 const bytesOf = async (file: Blob, start: number, end: number) => new Uint8Array(await file.slice(start, end).arrayBuffer())

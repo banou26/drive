@@ -1,4 +1,4 @@
-const MAX_NAME = 255
+export const MAX_NAME = 255
 
 const isControl = (char: string) => {
   const code = char.charCodeAt(0)
@@ -14,9 +14,14 @@ export const validName = (name: string): string | null => {
 
 /**
  * A name a link can carry for a file whose own name is not a valid one (a file keeps whatever name it was uploaded
- * with): control characters and `/` become `_`, it is cut to 255 characters, and an empty result reads `file`.
+ * with): control characters and `/` become `_`, it is cut to `max` characters, never inside of one that takes two, and
+ * an empty result reads `file`.
  */
-export const safeName = (name: string): string => {
-  const cleaned = Array.from(name.trim(), char => (isControl(char) || char === '/' ? '_' : char)).join('').slice(0, MAX_NAME).trim()
-  return cleaned === '' ? 'file' : cleaned
+export const safeName = (name: string, max = MAX_NAME): string => {
+  let cleaned = ''
+  for (const char of name.trim()) {
+    if (cleaned.length + char.length > max) break
+    cleaned += isControl(char) || char === '/' ? '_' : char
+  }
+  return cleaned.trim() || 'file'
 }

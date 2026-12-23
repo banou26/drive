@@ -7,6 +7,7 @@ import type { Access, DriveFiles, FileToSave, SaveOptions, SaveRefusal } from '.
 
 import { createApps } from '../app/apps'
 import { APPS, appKey } from '../domain/apps'
+import { isTime } from '../domain/clock'
 import { isTrashed, parentOf } from '../domain/tree'
 import { isFile } from '../domain/types'
 import { errorCode } from '../platform/port'
@@ -86,7 +87,7 @@ const addressOf = (view: LibraryView, id: Id): string | null => {
 
 const isFileToSave = (file: FileToSave) =>
   typeof file?.path === 'string' && Number.isSafeInteger(file.size) && file.size >= 0
-  && Number.isSafeInteger(file.modifiedAt) && typeof file.read === 'function'
+  && isTime(file.modifiedAt) && typeof file.read === 'function'
 
 /**
  * What an app is answered on its connection. `question` draws Drive's question and answers whether the person said yes.
@@ -145,10 +146,12 @@ export const filesFor = (app: App<Files>, asker: Asker, options: {
         await app.state().session?.library.unlock().catch(() => {})
         found = await access()
       }
+      const { session } = app.state()
       if (found.state !== 'ask' || !await options.question(asker.name)) return found
       const files = await open()
       if (typeof files === 'string') return { state: files }
-      await createApps(files.library, { now }).allow(asker.id)
+      // Someone else may be signed in by now, and was not asked.
+      if (files === session) await createApps(files.library, { now }).allow(asker.id)
       return access()
     },
     save: async (file: FileToSave, { onProgress, signal }: SaveOptions = {}) => {

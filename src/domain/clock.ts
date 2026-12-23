@@ -2,6 +2,9 @@ import type { Stamp } from './types'
 
 const COUNTER_LIMIT = 36 ** 4
 
+/** Any time in ms that a `Date` can hold, also before 1970. */
+export const isTime = (value: number | undefined): value is number => Number.isSafeInteger(value) && Math.abs(value as number) <= 8.64e15
+
 export type Clock = {
   next: (wall: number) => Stamp
   observe: (stamp: Stamp) => void

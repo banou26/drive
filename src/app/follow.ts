@@ -39,14 +39,19 @@ export const followAccount = <S extends Held>(platform: Pick<Platform, 'account'
     void session?.library.sync(initialList)
   }
 
-  const refresh = async () => {
+  const read = async (): Promise<void> => {
     const turn = ++asked
     const prefetched = turn === 1 && state.phase === 'loading' && !state.session
       ? platform.files.list().catch(() => null)
       : null
     const account = await platform.account.info().catch(() => null)
-    if (turn === asked) apply(account, account && prefetched ? () => prefetched : undefined)
+    if (turn !== asked) return latest
+    apply(account, account && prefetched ? () => prefetched : undefined)
   }
+
+  let latest: Promise<void> = Promise.resolve()
+  /** Resolves once the account of now is applied, by a later call when there is one. */
+  const refresh = () => (latest = read())
 
   void refresh()
   void platform.account.onChange(() => void refresh()).then(stop => {

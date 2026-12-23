@@ -6,12 +6,15 @@ import { describe, expect, test, vi } from 'vite-plus/test'
 
 import { createProviders } from '../../src/app/providers'
 import { hashFile } from '../../src/crypto/sha256'
+import { fknCopy, linkedOf } from '../../src/domain/share-manifest'
 import { pathOf } from '../../src/domain/tree'
 import { FKN_BACKEND, isFile } from '../../src/domain/types'
 import { platformError } from '../../src/platform/port'
 import { purge } from '../../src/transfer/purge'
 import { shareFile, stopSharing } from '../../src/transfer/reshare'
 import { saveFile } from '../../src/transfer/save'
+import { KEY } from '../library/helpers'
+import { textAnonymously } from './share-rig'
 import { dav, pathsOf, storageWorld } from './storage-rig'
 
 const APP = { id: 'app1', name: 'Ripple' }
@@ -122,6 +125,23 @@ describe('a file of an app', () => {
     expect(whereIs(d, await save(d, handed(path!, 'one')))).toBe(where)
   })
 
+  test('with a name that is too long is cut before its extension, and never taken for another one that begins alike', async () => {
+    const { d } = await setup()
+    const long = 'n'.repeat(240)
+    const names = [`${long}.part1.of.many.rar`, `${long}.part2.of.many.rar`, `m${'\u{1F3AC}'.repeat(130)}`, 'n'.repeat(255)]
+    const ids: Array<string | null> = []
+    for (const name of names) ids.push(await save(d, handed(`${name}/${name}`, 'one')))
+    expect(new Set(ids).size).toBe(names.length)
+    const stored = ids.map(id => d.library.view().nodes.get(id!)!.name)
+    expect(stored).toEqual([
+      expect.stringMatching(/^n{240} \(f[0-9a-f]{7}\)\.rar$/),
+      expect.stringMatching(/^n{240} \(f[0-9a-f]{7}\)\.rar$/),
+      expect.stringMatching(/^m\u{1F3AC}{121} \(f[0-9a-f]{7}\)$/u),
+      names[3],
+    ])
+    for (const [index, name] of names.entries()) expect(await save(d, handed(`${name}/${name}`, 'one'))).toBe(ids[index])
+  })
+
   test('that is there already is not stored again, and one that changed is', async () => {
     const { w, d } = await setup()
     const id = await save(d, handed('a.txt', 'one'))
@@ -133,6 +153,51 @@ describe('a file of an app', () => {
       expect(await save(d, other)).not.toBe(id)
     }
     expect(w.server.ownObjects('alice')).toHaveLength(4)
+  })
+
+  // The app may delete its own file once it is told that this one is saved.
+  test.for([['is asked for', false], ['has its bytes stored', true]] as const)('that is of a save which is not stored itself yet is given back only once it is, when it %s', async ([, late]) => {
+    const w = storageWorld()
+    let full = false
+    const d = await w.device({ files: files => ({ ...files, write: async (path, bytes) => {
+      if (full) throw platformError('unavailable', 'Down')
+      return files.write(path, bytes)
+    } }) })
+    await allow(d)
+    const other = Promise.withResolvers<void>()
+    const begin = () => {
+      full = true
+      void d.library.commit([
+        { e: 'folder', id: 'own', g: 'born', v: 1 }, { e: 'folder', id: 'own', g: 'name', v: 'Ripple' }, { e: 'folder', id: 'own', g: 'parent', v: null },
+        { e: 'app', id: APP.id, g: 'folder', v: 'own' },
+        { e: 'content', id: 'c1', g: 'blob', v: { size: 3, mime: '', key: KEY, sha256 } }, { e: 'content', id: 'c1', g: 'replica', k: FKN_BACKEND, v: replica },
+        { e: 'file', id: 'f1', g: 'born', v: 1 }, { e: 'file', id: 'f1', g: 'name', v: 'a.txt' }, { e: 'file', id: 'f1', g: 'parent', v: 'own' },
+        { e: 'file', id: 'f1', g: 'body', v: { contentId: 'c1', modifiedAt: late ? 6 : 5 } },
+      ]).then(other.resolve)
+    }
+    const { replica: { backendId: _, ...replica } } = await d.backends().get(FKN_BACKEND)!.put(new Blob(['one']), { key: KEY })
+    const sha256 = await hashFile(new Blob(['one']))
+    if (late) during(d, FKN_BACKEND, async () => begin())
+    else begin()
+    const told = vi.fn()
+    const saving = saved(d, handed('a.txt', 'one')).then(told)
+    await new Promise(resolve => setTimeout(resolve, 30))
+    expect(told).not.toHaveBeenCalled()
+    full = false
+    await d.library.sync()
+    await other.promise
+    await saving
+    expect(told).toHaveBeenCalledWith({ id: 'f1', folder: null })
+  })
+
+  test('that has no copy left is stored again', async () => {
+    const { d } = await setup()
+    const id = await save(d, handed('a.txt', 'one'))
+    const node = d.library.view().nodes.get(id!)
+    await d.library.commit([{ e: 'content', id: node && isFile(node) ? node.contentId : '', g: 'replica', k: FKN_BACKEND, v: null }])
+    const again = await save(d, handed('a.txt', 'one'))
+    const stored = d.library.view().nodes.get(again!)
+    expect(d.library.view().contents.get(stored && isFile(stored) ? stored.contentId : '')?.replicas).toHaveLength(1)
   })
 
   test('that another device saved under another date is given back, and nothing is stored twice', async () => {
@@ -231,6 +296,16 @@ describe('when the account has no uploads left this hour', () => {
     stop.abort(new Error('enough'))
     await expect(saving).rejects.toThrow('enough')
     expect(tried).toHaveBeenCalledTimes(1)
+  })
+
+  test('it can be stopped just before it waits', async () => {
+    const { d } = await setupUsedUp()
+    const stop = new AbortController()
+    d.wraps.set(FKN_BACKEND, backend => ({ ...backend, put: () => {
+      stop.abort(new Error('enough'))
+      return Promise.reject(platformError('rate', 'No uploads left'))
+    } }))
+    await expect(save(d, handed('a.txt', 'one'), { signal: stop.signal })).rejects.toThrow('enough')
   })
 
   test('it stores nothing for whoever signs in meanwhile', async () => {
@@ -354,6 +429,30 @@ describe('when the person keeps files elsewhere', () => {
     await d.pass()
     expect(w.server.ownObjects('alice')).toEqual([])
     expect(await textOf(d, id)).toBe('one')
+  })
+
+  test('it stays on FKN when another device makes a link that this one has not heard of', async () => {
+    const { w, d } = await setupBox()
+    const id = (await save(d, handed('a.txt', 'one')))!
+    const away = await w.device()
+    const parts = { ...away.parts, now: w.server.time }
+    let sharing: Promise<void> | undefined
+    // It is made once the copy is on the other storage, before this device looks what the others have done.
+    d.wraps.set([...d.library.view().backends.keys()][0]!, backend => ({ ...backend, put: async (...args) => {
+      const stored = await backend.put(...args)
+      const { commit } = d.library
+      d.library.commit = async drafts => {
+        if (drafts.some(draft => draft.g === 'omit')) await (sharing ??= away.library.sync().then(() => shareFile(parts, id)))
+        return commit(drafts)
+      }
+      return stored
+    } }))
+    await d.pass()
+    await sharing
+    const other = await w.device()
+    const node = other.library.view().nodes.get(id)
+    const copy = node && isFile(node) ? fknCopy(other.library.view(), linkedOf(node)) : null
+    expect(await textAnonymously(w, copy!.locator, copy!.key)).toBe('one')
   })
 
   test('it stays on FKN too when that keeps a copy of everything, also once it no longer does', async () => {

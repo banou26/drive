@@ -6,7 +6,7 @@ import type { UploadJob } from './job'
 import { tagOf } from '../backends/place'
 import { isPack } from '../domain/photos'
 import { childrenOf, isTrashed, pathOf } from '../domain/tree'
-import { FKN_BACKEND, isFile } from '../domain/types'
+import { FKN_BACKEND, isFile, PACK_MIME } from '../domain/types'
 import { isLeaving } from './policy'
 
 /** A file the person picked or dropped. `path` names the folders under the target that hold it, outermost first. */
@@ -18,9 +18,9 @@ const IGNORED = new Set(['.ds_store', 'thumbs.db', 'desktop.ini'])
 
 const MAX_MIME = 255
 
-/** The type a file is stored as. */
-export const mimeOf = ({ type }: { type?: string }): string =>
-  (type && type.length <= MAX_MIME ? type : 'application/octet-stream')
+/** The type a file is stored as. Another app can hand over anything, also what marks Drive's own packs of small pictures. */
+export const mimeOf = ({ type }: { type?: unknown }): string =>
+  (typeof type === 'string' && type !== '' && type.length <= MAX_MIME && type !== PACK_MIME ? type : 'application/octet-stream')
 
 export const newFolder = (id: Id, name: string, parent: Id | null, born: number): Draft[] => [
   { e: 'folder', id, g: 'born', v: born },
