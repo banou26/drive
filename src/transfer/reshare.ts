@@ -5,7 +5,7 @@ import type { Content, Id, LibraryView, Replica, Share } from '../domain/types'
 import type { Parts } from './purge'
 
 import { readWhole } from '../backends/open'
-import { exposure, fknCopy, isPhoto, lastingCopy, linkCopyId, linkedOf, originalOf } from '../domain/share-manifest'
+import { fknCopy, isLinked, isPhoto, lastingCopy, linkCopyId, linkedOf, originalOf } from '../domain/share-manifest'
 import { FKN_BACKEND, isFile } from '../domain/types'
 import { patching, placePatches } from '../media/place'
 import { errorCode, platformError } from '../platform/port'
@@ -103,10 +103,6 @@ export const shareFile = async (
   }
 }
 
-/** Whether a live link names the content, but for that of the file `except`. */
-const isLinked = (view: LibraryView, contentId: Id, except?: Id): boolean =>
-  [...exposure(view).get(contentId) ?? []].some(id => id !== except)
-
 /**
  * Whether the copy that an ended link opened has to be taken out of its reach: it is still the content's FKN copy, and no
  * live link names it. The copies of a deleted file go by themselves, but not a link's own, which leaves because of this.
@@ -134,7 +130,7 @@ export const rekey = async (parts: Parts, contentId: Id, fileId?: Id): Promise<v
     return library.commit([{ e: 'content', id: contentId, g: 'dead', v: true }, ...also])
   }
   const lasting = content.omitted?.includes(FKN_BACKEND)
-  if (isWantedOn(view, content, FKN_BACKEND) || await withdraw(parts, FKN_BACKEND, [contentId], { lasting, also }) === 0) {
+  if (isWantedOn(view, content, FKN_BACKEND) || await withdraw(parts, FKN_BACKEND, [contentId], { lasting, also, ending: fileId }) === 0) {
     const source = await backend.open(old, old.key ?? content.key)
     const { replica, key } = await backend.put({ size: source.size, stream: source.read(0, source.size) })
     // That can take minutes, in which another device may have made a link that names the old copy, or replaced that too.

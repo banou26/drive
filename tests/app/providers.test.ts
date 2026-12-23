@@ -10,6 +10,7 @@ import { crawledFileId } from '../../src/domain/crawl'
 import { FKN_BACKEND, isFile } from '../../src/domain/types'
 import { platformError } from '../../src/platform/port'
 import { missingCopies } from '../../src/transfer/policy'
+import { shareFile } from '../../src/transfer/reshare'
 import { ACCOUNT, KEY } from '../library/helpers'
 import { dav, pathsOf, replicaOn, storageWorld, textAt } from '../transfer/storage-rig'
 
@@ -151,6 +152,20 @@ describe('providers', () => {
     await expect(providers.set('f1', FKN_BACKEND, false)).rejects.toThrow('at least one storage')
     expect(replicaOn(d.library, 'c-f1', FKN_BACKEND)).toBeDefined()
     expect(w.server.objectUrls(ACCOUNT)).toEqual(before)
+  })
+
+  test('refuses removing FKN when another device has made a link that this one has not heard of', async () => {
+    const { w, d } = await setup()
+    const box = await d.storage.add(dav('Box', true))
+    await d.addFile('f1', 'a.txt', 'one', [FKN_BACKEND, box])
+    const away = await w.device()
+    let commits = 0
+    const library: Library = { ...d.library, commit: async drafts => {
+      if (++commits === 1) await shareFile({ ...away.parts, now: w.server.time }, 'f1')
+      return d.library.commit(drafts)
+    } }
+    await expect(createProviders({ ...d.parts, library }).set('f1', FKN_BACKEND, false)).rejects.toThrow('Stop sharing this file')
+    expect(replicaOn(d.library, 'c-f1', FKN_BACKEND)).toBeDefined()
   })
 
   test('refuses removing FKN when a live share exposes the content', async () => {

@@ -183,3 +183,7 @@ export const exposure = (view: LibraryView): ReadonlyMap<Id, ReadonlySet<Id>> =>
   exposures.set(view, named)
   return named
 }
+
+/** Whether a live link names the content, but for that of the file `except`. */
+export const isLinked = (view: LibraryView, contentId: Id, except?: Id): boolean =>
+  [...exposure(view).get(contentId) ?? []].some(id => id !== except)

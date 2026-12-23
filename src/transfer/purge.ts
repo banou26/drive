@@ -4,7 +4,7 @@ import type { FileNode, Id, LibraryView } from '../domain/types'
 import type { Library } from '../library/library'
 
 import { packsInUse } from '../domain/photos'
-import { fknCopy, linkName, originalOf } from '../domain/share-manifest'
+import { fknCopy, isLinked, linkName, originalOf } from '../domain/share-manifest'
 import { expiredTrash, isTrashed, subtreeOf } from '../domain/tree'
 import { FKN_BACKEND, isFile } from '../domain/types'
 import { platformError } from '../platform/port'
@@ -13,7 +13,8 @@ import { isLeaving, isPassing, leave, leaveCopy, pass, referencedContents } from
 /** The library, the backends its current view names, what is random but the same each time the app opens on this device, and the clock. */
 export type Parts = { library: Library, backends: () => ReadonlyMap<string, Backend>, seed?: string, now?: () => number }
 
-const isAdded = (view: LibraryView, backendId: string) => backendId === FKN_BACKEND || view.backends.has(backendId)
+/** Whether the person has this storage, FKN's own included. */
+export const isAdded = (view: LibraryView, backendId: string) => backendId === FKN_BACKEND || view.backends.has(backendId)
 
 /**
  * The link of a deleted file as one that is ending, so that `finishEnding` takes the copy it opened out of its reach: a
@@ -63,23 +64,25 @@ export const purge = async ({ library }: Parts, ids: readonly Id[]): Promise<voi
  * Leaves the copies that the contents `ids` have on `backendId` to the reconciler to remove, but never a last one, and
  * answers how many contents another copy stays for. `also` goes in the same commit when there is any. A copy is marked
  * as `omit` first and looked at again once that is stored: of two devices that take the last two copies at once, one
- * sees the other's mark. `lasting` leaves the marks, so that no new copy is made there.
+ * sees the other's mark. An FKN copy stays when a live link opens it, but for that of the file `ending`. `lasting` leaves
+ * the marks, so that no new copy is made there.
  */
 export const withdraw = async (
   { library }: Parts,
   backendId: string,
   ids: readonly Id[],
-  { lasting = false, also = [] }: { lasting?: boolean, also?: readonly Draft[] } = {},
+  { lasting = false, also = [], ending }: { lasting?: boolean, also?: readonly Draft[], ending?: Id } = {},
 ): Promise<number> => {
   const omit = (id: Id, v: boolean): Draft => ({ e: 'content', id, g: 'omit', k: backendId, v })
   await library.commit(ids.map(id => omit(id, true)))
   await library.sync()
   const view = library.view()
   const seen = library.status() === 'ready'
-  const kept = ids.flatMap(id => view.contents.get(id) ?? []).filter(({ replicas, omitted = [] }) => {
+  const kept = ids.flatMap(id => view.contents.get(id) ?? []).filter(({ id, replicas, omitted = [] }) => {
     // Whoever has taken the mark back since asks for the copy again.
     const isAsked = !omitted.includes(backendId) && replicas.some(replica => replica.backendId === backendId)
-    return seen && !isAsked && replicas.some(({ backendId: other }) => other !== backendId && isAdded(view, other) && !omitted.includes(other))
+    const isOpened = backendId === FKN_BACKEND && isLinked(view, id, ending)
+    return seen && !isAsked && !isOpened && replicas.some(({ backendId: other }) => other !== backendId && isAdded(view, other) && !omitted.includes(other))
   })
   const marked = new Set(lasting ? kept.map(({ id }) => id) : [])
   await library.commit([
