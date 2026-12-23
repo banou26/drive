@@ -17,6 +17,7 @@ const art = [pkg.fkn?.background, pkg.fkn?.cover, ...(pkg.fkn?.screenshots ?? []
 const EXPECTED = [
   'LICENSE',
   'README.md',
+  'dist/attach.js',
   'dist/index.d.ts',
   'dist/index.js',
   ...(signed ? ['fkn.json'] : []),
@@ -32,16 +33,18 @@ check(pkg.name === '@banou/drive', `package.json name is ${pkg.name}`)
 check(/^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(-[\w.-]+)?$/.test(pkg.version ?? ''), `package.json version ${pkg.version} is not an exact semver`)
 check(pkg.main === 'dist/index.js', `package.json main is ${pkg.main}`)
 
-const entry = read('dist/index.js')
-check(entry.trim() !== '', 'dist/index.js is missing or empty: run npm run build:package')
-// The publish job has no dependencies installed, and there the file is the one checked here before.
-if (!signed) {
-  const { parseSync } = await import('vite-plus')
-  const { staticImports, dynamicImports, staticExports, importMetas } = parseSync('index.js', entry).module
-  check(staticImports.length === 0, 'dist/index.js contains a static import')
-  check(dynamicImports.length === 0, 'dist/index.js contains a dynamic import()')
-  check(staticExports.length === 0, 'dist/index.js contains an export')
-  check(importMetas.length === 0, 'dist/index.js contains import.meta')
+// The publish job has no dependencies installed, and there the files are the ones checked here before.
+const parse = signed ? null : (await import('vite-plus')).parseSync
+for (const path of [pkg.main, ...(pkg.fkn?.widgets ?? []).map(widget => widget.entry)]) {
+  const code = read(path)
+  check(code.trim() !== '', `${path} is missing or empty: run npm run build:package`)
+  check(!code.includes('process.env'), `${path} reads process.env, which no page has`)
+  if (!parse) continue
+  const { staticImports, dynamicImports, staticExports, importMetas } = parse(path, code).module
+  check(staticImports.length === 0, `${path} contains a static import`)
+  check(dynamicImports.length === 0, `${path} contains a dynamic import()`)
+  check(staticExports.length === 0, `${path} contains an export`)
+  check(importMetas.length === 0, `${path} contains import.meta`)
 }
 
 const report = (json => (Array.isArray(json) ? json[0] : Object.values(json ?? {})[0]))(

@@ -43,6 +43,7 @@ if (fake) {
   check(!text.includes('Memory Files'), 'the memory provider is present')
   check(!text.includes('/__site/'), 'the fake service path /__site/ is present')
   check(!text.includes('drive-fake-eval'), 'the eval channel of the routed Google frames is present')
+  check(!text.includes('The message cannot take these'), 'the picker of the package is present')
   check(html.includes(brokerFrameScript), 'the broker frame script is not inlined')
   check(headers.includes(hash), 'the policy does not allow the broker frame script hash')
   check(directives.includes('connect-src \'self\' https:'), 'the policy does not have connect-src \'self\' https:')

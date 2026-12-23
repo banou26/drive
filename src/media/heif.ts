@@ -238,7 +238,7 @@ export const createIdleCache = <T>(load: () => Promise<T>, idleMs: number, sched
 
 const IDLE_MS = 30_000
 
-const decoder = createIdleCache(
+const decoder = /* @__PURE__ */ createIdleCache(
   () => (import(/* @vite-ignore */ DECODER) as Promise<{ default: () => Libheif }>).then(module => module.default()),
   IDLE_MS,
 )

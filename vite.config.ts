@@ -203,7 +203,7 @@ export default defineConfig(() => {
           rules: { 'no-restricted-imports': restrictedImports([LIB_ONLY_IN_FKN, NO_TESTS]) },
         },
         {
-          files: ['src/platform/fkn.ts', 'src/platform/fkn-files.ts', 'src/package/index.ts'],
+          files: ['src/platform/fkn.ts', 'src/platform/fkn-files.ts', 'src/package/index.ts', 'src/package/serve-picker.ts'],
           rules: { 'no-restricted-imports': restrictedImports([NO_TESTS]) },
         },
         {

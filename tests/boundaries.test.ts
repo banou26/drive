@@ -49,7 +49,7 @@ test('the scan sees the imports it checks', () => {
 
 test('@fkn/lib is imported only by src/platform, and by the package for the apps that connect to it', () => {
   const lib = edges.filter(edge => /^@fkn\/lib(\/|$)/.test(edge.specifier) && !within(edge.file, 'src/platform'))
-  expect(show(lib)).toEqual(['src/package/index.ts -> @fkn/lib/packages'])
+  expect(show(lib)).toEqual(['index', 'serve-picker'].map(name => `src/package/${name}.ts -> @fkn/lib/packages`))
 })
 
 test('@banou/fkn-3p-auth is imported only by src/platform/fkn.ts, both its entries', () => {

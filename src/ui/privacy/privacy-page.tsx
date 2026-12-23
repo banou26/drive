@@ -138,6 +138,10 @@ const PrivacyPage = () => {
           browser and stored in your FKN account. If you keep your files on other storage, Drive moves them there the next
           time it is open.
         </p>
+        <p>
+          Social and other apps can open a window of Drive in which you pick files, folders and albums. The app gets share
+          links to what you picked and sees nothing else of your Drive.
+        </p>
         <h2>Share links</h2>
         <p>
           A share link holds the address of a file's encrypted bytes and, after the #, the key that opens them and the

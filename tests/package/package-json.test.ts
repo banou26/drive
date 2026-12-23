@@ -35,6 +35,13 @@ test('only Ripple may add it, under each address it runs at', () => {
   expect(pkg.fkn.embed).toEqual([`fkn:app:${[...APPS.keys()][0]}`, 'npm:@banou/ripple', 'https://torrent.fkn.app'])
 })
 
+// Any app may open the picker, since a widget's declaration admits its own module whatever `embed` says.
+test('Social finds the picker by its keyword and declaration, whose module a hand publish builds', () => {
+  expect(pkg.keywords).toContain('fkn-extra:social-attach@1')
+  expect(pkg.fkn.widgets).toEqual([{ id: 'attach', title: 'Drive', entry: 'dist/attach.js', protocol: 'social-attach@1' }])
+  expect(pkg.scripts['build:package']).toBe('vp build -c vite.package.config.ts && vp build -c vite.package.config.ts --mode attach')
+})
+
 test('the published package depends on nothing', () => {
   expect(pkg).not.toHaveProperty('dependencies')
 })

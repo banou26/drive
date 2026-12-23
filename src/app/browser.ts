@@ -5,13 +5,11 @@ import type { VideoFrames } from '../transfer/video-thumbs'
 import type { App } from './app'
 
 import { createIdbLocalHandles } from '../backends/local-handles'
-import { browserChannel, browserLocks } from '../library/browser'
+import { browserChannel, browserLocks, keepSynced } from '../library/browser'
 import { createMediaWorker } from '../media/client'
 import { browserPresence } from '../transfer/browser'
 import { createIdbJobStore } from '../transfer/journal'
 import { createApp } from './app'
-
-const SYNC_MS = 30_000
 
 let frames: HTMLDivElement | null = null
 
@@ -81,15 +79,7 @@ export const startApp = (platform: Platform, providers: ReadonlyMap<string, Site
     seed: seed(),
     providers,
   })
-  const visible = () => document.visibilityState === 'visible'
-  const sync = () => void app.sync().catch(() => {})
-  document.addEventListener('visibilitychange', () => {
-    if (visible()) sync()
-  })
-  window.addEventListener('online', sync)
-  setInterval(() => {
-    if (visible()) sync()
-  }, SYNC_MS)
+  keepSynced(app.sync)
   window.addEventListener('beforeunload', event => {
     if (app.state().session?.busy()) event.preventDefault()
   })
