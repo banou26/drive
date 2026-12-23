@@ -92,13 +92,17 @@ const within = async (read: ReadAt, start: number, size: number, find: Find): Pr
 
 type Places = (bytes: Uint8Array) => Array<[at: number, length: number]>
 
-/** Blanks each part that `find` names, with spaces, so XMP stays well formed. */
-const blanking = (find: Places): Find => async (read, size) => {
+/** Blanks each part that `find` names, with spaces, so XMP stays well formed. With `cut` it sees only the bytes at those places. */
+const blanking = (find: Places, cut?: (bytes: Uint8Array) => Uint32Array): Find => async (read, size) => {
   // A size past the end of the file is a broken one.
   if (size > MAX_TEXT && (await read(MAX_TEXT, 1)).length > 0) throw unseen
   const bytes = (await read(0, Math.min(size, MAX_TEXT))).slice()
-  const found = find(bytes)
-  for (const [at, length] of found) bytes.fill(0x20, at, at + length)
+  const from = cut?.(bytes)
+  const found = find(from ? Uint8Array.from(from, at => bytes[at] ?? 0) : bytes)
+  for (const [at, length] of found) {
+    if (from) for (const each of from.subarray(at, at + length)) bytes[each] = 0x20
+    else bytes.fill(0x20, at, at + length)
+  }
   return found.length > 0 ? [{ at: 0, bytes }] : []
 }
 
@@ -117,16 +121,23 @@ const iptcPlaces: Places = bytes => {
 const inXmp = blanking(xmpPlaces)
 const inIptc = blanking(iptcPlaces)
 
-/** The same in a part of a GIF that is cut into pieces, each behind a byte that says how long it is and stays. */
-const inPieces = (find: Places) => blanking(bytes => {
+/** Where the bytes are in a part of a GIF that is cut into pieces, each behind a byte that says how long it is and stays. */
+const inPieces = (bytes: Uint8Array): Uint32Array => {
   const from = new Uint32Array(bytes.length)
   let count = 0
   for (let at = 0; at < bytes.length; at += 1 + (bytes[at] ?? 0)) {
-    for (let next = at + 1; next <= at + (bytes[at] ?? 0) && next < bytes.length; next++) from[count++] = next
+    for (let next = at + 1; next <= at + (bytes[at] ?? 0); next++) from[count++] = next
   }
-  return find(Uint8Array.from(from.subarray(0, count), at => bytes[at] ?? 0))
-    .flatMap(([index, length]) => Array.from(from.subarray(index, index + length), (at): [number, number] => [at, 1]))
-})
+  return from.subarray(0, count)
+}
+
+const inIptcPieces = blanking(iptcPlaces, inPieces)
+
+/**
+ * ImageMagick takes XMP that is in one part for pieces and drops the first byte of each, so letters are missing here and
+ * there and no name can be told any more. All of it goes then. It ends as the tail of such a part does.
+ */
+const inXmpPieces = blanking(bytes => (latin1(bytes.subarray(-3)) === '\x02\x01\0' ? [[0, bytes.length]] : xmpPlaces(bytes)), inPieces)
 
 /** Content Credentials, a signed record of how a picture was made. No part of it can change, so one that names a place goes whole. */
 const inCredentials: Find = async (read, size) => {
@@ -360,12 +371,12 @@ const inGif: Find = async (read, size) => {
     const name = latin1(head).toLowerCase()
     if (name === '!\xff\x0bxmp dataxmp') {
       // In one part it has a tail that leads whoever takes it for pieces to its end.
-      const isWhole = latin1(await read(Math.max(0, end - 258), 258)).includes('\x01\xff\xfe')
-      patches.push(...await within(read, at + 14, end - at - 14, isWhole ? inXmp : inPieces(xmpPlaces)))
+      const isWhole = latin1(head).endsWith('XMP') && latin1(await read(Math.max(0, end - 258), 258)).includes('\x01\xff\xfe')
+      patches.push(...await within(read, at + 14, end - at - 14, isWhole ? inXmp : inXmpPieces))
     }
     // ImageMagick's own, for IPTC and for Photoshop's block that holds it too.
     if (name === '!\xff\x0bmgkiptc0000' || name === '!\xff\x0bmgk8bim0000') {
-      patches.push(...await within(read, at + 14, end - at - 14, inPieces(iptcPlaces)))
+      patches.push(...await within(read, at + 14, end - at - 14, inIptcPieces))
     }
     at = end
   }

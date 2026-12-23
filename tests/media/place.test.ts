@@ -375,15 +375,28 @@ group('other pictures', () => {
     expect(clean.at(-1)).toBe(0x3b)
   })
 
-  test.for(['MGKIPTC0000', 'MGK8BIM0000'])('a GIF of ImageMagick loses the names of places from its %s', async name => {
-    const long = [...dataset(120, 'x'.repeat(250)), ...IPTC]
-    const clean = textOf(await cleaned(gif(appPart(name, pieces(long)))))
-    expect(clean).not.toMatch(/Raw|wai|Thai|land/)
-    expect(clean.match(/Boats/g)).toHaveLength(2)
+  // It takes XMP that is in one part for pieces, so the first byte of each is lost, out of names and values alike.
+  test('a GIF loses all of its XMP when ImageMagick has written it again', async () => {
+    for (let pad = 0; pad < 80; pad++) {
+      const whole = [...ascii(XMP.replace('<rdf:', `${' '.repeat(pad)}<rdf:`)), ...TAIL]
+      const found: number[] = []
+      for (let at = 0, length = whole[0]; length; at += 1 + length, length = whole[at]) found.push(...whole.slice(at + 1, at + 1 + length))
+      const file = (xmp: readonly number[]) => gif(appPart('xmp dataxmp', pieces(xmp)))
+      expect(await cleaned(file(found))).toEqual(file(found.map(() => 0x20)))
+    }
+  })
+
+  test.for(['MGKIPTC0000', 'MGK8BIM0000'])('a GIF of ImageMagick loses the names of places from its %s, and nothing else', async name => {
+    const blank = [...dataset(5, 'Boats'), ...dataset(90, ' '.repeat(5)), ...dataset(92, ' '.repeat(5)), ...dataset(101, ' '.repeat(8)), ...dataset(120, 'Boats')]
+    // A name goes over the end of a piece, each time at another place.
+    for (let pad = 205; pad < 250; pad++) {
+      const file = (names: readonly number[]) => gif(appPart(name, pieces([...dataset(120, 'x'.repeat(pad)), ...names])))
+      expect(await cleaned(file(IPTC))).toEqual(file(blank))
+    }
   })
 
   test('a part of a GIF that another program put there is left alone', async () => {
-    const file = gif([...appPart('NETSCAPE2.0', [3, 1, 0, 0, 0]), ...appPart('ICCRGBG1012', pieces(ascii(XMP)))])
+    const file = gif([...appPart('NETSCAPE2.0', [3, 1, 0, 0, 0]), ...appPart('ICCRGBG1012', pieces([...ascii(XMP), ...IPTC]))])
     expect(await placePatches(readAt(file), file.length)).toEqual([])
   })
 
