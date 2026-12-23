@@ -11,10 +11,11 @@ const Root = () => {
   const state = useAppState()
   if (path === '/privacy') return <PrivacyPage />
   if (state.phase === 'loading') return <StatusScreen line="Loading" delayed />
+  if (state.phase === 'unreachable') return <StatusScreen line="FKN cannot be reached." />
   if (!state.session) return <SignedOut />
   return (
     <SessionContext.Provider value={state.session}>
-      <Ready key={state.session.account.name} />
+      <Ready key={state.session.account.id ?? state.session.account.name} />
     </SessionContext.Provider>
   )
 }

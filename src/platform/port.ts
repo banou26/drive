@@ -32,6 +32,8 @@ const PLATFORM_ERROR_CODES: ReadonlySet<PlatformErrorCode> = new Set([
 ])
 
 export type AccountInfo = {
+  /** What this app alone knows the account by, the same on every device. `null` when FKN does not know it now. */
+  id: string | null
   name: string
   image: string | null
   premium: boolean

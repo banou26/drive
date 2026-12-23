@@ -3,7 +3,8 @@ import type { AccountInfo, FileEntry, Platform } from '../platform/port'
 
 type Held = { account: AccountInfo, library: Library, close: () => void }
 
-export type AppState<S> = { phase: 'loading' | 'signed-out' | 'ready', session: S | null }
+/** `unreachable` before FKN has said even once who is signed in: later than that a lost connection changes nothing here. */
+export type AppState<S> = { phase: 'loading' | 'unreachable' | 'signed-out' | 'ready', session: S | null }
 
 export type App<S> = {
   subscribe: (listener: () => void) => () => void
@@ -15,11 +16,17 @@ export type App<S> = {
   close: () => void
 }
 
-/** Follows the signed-in account, with one session per account that `open` makes: a change of name closes it and opens a new one. */
+const ASK_AGAIN_MS = 5_000
+
+/** By FKN's id for the account, which is not always known, and else by name. */
+const isSame = (a: AccountInfo, b: AccountInfo) => (a.id !== null && b.id !== null ? a.id === b.id : a.name === b.name)
+
+/** Follows the signed-in account, with one session per account that `open` makes: another account closes it and opens a new one. */
 export const followAccount = <S extends Held>(platform: Pick<Platform, 'account' | 'files'>, open: (account: AccountInfo) => S): App<S> => {
   const listeners = new Set<() => void>()
   let state: AppState<S> = { phase: 'loading', session: null }
   let asked = 0
+  let again: ReturnType<typeof setTimeout> | undefined
   let closed = false
   let unsubscribe: (() => void) | null = null
 
@@ -31,7 +38,7 @@ export const followAccount = <S extends Held>(platform: Pick<Platform, 'account'
   const apply = (account: AccountInfo | null, initialList?: () => Promise<FileEntry[] | null>) => {
     if (closed) return
     const current = state.session
-    if (current && account?.name === current.account.name) return
+    if (current && account && isSame(account, current.account)) return
     if (!current && !account && state.phase === 'signed-out') return
     current?.close()
     const session = account ? open(account) : null
@@ -41,12 +48,17 @@ export const followAccount = <S extends Held>(platform: Pick<Platform, 'account'
 
   const read = async (): Promise<void> => {
     const turn = ++asked
+    clearTimeout(again)
     const prefetched = turn === 1 && state.phase === 'loading' && !state.session
       ? platform.files.list().catch(() => null)
       : null
-    const account = await platform.account.info().catch(() => null)
+    const answer = await platform.account.info().then(account => ({ account }), () => null)
     if (turn !== asked) return latest
-    apply(account, account && prefetched ? () => prefetched : undefined)
+    if (answer) return apply(answer.account, answer.account && prefetched ? () => prefetched : undefined)
+    // That FKN cannot be reached does not say that nobody is signed in.
+    if (closed) return
+    if (state.phase === 'loading') set({ phase: 'unreachable', session: null })
+    again = setTimeout(() => void refresh(), ASK_AGAIN_MS)
   }
 
   let latest: Promise<void> = Promise.resolve()
@@ -76,11 +88,13 @@ export const followAccount = <S extends Held>(platform: Pick<Platform, 'account'
       await refresh()
     },
     sync: async () => {
+      if (state.phase === 'unreachable') void refresh()
       await latest
       await state.session?.library.sync()
     },
     close: () => {
       closed = true
+      clearTimeout(again)
       unsubscribe?.()
       state.session?.close()
       listeners.clear()

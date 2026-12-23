@@ -48,6 +48,7 @@ const Status = ({ notice, cancel }: { notice: Notice, cancel: Host['cancel'] }) 
 }
 
 const LOADING: Notice = { line: 'Loading' }
+const UNREACHABLE: Notice = { line: 'FKN cannot be reached.' }
 
 const Opened = ({ picking, ...host }: Host & { picking: Picking }) => {
   const { library } = picking
@@ -62,8 +63,9 @@ const Opened = ({ picking, ...host }: Host & { picking: Picking }) => {
 /** Drive's picker in another app, by the state of the person's account. */
 const PickerRoot = ({ app, ...host }: Host & { app: App<Picking> }) => {
   const { phase, session } = useSyncExternalStore(app.subscribe, app.state)
-  if (session) return <Opened key={session.account.name} picking={session} {...host} />
-  return <Status notice={phase === 'loading' ? LOADING : { line: 'Your encrypted files and photos', action: ['Sign in with FKN', app.signIn] }} cancel={host.cancel} />
+  if (session) return <Opened key={session.account.id ?? session.account.name} picking={session} {...host} />
+  if (phase !== 'signed-out') return <Status notice={phase === 'unreachable' ? UNREACHABLE : LOADING} cancel={host.cancel} />
+  return <Status notice={{ line: 'Your encrypted files and photos', action: ['Sign in with FKN', app.signIn] }} cancel={host.cancel} />
 }
 
 export default PickerRoot

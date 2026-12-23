@@ -225,7 +225,7 @@ export const createFakePlatform = (server: FakeServer, options: FakeDeviceOption
     account: {
       info: () =>
         call('account.info', false, account =>
-          account ? { name: account, image: null, premium: false, premiumUntil: null } : null),
+          account ? { id: `id-${account}`, name: account, image: null, premium: false, premiumUntil: null } : null),
       login: () =>
         call('account.login', false, async account => {
           if (!account) await setAccount(device.lastAccount ?? 'fake')

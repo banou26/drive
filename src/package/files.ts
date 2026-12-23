@@ -109,8 +109,9 @@ export const filesFor = (app: App<Files>, asker: Asker, options: {
   /** The account's files once they are read, or what is in the way. */
   const open = async (): Promise<Files | State> => {
     await app.sync()
-    const { session } = app.state()
-    return session ? WAYS[session.library.status()] ?? session : 'signed-out'
+    const { phase, session } = app.state()
+    if (session) return WAYS[session.library.status()] ?? session
+    return phase === 'signed-out' ? phase : 'unavailable'
   }
 
   const access = async (): Promise<Access> => {

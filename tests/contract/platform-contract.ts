@@ -513,7 +513,7 @@ export const platformContract = (name: string, make: () => ContractSubject | Pro
         const { platform, controls } = await make()
         const { signOut } = need(ctx, controls, 'signOut')
         const info = await platform.account.info()
-        expect(Object.keys(info ?? {}).sort()).toEqual(['image', 'name', 'premium', 'premiumUntil'])
+        expect(Object.keys(info ?? {}).sort()).toEqual(['id', 'image', 'name', 'premium', 'premiumUntil'])
         expect(info?.name).toEqual(expect.any(String))
         await signOut()
         expect(await platform.account.info()).toBeNull()

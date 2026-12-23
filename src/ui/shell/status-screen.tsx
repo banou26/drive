@@ -53,7 +53,7 @@ type Props = {
 }
 
 const StatusScreen = ({ title, line, action, privacy, delayed }: Props) => {
-  const [shown, setShown] = useState(!delayed)
+  const [waited, setWaited] = useState(false)
 
   useEffect(() => {
     document.title = SITE_NAME[site]
@@ -61,11 +61,11 @@ const StatusScreen = ({ title, line, action, privacy, delayed }: Props) => {
 
   useEffect(() => {
     if (!delayed) return
-    const timer = setTimeout(() => setShown(true), DELAY_MS)
+    const timer = setTimeout(() => setWaited(true), DELAY_MS)
     return () => clearTimeout(timer)
   }, [delayed])
 
-  if (!shown) return null
+  if (delayed && !waited) return null
   return (
     <main css={style}>
       {title ? (

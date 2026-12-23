@@ -108,6 +108,30 @@ export const fake = <K extends keyof Fake>(page: Page, name: K, ...args: Paramet
     return typeof answer === 'function' ? null : answer
   }, [name, args] as const), `__driveFake.${name}`) as Promise<Awaited<ReturnType<Fake[K]>>>
 
+/** FKN does not say who is signed in on a page that is opened after this, until the function it answers is called. */
+export const cutFkn = async (page: Page) => {
+  await page.addInitScript(() => {
+    let given: { failNext: (member: string, code: string) => void }
+    Object.defineProperty(globalThis, '__driveFake', {
+      get: () => given,
+      set: (value: typeof given) => {
+        given = value
+        const fail = () => value.failNext('account.info', 'unavailable')
+        fail()
+        Object.assign(globalThis, { __cut: setInterval(fail, 20) })
+      },
+    })
+  })
+  return () => within(page.evaluate(async () => {
+    clearInterval((globalThis as unknown as { __cut: number }).__cut)
+    // The first of two questions still meets the last failure.
+    for (let time = 0; time < 2; time++) {
+      window.dispatchEvent(new Event('online'))
+      await new Promise(resolve => setTimeout(resolve, 100))
+    }
+  }), 'FKN coming back')
+}
+
 /** Opens `path` once the service worker controls the page and the shell or a status screen has drawn. */
 export const boot = async (page: Page, path = '/') => {
   await page.goto(path, { timeout: 15_000 })

@@ -1,5 +1,5 @@
 // What a person sees instead of their files when there is no account, a locked or reset key, and which product this is.
-import { boot, expect, fake, grid, shell, test, within } from './fixture'
+import { boot, cutFkn, expect, fake, grid, shell, test, within } from './fixture'
 
 test('signed out shows Sign in, and signing in opens the files', async ({ page }) => {
   await shell(page)
@@ -10,6 +10,15 @@ test('signed out shows Sign in, and signing in opens the files', async ({ page }
   await page.getByRole('button', { name: 'Sign in' }).click()
   await expect(grid(page)).toBeVisible()
   await expect(page.getByRole('button', { name: 'tester' })).toBeVisible()
+})
+
+test('a page opened while FKN cannot be reached says so, and opens the files once it can', async ({ page }) => {
+  const back = await cutFkn(page)
+  await boot(page)
+  await expect(page.getByText('FKN cannot be reached.')).toBeVisible()
+  await expect(page.getByRole('button')).toHaveCount(0)
+  await back()
+  await expect(grid(page)).toBeVisible()
 })
 
 test('locked storage shows Unlock, which opens the files', async ({ page }) => {

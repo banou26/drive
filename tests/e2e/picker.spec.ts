@@ -5,7 +5,7 @@ import type { BrowserContext, Page } from '@playwright/test'
 import { readFileSync } from 'node:fs'
 
 import { readHeifExif } from '../../src/media/heif'
-import { barAction, boot, diskFile, expect, fake, newFolder, row, rowMenu, shell, test, upload, uploadRow, within } from './fixture'
+import { barAction, boot, cutFkn, diskFile, expect, fake, newFolder, row, rowMenu, shell, test, upload, uploadRow, within } from './fixture'
 import { folderWith, linkDialog, listed, saved, signedOut } from './link-helpers'
 import { daysFrom, stored, tile } from './photo-helpers'
 
@@ -387,6 +387,17 @@ test('someone signed out signs in there or leaves, and locked storage is unlocke
   await expect(page.getByRole('alert')).toHaveCount(0)
   await expect(page.getByRole('grid')).toBeFocused()
   await expect.poll(() => told(page), { timeout: 20_000 }).toEqual([[{ title: 'notes.txt', url: expect.any(String) }]])
+})
+
+test('while FKN cannot be reached it says so and can be left, and the files come once it can', async ({ page }) => {
+  const back = await cutFkn(page)
+  await page.goto('/picker/index.html')
+  await expect(page.getByText('FKN cannot be reached.')).toBeVisible()
+  await expect(page.getByRole('button')).toHaveText(['Cancel'])
+  await page.getByRole('button', { name: 'Cancel' }).click()
+  expect(await told(page)).toEqual(['cancel'])
+  await back()
+  await expect(page.getByRole('grid')).toBeVisible()
 })
 
 test('a folder deleted in Drive meanwhile is left, and a file that was ticked in it gets no link', async ({ page, context }) => {

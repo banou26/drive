@@ -198,6 +198,13 @@ describe('the question', () => {
     expect(away.question).not.toHaveBeenCalled()
   })
 
+  test('is not asked, nor to sign in, while FKN does not say who is signed in', async () => {
+    const login = vi.fn(async () => true)
+    const away = world().tab({ signIn: () => ({ info: () => Promise.reject(new Error('away')), login }) })
+    expect([await away.drive.access(), await away.drive.ask()]).toEqual([{ state: 'unavailable' }, { state: 'unavailable' }])
+    expect([away.question, login].map(({ mock }) => mock.calls.length)).toEqual([0, 0])
+  })
+
   test('follows the account: another person\'s yes counts for nothing', async () => {
     const { drive, device, app } = await allowed()
     const before = app.state().session
