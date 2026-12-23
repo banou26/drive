@@ -76,15 +76,15 @@ export const openContent = async (
 ): Promise<ByteSource> => openFirst(backends, content, signal, health)
 
 /**
- * A content for a new copy of it, with `whole` for all its bytes. What lies at the place of a readable copy can be another
- * file by now, and a folder on this device another one than that of the device which made the copy. Then that stream fails
- * before its end, while `read` does not tell.
+ * A content for a new copy of it: the copy it comes from, and `whole` for all its bytes. What lies at the place of a
+ * readable copy can be another file by now, and a folder on this device another one than that of the device which made the
+ * copy. Then that stream fails before its end, while `read` does not tell.
  */
 export const readWhole = async (
   backends: ReadonlyMap<string, Backend>,
   content: Content,
   health?: Health,
-): Promise<ByteSource & { whole: () => ReadableStream<Uint8Array> }> => {
+): Promise<ByteSource & { replica: Replica, whole: () => ReadableStream<Uint8Array> }> => {
   const { replica, size, read } = await openFirst(backends, content, undefined, health)
   const whole = () => {
     if (replica.encrypted) return read(0, size)
@@ -103,5 +103,5 @@ export const readWhole = async (
       flush: () => check(left === 0),
     }))
   }
-  return { size, read, whole }
+  return { replica, size, read, whole }
 }

@@ -10,7 +10,6 @@ import { FKN_BACKEND, SHARE_MAX_FILES } from '../domain/types'
 import { pool } from '../library/sync'
 import { errorCode, platformError } from '../platform/port'
 import { createPackReader } from './packs'
-import { isWantedOn } from './policy'
 import { copyForLink, fknOf, isDue, mayHavePlace, rekey } from './reshare'
 
 /** `paused` once the account's uploads of this hour are used up. */
@@ -71,13 +70,11 @@ const sleep = (ms: number) => new Promise<void>(resolve => setTimeout(resolve, m
  * account's uploads of this hour are used up it goes on by itself when there are some again, and with copies made it
  * waits out a storage that is away for some minutes. When a step fails, every object this call stored for the link is
  * removed and nothing is committed; the FKN copies that the settings ask for stay as ordinary copies.
- * `alone` runs the last part, which would begin again and again while another link ends.
  */
 export const createShare = async (
   parts: Parts & { now: () => number, sleep?: (ms: number) => Promise<void> },
   { kind, target, places = false }: { kind: Share['kind'], target: Id, places?: boolean },
   onProgress?: Progress,
-  alone: Alone = atOnce,
 ): Promise<Id> => {
   const { library } = parts
   const fkn = fknOf(parts)
@@ -124,11 +121,14 @@ export const createShare = async (
 
   /** Stores the list and commits the link, or answers `null` when a file has joined that is not ready, or one of the list has changed. */
   const finish = async (): Promise<Id | null> => {
-    // Another device can have ended a link and replaced copies that the list would name. One that is still ending comes
-    // first, wherever it was stopped, since it replaces them one after the other.
+    // Another device can have ended a link and replaced copies that the list would name. One that is still ending
+    // replaces them one after the other, wherever it was stopped, so those come first. One that cannot be stored again
+    // now is listed as it is, and stays for as long as this link does.
     await library.sync()
     const files = new Set(pick(library.view(), kind, target).picked.files.map(file => file.contentId))
-    await finishEndings(parts, ({ exposed }) => exposed.some(([id]) => files.has(id)))
+    await finishEndings(parts, id => files.has(id)).catch((error: unknown) => {
+      if (errorCode(error) === null) throw error
+    })
     const view = library.view()
     const { picked, name } = pick(view, kind, target)
     if (waiting(view).length > 0) return null
@@ -142,6 +142,7 @@ export const createShare = async (
     const locators = new Map(picked.files.map((file, index) => [file.contentId, manifest.files[index]?.locator ?? '']))
     // That can take a minute, in which a file may have left, or the end of another link replaced a copy that the list names.
     await library.sync()
+    if (library.status() !== 'ready') throw platformError('unavailable', 'Storage cannot be reached.')
     const later = library.view()
     const there = new Map(pick(later, kind, target).picked.files.map(file => [file.id, file.contentId]))
     const isSame = (file: FileNode) => there.get(file.id) === file.contentId && copyOf(later, file.contentId)?.locator === locators.get(file.contentId)
@@ -177,7 +178,7 @@ export const createShare = async (
           onProgress?.(ready.size, total)
         })
       }
-      const id = await patiently(() => alone(finish), ready.size)
+      const id = await patiently(finish, ready.size)
       if (id !== null) return id
     }
   } catch (error) {
@@ -195,20 +196,22 @@ const isFull = (error: unknown) => ['object-cap', 'rate'].includes(errorCode(err
 /**
  * Stores again under a fresh key, or removes when it is the link's own, every copy of an ending link that is due, then
  * deletes the link for good. A copy another live link names is left: ending that link handles it. One that has no room or
- * is not there holds up no other: it rejects at the end.
+ * is not there holds up no other: it rejects at the end. With `isMeant` only the copies of those contents are seen to.
  */
-export const finishEnding = async (parts: Parts, shareId: Id, onProgress?: Progress): Promise<void> => {
+export const finishEnding = async (
+  parts: Parts,
+  shareId: Id,
+  onProgress?: Progress,
+  isMeant: (contentId: Id) => boolean = () => true,
+): Promise<void> => {
   const { library } = parts
   const view = library.view()
   const share = view.shares.get(shareId)
   if (!share?.ending) return
-  // Those that only go come first: they need no room, and make some. Beyond that the order is random, since another tab or
-  // device can be at the same link, and in the same order each would store every copy again.
-  const turn = ([id]: Share['exposed'][number]) => {
-    const content = view.contents.get(id)
-    return Math.random() + (originalOf(id) === null && content && isWantedOn(view, content, FKN_BACKEND) ? 1 : 0)
-  }
-  const todo = share.exposed.filter(pair => isDue(view, pair)).map(pair => ({ pair, at: turn(pair) })).sort((a, b) => a.at - b.at).map(({ pair }) => pair)
+  // The link's own copies come first: they only go, which needs no room and makes some. Beyond that the order is random,
+  // since another tab or device can be at the same link, and in the same order each would store every copy again.
+  const turn = ([id]: Share['exposed'][number]) => Math.random() + (originalOf(id) === null ? 1 : 0)
+  const todo = share.exposed.filter(pair => isMeant(pair[0]) && isDue(view, pair)).map(pair => ({ pair, at: turn(pair) })).sort((a, b) => a.at - b.at).map(({ pair }) => pair)
   let done = 0
   const failures: unknown[] = []
   await pool(todo, PARALLEL, async pair => {
@@ -240,10 +243,10 @@ export const endShare = async (parts: Parts, shareId: Id, onProgress?: Progress,
   await alone(() => finishEnding(parts, shareId, onProgress))
 }
 
-/** Finishes the links left ending, by a tab closed half way or by another device, that `isMeant` names. */
-const finishEndings = async (parts: Parts, isMeant: (share: Share) => boolean): Promise<void> => {
+/** Finishes the links left ending by a tab closed half way or by another device. For `isMeant` see `finishEnding`. */
+const finishEndings = async (parts: Parts, isMeant?: (contentId: Id) => boolean): Promise<void> => {
   for (const share of parts.library.view().shares.values()) {
-    if (share.ending && isMeant(share)) await finishEnding(parts, share.id).catch((error: unknown) => {
+    if (share.ending) await finishEnding(parts, share.id, undefined, isMeant).catch((error: unknown) => {
       if (!isOfOne(error) && !isFull(error)) throw error
     })
   }
@@ -253,7 +256,7 @@ const finishEndings = async (parts: Parts, isMeant: (share: Share) => boolean): 
 export const resumeEnding = async (parts: Parts, locks?: Locks): Promise<void> => {
   const libraryId = parts.library.libraryId()
   if (libraryId === null) return
-  const run = () => finishEndings(parts, () => true)
+  const run = () => finishEndings(parts)
   if (locks) await locks.tryRun(`drive:shares:${libraryId}`, run)
   else await run()
 }

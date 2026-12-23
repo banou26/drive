@@ -54,6 +54,12 @@ const heldPut = (d: Device, nth = 1) => {
   return { begun: begun.promise, release: open.resolve }
 }
 
+/** `parts` whose library takes `drafts` in as soon as it is asked what other devices have done. */
+const changing = ({ library, ...parts }: ReturnType<typeof shareParts>, drafts: Draft[]) => {
+  let stored: Promise<void> | undefined
+  return { ...parts, library: { ...library, sync: () => (stored ??= library.commit(drafts)).then(library.sync) } }
+}
+
 const folder = { kind: 'folder', target: 'top' } as const
 
 test('a file that is switched off on FKN is there only as the copy of a link, and still counts as switched off', async () => {
@@ -101,12 +107,8 @@ test('files that are switched off on FKN while the link of their folder is made 
   // A file of this type is looked at first, since it can be a photo.
   await addPhoto(d, 'raw', new TextEncoder().encode('raw'), { mime: 'application/octet-stream', name: 'raw' })
   await d.library.commit([{ e: 'file', id: 'raw', g: 'parent', v: 'top' }])
-  let isOff = false
-  const id = await createShare(parts, folder, undefined, async run => {
-    if (!isOff) await d.library.commit(['c-a', 'c-raw'].map((each): Draft => ({ e: 'content', id: each, g: 'omit', k: FKN_BACKEND, v: true })))
-    isOff = true
-    return run()
-  })
+  const off = ['c-a', 'c-raw'].map((id): Draft => ({ e: 'content', id, g: 'omit', k: FKN_BACKEND, v: true }))
+  const id = await createShare(changing(parts, off), folder)
   const { files } = (await manifestOf(w, d.library.view().shares.get(id)!))!
   expect(d.library.view().shares.get(id)!.exposed.map(([content]) => originalOf(content))).toEqual(files.map(({ name }) => (name === 'b.txt' ? null : `c-${name.replace('.txt', '')}`)))
   expect(await Promise.all(files.map(({ locator, key }) => textAnonymously(w, locator, key)))).toEqual(files.map(({ name }) => (name === 'raw' ? 'raw' : name[0]!.repeat(3))))
@@ -114,13 +116,7 @@ test('files that are switched off on FKN while the link of their folder is made 
 
 test('a file that is switched off on FKN as its own link is saved gets a copy of the link', async () => {
   const { w, d, parts } = await setup([])
-  let isOff = false
-  const sync = async () => {
-    if (!isOff) await d.library.commit([{ e: 'content', id: 'c-a', g: 'omit', k: FKN_BACKEND, v: true }])
-    isOff = true
-    return d.library.sync()
-  }
-  await shareFile({ ...parts, library: { ...d.library, sync } }, 'a')
+  await shareFile(changing(parts, [{ e: 'content', id: 'c-a', g: 'omit', k: FKN_BACKEND, v: true }]), 'a')
   const node = d.library.view().nodes.get('a')
   const opened = node && isFile(node) ? linkedOf(node) : ''
   expect(originalOf(opened)).toBe('c-a')
@@ -161,10 +157,7 @@ describe('nothing of it is left on FKN', () => {
 
   test('when it was moved out while the link was made', async () => {
     const { d, parts, objects, before } = await setup()
-    const id = await createShare(parts, folder, undefined, async run => {
-      await d.library.commit([{ e: 'file', id: 'one', g: 'parent', v: null }])
-      return run()
-    })
+    const id = await createShare(changing(parts, [{ e: 'file', id: 'one', g: 'parent', v: null }]), folder)
     expect(d.library.view().shares.get(id)?.count).toBe(5)
     expect(onFkn(d)).toEqual(['two', 'three', 'four'])
     expect(objects()).toHaveLength(before.length + 4)

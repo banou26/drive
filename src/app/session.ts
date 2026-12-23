@@ -302,7 +302,7 @@ export const createSession = (options: SessionOptions): Session => {
     share: (id, choice) => counted(shareFile({ ...parts, now }, id, choice, health)),
     stopSharing: id => counted(stopSharing(parts, id)),
     shares: {
-      create: (kind, target, choice, onProgress) => counted(createShare({ ...parts, now }, { kind, target, ...choice }, onProgress, oneAtATime)),
+      create: (kind, target, choice, onProgress) => counted(createShare({ ...parts, now }, { kind, target, ...choice }, onProgress)),
       end: (id, onProgress) => counted(endShare(parts, id, onProgress, oneAtATime)),
       url: share => shareUrl(options.origin, share.manifest.locator, share.manifest.key, share.name, share.kind),
       social: platform.social.share,

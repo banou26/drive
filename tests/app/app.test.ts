@@ -328,6 +328,28 @@ describe('the app', () => {
     app.close()
   })
 
+  test('a link to other files is made while a folder link is still ending', async () => {
+    const { app, counts, device, session } = await twins()
+    const { replica: { backendId, ...replica }, key } = await session.backends().get(FKN_BACKEND)!.put(new Blob(['two']))
+    await session.library.commit([
+      ...folder('other'), ...file('c', 'c.txt', 'other'),
+      { e: 'content', id: 'c-c', g: 'blob', v: { size: 3, mime: 'text/plain', key } },
+      { e: 'content', id: 'c-c', g: 'replica', k: backendId, v: replica },
+    ])
+    const first = await session.shares.create('folder', 'trip')
+    const before = counts.puts
+    const release = device.hold('objects.put')
+    const ending = session.shares.end(first)
+    await vi.waitFor(() => expect(counts.puts).toBe(before + 1), 4_000)
+    // What is stored from here on goes through, but for the one that waits.
+    device.hold('objects.put')()
+    await session.shares.create('folder', 'other')
+    expect(session.library.view().shares.get(first)?.ending).toBe(true)
+    release()
+    await ending
+    app.close()
+  })
+
   test('an account change to the same name keeps the session', async () => {
     const { app, device, ready } = setup()
     const session = await ready()

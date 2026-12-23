@@ -300,13 +300,41 @@ describe('endShare', () => {
       expect(lists).toBeLessThanOrEqual(3)
     })
 
-    test('but one to other files does not wait for it', async () => {
-      const { w, d, away, shareId } = await twoDevices()
-      await d.library.commit([{ e: 'share', id: shareId, g: 'ending', v: true }, ...folder('other', 'Other')])
-      await d.addFile('f6', 'f6.txt', 'six', [FKN_BACKEND], 'other')
+    test('store only those files again that the new one has too', async () => {
+      const { w, d, away, shareId, texts } = await twoDevices()
+      await d.library.commit([
+        { e: 'share', id: shareId, g: 'ending', v: true },
+        { e: 'album', id: 'one', g: 'info', v: { name: 'One', createdAt: 1 } },
+        { e: 'album', id: 'one', g: 'item', k: 'f1', v: 1 },
+      ])
       await away.library.sync()
-      await createShare(shareParts(w, away), { kind: 'folder', target: 'other' })
+      let again = 0
+      away.wraps.set(FKN_BACKEND, backend => ({ ...backend, put: (...args) => {
+        if (!(args[0] instanceof Blob)) again++
+        return backend.put(...args)
+      } }))
+      const id = await createShare(shareParts(w, away), { kind: 'album', target: 'one' })
+      expect([again, await texts(id)]).toEqual([1, new Set(['text of f1'])])
       expect(away.library.view().shares.get(shareId)?.ending).toBe(true)
+    })
+
+    // As a large video on a weak connection. The person has just stopped the link to make it again without places.
+    test('hold up no new one when a file cannot be stored again now, whose old copy goes once the new one ends too', async () => {
+      const { w, d, away, shareId, texts, making } = await twoDevices()
+      const old = pairOf(d, 'c-f1')!
+      const stuck = pairOf(d, 'c-f2')!
+      await d.library.commit([{ e: 'share', id: shareId, g: 'ending', v: true }])
+      await away.library.sync()
+      away.wraps.set(FKN_BACKEND, backend => ({ ...backend, open: (replica, ...rest) => (replica.locator === stuck[0]
+        ? Promise.reject(platformError('unavailable', 'The upload broke off'))
+        : backend.open(replica, ...rest)) }))
+      const id = await making()
+      expect(await texts(id)).toEqual(ALL)
+      away.wraps.clear()
+      await endShare(away.parts, id)
+      await resumeEnding(away.parts)
+      expect([await openAnonymously(w, ...old), await openAnonymously(w, ...stuck)]).toEqual([null, null])
+      expect(away.library.view().shares.size).toBe(0)
     })
 
     test.for([['another device', false], ['the same device', true]] as const)('leave it every file when it ends on %s while the list of the new one is stored', async ([, same]) => {

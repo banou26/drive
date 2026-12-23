@@ -33,23 +33,25 @@ export type LinkCopy = { id: Id, locator: string, key: string, replica: Replica,
  * it was taken, so nobody shares a place by accident.
  */
 export const copyForLink = async (parts: Parts, content: Content, name: string, places: boolean, health?: Health): Promise<LinkCopy | null> => {
+  const { library } = parts
   const isLooked = !places && mayHavePlace(content)
-  const has = () => lastingCopy(parts.library.view(), content.id) !== null
+  const has = () => lastingCopy(library.view(), content.id) !== null
   if (!isLooked && has()) return null
   // That another file has taken the place of the copy shows only when all of it is read.
   const fail = (error: unknown): never => {
     throw platformError(errorCode(error) ?? 'not-found', `The file "${name}" cannot be read now.`)
   }
-  const { size, read, whole } = await readWhole(parts.backends(), content, health).catch(fail)
+  const { replica: from, size, read, whole } = await readWhole(parts.backends(), content, health).catch(fail)
   const bytes = async (at: number, length: number) => new Uint8Array(await new Response(read(at, at + length)).arrayBuffer().catch(fail))
   const patches = isLooked ? await placePatches(bytes, size) : []
   if (!patches || (isLooked && patches.length === 0 && content.media?.place)) throw new Error(`The place could not be removed from "${name}".`)
   if (patches.length === 0) {
-    if (has()) return null
-    if (isWantedOn(parts.library.view(), content, FKN_BACKEND)) {
-      await replicate(parts, content, FKN_BACKEND, health).catch(fail)
-      return null
-    }
+    const wasThere = has()
+    // It makes none of a file that is in the trash by now.
+    if (!wasThere && isWantedOn(library.view(), content, FKN_BACKEND)) await replicate(parts, content, FKN_BACKEND, health).catch(fail)
+    // What was seen in a readable copy can be that of another file in its place, so the copy on FKN is looked at itself.
+    if (has() && (!isLooked || from.encrypted)) return null
+    if (has() && !wasThere) return copyForLink(parts, library.view().contents.get(content.id) ?? content, name, places, health)
   }
   const { replica, key } = await fknOf(parts).put({ size, stream: whole().pipeThrough(patching(patches)) }).catch(fail)
   const { backendId, ...v } = replica

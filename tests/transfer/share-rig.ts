@@ -26,7 +26,19 @@ export const manifestOf = async (w: World, share: Share) => {
   return bytes && decodeManifest(bytes)
 }
 
-export const shareParts = (w: World, d: Device) => ({ ...d.parts, now: w.server.time })
+const MOST_ASKS = 5_000
+
+/** Gives up on a link that is made over and over, which would never leave a timer the time to end the test. */
+export const shareParts = (w: World, d: Device) => {
+  let asks = 0
+  const counted = <T>(ask: () => Promise<T>) => (++asks > MOST_ASKS ? Promise.reject(new Error('This never ends.')) : ask())
+  const library = {
+    ...d.library,
+    sync: () => counted(() => d.library.sync()),
+    commit: (...args: Parameters<typeof d.library.commit>) => counted(() => d.library.commit(...args)),
+  }
+  return { ...d.parts, library, now: w.server.time }
+}
 
 /** `top` (Trip) holding `a` and `sub` (Day 1), which holds `b`; each file's text is its id repeated. */
 export const tripTree = async (d: Device, on: string[] = [FKN_BACKEND]) => {

@@ -28,7 +28,7 @@ const setup = async (fknMirror: boolean, already = false) => {
   await d.storage.setPrimary(primary)
   await d.storage.setFknMirror(fknMirror)
   await d.addFile('f1', 'a.txt', 'shared bytes', already ? [FKN_BACKEND, primary] : [primary])
-  const share = () => shareFile({ ...d.parts, now: w.server.time }, 'f1', {}, d.health)
+  const share = () => shareFile(shareParts(w, d), 'f1', {}, d.health)
   const sharedAt = () => {
     const node = d.library.view().nodes.get('f1')
     return node && isFile(node) ? node.sharedAt : undefined
@@ -64,6 +64,18 @@ describe('sharing a file kept elsewhere', () => {
     await d.pass()
     expect([sharedAt(), w.server.objectUrls(ACCOUNT)]).toEqual([null, []])
     expect(d.library.view().contents.get('c-f1')?.omitted).toEqual([FKN_BACKEND])
+  })
+
+  // Where the settings ask for a copy on FKN, none is made of a file in the trash.
+  test('works for a file that goes to the trash meanwhile', async () => {
+    const { w, d, share, opened } = await setup(true)
+    d.wraps.set(FKN_BACKEND, backend => ({ ...backend, put: async (...args) => {
+      await d.library.commit([{ e: 'file', id: 'f1', g: 'trash', v: 1 }])
+      return backend.put(...args)
+    } }))
+    await share()
+    expect(await textAnonymously(w, opened()!.locator, opened()!.key)).toBe('shared bytes')
+    expect(replicaOn(d.library, 'c-f1', FKN_BACKEND)).toBeUndefined()
   })
 
   test.for([['of its own', false], ['of the file', true]] as const)('the copy %s that a link hands out has a key that opens no other copy', async ([, fknMirror]) => {

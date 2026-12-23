@@ -2,13 +2,14 @@
 // is shared as a copy without it. Only the link needs that copy, so it has to go with the link, or with the photo.
 import type { Backend } from '../../src/backends/port'
 import type { Draft } from '../../src/domain/ops'
-import type { Media } from '../../src/domain/types'
+import type { FileNode, Media } from '../../src/domain/types'
 import type { Device } from './photo-rig'
 
 import { readFileSync } from 'node:fs'
 
 import { afterEach, describe, expect, test, vi } from 'vite-plus/test'
 
+import { hashFile } from '../../src/crypto/sha256'
 import { parseShare } from '../../src/domain/share-codec'
 import { exposure, includesPlaces, isPhoto, originalOf } from '../../src/domain/share-manifest'
 import { FKN_BACKEND, isFile } from '../../src/domain/types'
@@ -20,7 +21,7 @@ import { createMemoryJobStore } from '../../src/transfer/journal'
 import { purge } from '../../src/transfer/purge'
 import { mayHavePlace, shareFile, stopSharing } from '../../src/transfer/reshare'
 import { linkOf } from '../../src/ui/sharing/share-link'
-import { ACCOUNT } from '../library/helpers'
+import { ACCOUNT, folder } from '../library/helpers'
 import { addPhoto } from './photo-rig'
 import { fknOf, manifestOf, openAnonymously, pairOf, shareParts, textAnonymously, tripTree } from './share-rig'
 import { dav, pathsOf, storageWorld } from './storage-rig'
@@ -185,10 +186,13 @@ describe('a link to a folder or an album', () => {
   test.for([['the copies are stored', false], ['another link ends', true]] as const)('takes the place out of a photo that joins the folder while %s', async ([, last]) => {
     const { w, d, parts, listed } = await setup()
     await addPhoto(d, 'late', PLACED, { mime: 'image/heic', name: 'late.heic' })
-    let joining: Promise<void> | undefined
-    const join = () => (joining ??= d.library.commit([{ e: 'file', id: 'late', g: 'parent', v: 'top' }]))
-    if (!last) wrapped(d, backend => ({ put: (...args) => join().then(() => backend.put(...args)) }))
-    const id = await createShare(parts, { kind: 'folder', target: 'top' }, undefined, run => join().then(run))
+    if (last) await d.library.commit([{ e: 'share', id: await createShare(parts, { kind: 'folder', target: 'sub' }), g: 'ending', v: true }])
+    // For the end of the other link its file is stored again, which has three bytes.
+    wrapped(d, backend => ({ put: async (...args) => {
+      if (!last || args[0].size === 3) await d.library.commit([{ e: 'file', id: 'late', g: 'parent', v: 'top' }])
+      return backend.put(...args)
+    } }))
+    const id = await createShare(parts, { kind: 'folder', target: 'top' })
     const late = await listed(id, 'late.heic')
     expect(late.locator).not.toBe(fknOf(d, 'c-late')!.locator)
     expect(await placeIn((await openAnonymously(w, late.locator, late.key))!)).toBeUndefined()
@@ -209,23 +213,19 @@ describe('a link to a folder or an album', () => {
   })
 
   // The list takes an upload of its own, so with one left both the second copy and the list have to wait.
-  test.for([['the copies', 1, 2], ['the list', 2, 1]] as const)('goes on by itself when the uploads of the hour are used up before %s, and holds back no other link meanwhile', async ([, left, waits]) => {
+  test.for([['the copies', 1, 2], ['the list', 2, 1]] as const)('goes on by itself when the uploads of the hour are used up before %s', async ([, left, waits]) => {
     const { w, d, parts, listed } = await setup()
     await addPhoto(d, 'p2', PLACED, { mime: 'image/heic', name: 'p2.heic' })
     await d.library.commit([{ e: 'file', id: 'p2', g: 'parent', v: 'top' }])
     await w.server.advance(HOUR)
     await w.server.setHourlyCreates(left)
     const paused: number[][] = []
-    let alone = false
-    const sleeps: Array<[number, boolean]> = []
+    const sleeps: number[] = []
     const id = await createShare({ ...parts, sleep: async ms => {
-      sleeps.push([ms, alone])
+      sleeps.push(ms)
       await w.server.advance(HOUR)
-    } }, { kind: 'folder', target: 'top' }, (done, total, waiting) => waiting && paused.push([done, total]), async run => {
-      alone = true
-      return run().finally(() => { alone = false })
-    })
-    expect(sleeps).toEqual(Array.from({ length: waits }, () => [5 * 60_000, false]))
+    } }, { kind: 'folder', target: 'top' }, (done, total, waiting) => waiting && paused.push([done, total]))
+    expect(sleeps).toEqual(Array.from({ length: waits }, () => 5 * 60_000))
     expect(paused).toHaveLength(waits)
     expect(paused.at(-1)).toEqual([3, 3])
     for (const name of ['p.heic', 'p2.heic']) {
@@ -324,6 +324,22 @@ describe('a link to a folder or an album', () => {
     expect(paused).not.toContain(true)
   })
 
+  test('lists no copy that another device has replaced while FKN could not be asked', async () => {
+    const { w, d, parts, listed } = await setup()
+    const away = await w.device()
+    let lists = 0
+    wrapped(d, backend => ({ put: async (...args) => {
+      if (args[0] instanceof Blob && ++lists === 1) {
+        await shareFile(shareParts(w, away), 'a')
+        await stopSharing(away.parts, 'a')
+        d.platform.failNext('files.list', 'unavailable')
+      }
+      return backend.put(...args)
+    } }))
+    const { locator, key } = await listed(await createShare({ ...parts, sleep: async () => {} }, { kind: 'folder', target: 'top' }), 'a.txt')
+    expect(await textAnonymously(w, locator, key)).toBe('aaa')
+  })
+
   test.for([['at once when nothing is stored yet', 0, 0], ['after some minutes when it stays away', 3, 30]] as const)('fails %s', async ([, kept, tries]) => {
     let slept = 0
     const { parts, objects } = await many(nth => {
@@ -418,6 +434,47 @@ describe('a link to a file', () => {
       expect(exposure(d.library.view()).has(`c-${id}`)).toBe(true)
     }
     expect(objects()).toEqual(before)
+  })
+
+  /** Tells of `c-<id>` what its bytes are, and puts another file without a place where its copy on `backendId` is. */
+  const writtenOver = async (w: ReturnType<typeof storageWorld>, d: Device, id: string, backendId: string) => {
+    const { size, mime, key, replicas } = d.library.view().contents.get(id)!
+    await d.library.commit([{ e: 'content', id, g: 'blob', v: { size, mime, key, sha256: await hashFile(new Blob([PLACED])) } }])
+    const bytes = new Uint8Array(size)
+    bytes.set(PLAIN.subarray(0, size))
+    w.storeOf(backendId).objects.set(replicas.find(each => each.backendId === backendId)!.locator, { bytes, modified: 2 })
+  }
+
+  // One does so by hand to share it, on storage that other programs can write to.
+  test('is not made by the look of a file that another program has put in the place of the photo', async () => {
+    const { w, d, parts, file } = await setup()
+    const nas = await d.storage.add(dav('Nas', false, true))
+    await addPhoto(d, 'r', PLACED, { mime: 'image/heic', name: 'r.heic' })
+    await d.pass()
+    await writtenOver(w, d, 'c-r', nas)
+    let opens = 0
+    wrapped(d, backend => ({ open: (...args) => (++opens === 1 ? Promise.reject(platformError('unavailable', 'Down')) : backend.open(...args)) }))
+    await expect(shareFile(parts, 'r')).rejects.toThrow('The file "r.heic" cannot be read now.')
+    await shareFile(parts, 'r')
+    expect(await placeIn((await openAnonymously(w, ...pairOf(d, file('r')!.linkCopy!)!))!)).toBeUndefined()
+  })
+
+  test('opens a copy without the place when the one that goes to FKN comes from other storage than was looked at', async () => {
+    const w = storageWorld()
+    const d = await w.device()
+    const [one, two] = [await d.storage.add(dav('One', false)), await d.storage.add(dav('Two', false))]
+    await d.library.commit(folder('top', 'Trip'))
+    await addElsewhere(d, one)
+    const { replica: { backendId, ...replica } } = await d.backends().get(two)!.put(new Blob([PLACED]), { place: { path: 'Trip/p.heic' } })
+    await d.library.commit([{ e: 'content', id: 'c-p', g: 'replica', k: backendId, v: replica }])
+    const first = d.library.view().contents.get('c-p')!.replicas[0]!.backendId
+    await writtenOver(w, d, 'c-p', first)
+    let opens = 0
+    d.wraps.set(first, backend => ({ ...backend, open: (...args) => (++opens > 1 ? Promise.reject(platformError('unavailable', 'Down')) : backend.open(...args)) }))
+    await shareFile(shareParts(w, d), 'p')
+    const node = d.library.view().nodes.get('p')!
+    expect(fknOf(d, 'c-p')).toBeDefined()
+    expect(await placeIn((await openAnonymously(w, ...pairOf(d, (node as FileNode).linkCopy!)!))!)).toBeUndefined()
   })
 
   test('says whether it includes places by what was chosen, also of a photo in which Drive found none', async () => {
