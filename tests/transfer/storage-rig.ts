@@ -46,6 +46,8 @@ export const storageWorld = () => {
     settle?: () => Promise<unknown>
     /** The wait before a copy just made is looked at again. */
     recheck?: () => Promise<unknown>
+    /** The same for two tabs of one browser. */
+    seed?: string
   } = {}) => {
     const platform = shared.device()
     const library = shared.open(options.files ? options.files(platform.files) : platform.files)
@@ -61,7 +63,7 @@ export const storageWorld = () => {
       }
       return map
     }
-    const parts = { library, backends, seed: crypto.randomUUID() }
+    const parts = { library, backends, seed: options.seed ?? crypto.randomUUID(), now: shared.server.time }
     const health = createHealth(shared.server.time)
     const storage = createStorage(parts, { relay: platform.relay, handles: createMemoryLocalHandles() })
     const timers: Array<{ run: () => void, ms: number, live: boolean }> = []

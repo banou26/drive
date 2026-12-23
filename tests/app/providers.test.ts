@@ -10,7 +10,7 @@ import { FKN_BACKEND } from '../../src/domain/types'
 import { platformError } from '../../src/platform/port'
 import { missingCopies } from '../../src/transfer/policy'
 import { ACCOUNT, KEY } from '../library/helpers'
-import { dav, pathsOf, replicaOn, storageWorld } from '../transfer/storage-rig'
+import { dav, pathsOf, replicaOn, storageWorld, textAt } from '../transfer/storage-rig'
 
 const setup = async () => {
   const w = storageWorld()
@@ -77,6 +77,38 @@ describe('providers', () => {
     const copy = () => (isFound ? providers.adopt(nas, 'film.mp4', 12, 1, box) : providers.set('f1', box, true))
     for (let tries = 0; tries < 5; tries++) await expect(copy()).rejects.toMatchObject({ code: 'unavailable' })
     expect(pathsOf(w.storeOf(box))).toEqual([expect.stringMatching(/^film \([\w-]{8}\)\.mp4$/), 'film.mp4'])
+  })
+
+  // In one tab the menu takes no click while a copy of the file is under way. Another tab does not know of it.
+  test('a file switched off and on while another tab moves its copy has one that stays', async () => {
+    const w = storageWorld()
+    const [mover, clicked] = [await w.device({ seed: 'one browser' }), await w.device({ seed: 'one browser' })]
+    const nas = await mover.storage.add(dav('Nas', false))
+    await mover.addFile('f0', 'b.txt', 'other file', [nas])
+    await mover.addFile('f1', 'a.txt', 'one', [FKN_BACKEND, nas])
+    await mover.library.commit([{ e: 'file', id: 'f1', g: 'name', v: 'b.txt' }])
+    await clicked.library.sync()
+    const [moving, stored, passed] = [Promise.withResolvers<void>(), Promise.withResolvers<void>(), Promise.withResolvers<void>()]
+    // The storage has made each copy, and its answer is still on the way.
+    mover.wraps.set(nas, backend => ({ ...backend, move: async (...args) => {
+      const moved = await backend.move!(...args)
+      moving.resolve()
+      await stored.promise
+      return moved
+    } }))
+    clicked.wraps.set(nas, backend => ({ ...backend, put: async (...args) => {
+      const answer = await backend.put(...args)
+      stored.resolve()
+      await passed.promise
+      return answer
+    } }))
+    const passing = mover.pass().then(passed.resolve)
+    await moving.promise
+    const providers = createProviders(clicked.parts)
+    await providers.set('f1', nas, false)
+    await providers.set('f1', nas, true)
+    await passing
+    expect(textAt(w.storeOf(nas), replicaOn(clicked.library, 'c-f1', nas)!.locator)).toBe('one')
   })
 
   test('refuses removing the last remaining provider and keeps the remote copy intact', async () => {

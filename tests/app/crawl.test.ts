@@ -6,14 +6,15 @@ import { createStorage } from '../../src/app/storage'
 import { createMemoryLocalHandles } from '../../src/backends/local-handles'
 import { crawlPath } from '../../src/domain/crawl'
 import { pathOf } from '../../src/domain/tree'
-import { FKN_BACKEND } from '../../src/domain/types'
+import { FKN_BACKEND, isFile } from '../../src/domain/types'
 import { createLibrary } from '../../src/library/library'
+import { platformError } from '../../src/platform/port'
 import { collect } from '../../src/transfer/collect'
 import { createMemoryJobStore } from '../../src/transfer/journal'
 import { missingCopies } from '../../src/transfer/policy'
 import { purge } from '../../src/transfer/purge'
 import { gate } from '../library/helpers'
-import { dav, pathsOf, replicaOn, storageWorld } from '../transfer/storage-rig'
+import { dav, pathsOf, replicaOn, storageWorld, textAt } from '../transfer/storage-rig'
 
 const encodeText = (text: string) => new TextEncoder().encode(text)
 
@@ -153,6 +154,30 @@ describe('crawl', () => {
     await crawl.adopt(source, 'a.txt', 3, 1, box)
     expect(pathsOf(w.storeOf(box))).toEqual([expect.stringMatching(/^a \([0-9a-f]{8}\)\.txt$/)])
     crawl.close()
+  })
+
+  test('a found file that changed after a try that failed has its new bytes, though that try arrives late', async () => {
+    const w = storageWorld()
+    const d = await w.device()
+    const [source, box] = [await d.storage.add(dav('Source', false)), await d.storage.add(dav('Box', false))]
+    await w.storeOf(box).store.put('a.txt', new Blob(['taken']))
+    await w.storeOf(source).store.put('a.txt', new Blob(['old']))
+    let arrive: (() => Promise<unknown>) | null = null
+    d.wraps.set(box, backend => ({ ...backend, put: async (data, options) => {
+      if (arrive) return backend.put(data, options)
+      const bytes = await new Response((data as { stream: ReadableStream<Uint8Array> }).stream).blob()
+      arrive = () => backend.put(bytes, options)
+      throw platformError('unavailable', 'PUT answered 504')
+    } }))
+    const crawl = createCrawl({ ...d.parts, files: d.platform.files, status: d.storage.status, now: w.server.time })
+    await expect(crawl.adopt(source, 'a.txt', 3, 1, box)).rejects.toMatchObject({ code: 'unavailable' })
+    await w.storeOf(source).store.put('a.txt', new Blob(['new and longer']))
+    const id = await crawl.adopt(source, 'a.txt', 14, 2, box)
+    await arrive!()
+    crawl.close()
+    const node = d.library.view().nodes.get(id)
+    const copy = node && isFile(node) ? replicaOn(d.library, node.contentId, box) : undefined
+    expect(textAt(w.storeOf(box), copy!.locator)).toBe('new and longer')
   })
 
   test('a file adopted while the tab closes has both copies, since that may be stored all the same', async () => {

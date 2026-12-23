@@ -104,7 +104,7 @@ export type SessionOptions = {
   seen?: (backendId: string) => Seen
   /** The services a site storage can be in, the built-in list by default. */
   providers?: ReadonlyMap<string, SiteProvider>
-  /** Random, and the same each time the app opens on this device; a new one for each session by default. */
+  /** Random, and the same each time the app opens on this device. Without it a copy that is tried again gets another name. */
   seed?: string
   /** Milliseconds from the first ready sync to the first collection, 60 s by default. */
   collectDelay?: number
@@ -214,7 +214,7 @@ export const createSession = (options: SessionOptions): Session => {
     videos,
     now,
   })
-  const parts: DownloadParts = { library, backends, seed: options.seed, save: options.save, health }
+  const parts: DownloadParts = { library, backends, seed: options.seed, now, save: options.save, health }
   const reconciler = createReconciler({ parts, locks: options.locks, now, health, refreshQuota: refresh })
   const storage = createStorage(parts, {
     relay: platform.relay,

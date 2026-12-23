@@ -421,13 +421,14 @@ test('in a folder on this device, a copy made for nothing is told from what the 
 })
 
 test.for([
-  ['a new copy', false, dav('Box', false, true), 0],
-  ['a new copy whose storage goes away then', false, dav('Box', false, true), 1],
-  ['a copy under a new name', true, dav('Box', false, true), 0],
-  ['a new copy in a folder on this device', false, FOLDER, 0],
-  ['a copy under a new name in a folder on this device', true, FOLDER, 0],
+  ['a new copy', 'made', dav('Box', false, true), 0],
+  ['a new copy whose storage goes away then', 'made', dav('Box', false, true), 1],
+  ['a new copy that the person asked for', 'switched on', dav('Box', false), 0],
+  ['a copy under a new name', 'renamed', dav('Box', false, true), 0],
+  ['a new copy in a folder on this device', 'made', FOLDER, 0],
+  ['a copy under a new name in a folder on this device', 'renamed', FOLDER, 0],
 ] as const)(
-  '%s goes when another device deletes the file for good while it is being saved', async ([, renamed, config, failures]) => {
+  '%s goes when another device deletes the file for good while it is being saved', async ([, how, config, failures]) => {
     const w = storageWorld()
     const d = await w.device()
     let slow = false
@@ -437,13 +438,13 @@ test.for([
       return writes.files
     } })
     const box = await d.storage.add(config)
-    await d.addFile('f1', 'a.txt', 'one', renamed ? [box] : [FKN_BACKEND])
-    if (renamed) await d.library.commit([{ e: 'file', id: 'f1', g: 'name', v: 'b.txt' }])
+    await d.addFile('f1', 'a.txt', 'one', how === 'renamed' ? [box] : [FKN_BACKEND])
+    if (how === 'renamed') await d.library.commit([{ e: 'file', id: 'f1', g: 'name', v: 'b.txt' }])
     await away.library.sync()
     slow = true
     let left: number = failures
     away.wraps.set(box, backend => ({ ...backend, remove: (...args) => (left-- > 0 ? Promise.reject(platformError('unavailable', 'Down')) : backend.remove(...args)) }))
-    const passing = away.pass()
+    const passing = how === 'switched on' ? createProviders(away.parts).set('f1', box, true) : away.pass()
     await writes.arrived
     await purge(d.parts, ['f1'])
     // A folder is only on the device that made the copy.
@@ -574,6 +575,44 @@ test.for([
   await asleep.pass()
   await d.library.sync()
   await d.pass()
+  expect(textAt(w.storeOf(nas), 'a.txt')).toBe('two')
+})
+
+// The lid closes after the copy is stored, before the look at the other devices that follows. By the time it is opened they
+// may have deleted the file, and its name may be that of a new one.
+test.for([
+  ['copied', 'asked once it is awake'], ['copied', 'answered before'], ['renamed', 'asked once it is awake'], ['renamed', 'answered before'],
+] as const)('a device that sleeps right after it has %s a file takes no new one of that name, the look %s', async ([how, when]) => {
+  const w = storageWorld()
+  const [closed, opened] = [Promise.withResolvers<void>(), Promise.withResolvers<void>()]
+  let state = 'awake'
+  const laptop = await w.device({ files: files => ({ ...files, list: async () => {
+    if (state !== 'tired') return files.list()
+    state = 'slept'
+    const answer = when === 'answered before' ? await files.list() : null
+    closed.resolve()
+    await opened.promise
+    return answer ?? files.list()
+  } }) })
+  const desk = await w.device()
+  const nas = await laptop.storage.add(dav('Nas', false, true))
+  await laptop.addFile('f1', how === 'renamed' ? 'old.txt' : 'a.txt', 'one', how === 'renamed' ? [FKN_BACKEND, nas] : [FKN_BACKEND])
+  if (how === 'renamed') await laptop.library.commit([{ e: 'file', id: 'f1', g: 'name', v: 'a.txt' }])
+  const { commit } = laptop.library
+  laptop.library.commit = async drafts => {
+    await commit(drafts)
+    if (state === 'awake' && drafts.some(draft => draft.e === 'content' && draft.id === 'c-f1' && draft.g === 'replica' && draft.v)) state = 'tired'
+  }
+  const passing = laptop.pass()
+  await closed.promise
+  await desk.library.sync()
+  await purge(desk.parts, ['f1'])
+  await desk.pass()
+  expect(pathsOf(w.storeOf(nas))).toEqual([])
+  await w.server.advance(5 * HOUR)
+  await w.storeOf(nas).store.put('a.txt', new Blob(['two']))
+  opened.resolve()
+  await passing
   expect(textAt(w.storeOf(nas), 'a.txt')).toBe('two')
 })
 

@@ -427,7 +427,7 @@ export const createCrawl = (deps: CrawlDeps): CrawlStore => {
 
         const fileId = makeId()
         const contentId = makeId()
-        const tag = tagFor(deps, `${sourceBackendId}\0${normalized}`, targetBackendId)
+        const tag = tagFor(deps, `${sourceBackendId}\0${normalized}\0${size}\0${modified}`, targetBackendId)
         const place = placeFor(library.view(), targetBackendId, { path: [...dirNames, fileName].join('/'), tag })
         const stored = await targetBackend.put({ size: source.size, stream: source.read(0, source.size) }, { place })
         const { backendId: storedBackendId, ...targetReplica } = stored.replica

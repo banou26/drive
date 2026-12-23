@@ -75,6 +75,22 @@ export const tagFor = ({ seed }: Parts, what: string, backendId: string): string
   (seed === undefined ? undefined : tagOf(`${seed}${what}\0${backendId}`))
 
 /**
+ * Stores `drafts`, which name a copy just made, and looks at the library once more: whoever ended the content before did
+ * not hear of the copy. It is dropped when nothing names it, but not after a sleep, when it can be removed and its name
+ * that of a new file. Answers the copy while it may be looked at again.
+ */
+const announce = async (parts: Parts, backend: Backend, content: Content, made: Replica, drafts: readonly Draft[]): Promise<Replica | null> => {
+  const { library, now = Date.now } = parts
+  const at = now()
+  await library.commit(drafts)
+  await library.sync()
+  if (now() - at >= SETTLE_MS) return null
+  if (isNamed(library.view(), made)) return made
+  await drop(library, backend, content, made)
+  return null
+}
+
+/**
  * Copies a content to `target` from its other copies, as long as it is live and has none there. Once the copy is made
  * that is looked at again: the replica is stored, or the copy is removed. Answers the one that was stored.
  */
@@ -103,7 +119,9 @@ export const replicate = async (
     throw platformError('not-found', 'No other copy of this content can be read.')
   })
   const path = placeOf(library.view(), content.id)
-  const place = path ? placeFor(library.view(), target, { ...path, tag: tagFor(parts, content.id, target) }) : undefined
+  // Another tab may still be moving the copy of a file that is switched off and on here, and drops the one it makes.
+  const tag = tagFor(parts, options?.clearOmit ? `${content.id}\0switched` : content.id, target)
+  const place = path ? placeFor(library.view(), target, { ...path, tag }) : undefined
   // An FKN copy is what a link hands out, so it gets a key of its own and never the one that opens the other copies.
   const key = target === FKN_BACKEND ? undefined : content.key
   const stored = await backend.put(source, { key, place })
@@ -118,12 +136,7 @@ export const replicate = async (
   const clear = options?.clearOmit && latest.omitted?.includes(backendId)
     ? [{ e: 'content', id: content.id, g: 'omit', k: backendId, v: false } as const]
     : []
-  await library.commit([{ e: 'content', id: content.id, g: 'replica', k: backendId, v }, ...clear])
-  // Whoever ended the content before that was stored did not hear of this copy.
-  await library.sync()
-  if (isNamed(library.view(), stored.replica)) return stored.replica
-  await drop(library, backend, content, stored.replica)
-  return null
+  return announce(parts, backend, content, stored.replica, [{ e: 'content', id: content.id, g: 'replica', k: backendId, v }, ...clear])
 }
 
 /** Copies a readable copy to its place and leaves the old one to the removals, in the commit that names the new one. Answers that. */
@@ -137,9 +150,7 @@ export const relocate = async (parts: Parts, { content, replica, place }: Mispla
   const latest = library.view().contents.get(content.id)?.replicas.find(each => each.backendId === replica.backendId)
   if (latest?.locator === replica.locator) {
     const { backendId, ...v } = moved
-    await library.commit([{ e: 'content', id: content.id, g: 'replica', k: backendId, v }, ...leaveCopy(content, replica)])
-    await library.sync()
-    if (isNamed(library.view(), moved)) return moved
+    return announce(parts, backend, content, moved, [{ e: 'content', id: content.id, g: 'replica', k: backendId, v }, ...leaveCopy(content, replica)])
   }
   await drop(library, backend, content, moved)
   return null
