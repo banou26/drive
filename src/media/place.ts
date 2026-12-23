@@ -40,8 +40,11 @@ const XMP_PLACE = new RegExp(`\\b${FIELD}\\s*=\\s*(?:"[^"]*"|'[^']*')|<(${FIELD}
 const IPTC_PLACES = new Set([26, 27, 90, 92, 95, 100, 101])
 // How long each part behind the picture is, in the XMP of a motion photo.
 const BEHIND = /\b(?:\w{0,20}Item:Length|\w{1,20}:MicroVideoOffset)(?:\s*=\s*["']|>)(\d{1,15})/g
-// A record has pictures in it too, in whose bytes three letters are found by chance.
-const NAMED_PLACE = new RegExp(`gps[a-z]{4}|"gps"|latitude|longt?itude|${NAMES}`, 'i')
+// The name of a text in a PNG.
+const PLACE_NAME = new RegExp(`gps|latitude|longt?itude|${NAMES}`, 'i')
+// A record has pictures in it too, in whose bytes three letters are found by chance. In CBOR the `c` in front of a name
+// says that it has three.
+const NAMED_PLACE = new RegExp(`gps[a-z]{4}|"gps"|cgps|latitude|longt?itude|${NAMES}`, 'i')
 // A position as phones write it into a video, "+35.6586+139.7454/".
 const ISO_6709 = /[+-]\d{2,6}(?:\.\d{1,12})?[+-]\d{3,7}(?:\.\d{1,12})?(?:[+-]\d{1,6}(?:\.\d{1,12})?)?(?:CRS[\w-]{1,20})?\//g
 // An object of a JSON with no other in it. The strings outside of one are found too, since they can have braces. One that
@@ -87,8 +90,10 @@ const within = async (read: ReadAt, start: number, size: number, find: Find): Pr
   return patches
 }
 
+type Places = (bytes: Uint8Array) => Array<[at: number, length: number]>
+
 /** Blanks each part that `find` names, with spaces, so XMP stays well formed. */
-const blanking = (find: (bytes: Uint8Array) => Array<[at: number, length: number]>): Find => async (read, size) => {
+const blanking = (find: Places): Find => async (read, size) => {
   // A size past the end of the file is a broken one.
   if (size > MAX_TEXT && (await read(MAX_TEXT, 1)).length > 0) throw unseen
   const bytes = (await read(0, Math.min(size, MAX_TEXT))).slice()
@@ -97,20 +102,9 @@ const blanking = (find: (bytes: Uint8Array) => Array<[at: number, length: number
   return found.length > 0 ? [{ at: 0, bytes }] : []
 }
 
-const inXmp = blanking(bytes => [...latin1(bytes).matchAll(XMP_PLACE)].map(({ index, 0: field }) => [index, field.length]))
+const xmpPlaces: Places = bytes => [...latin1(bytes).matchAll(XMP_PLACE)].map(({ index, 0: field }) => [index, field.length])
 
-/** The XMP of a GIF that is cut into pieces, each behind a byte that says how long it is and stays. */
-const inPieces = blanking(bytes => {
-  const from = new Uint32Array(bytes.length)
-  let count = 0
-  for (let at = 0; at < bytes.length; at += 1 + (bytes[at] ?? 0)) {
-    for (let next = at + 1; next <= at + (bytes[at] ?? 0) && next < bytes.length; next++) from[count++] = next
-  }
-  const text = latin1(Uint8Array.from(from.subarray(0, count), at => bytes[at] ?? 0))
-  return [...text.matchAll(XMP_PLACE)].flatMap(({ index, 0: field }) => Array.from(from.subarray(index, index + field.length), (at): [number, number] => [at, 1]))
-})
-
-const inIptc = blanking(bytes => {
+const iptcPlaces: Places = bytes => {
   const found: Array<[number, number]> = []
   for (let at = bytes.indexOf(0x1c); at >= 0; at = bytes.indexOf(0x1c, at + 1)) {
     // The length has two bytes, of which the name of a place needs one.
@@ -118,6 +112,20 @@ const inIptc = blanking(bytes => {
     if (record === 2 && high === 0 && IPTC_PLACES.has(id)) found.push([at + 5, length])
   }
   return found
+}
+
+const inXmp = blanking(xmpPlaces)
+const inIptc = blanking(iptcPlaces)
+
+/** The same in a part of a GIF that is cut into pieces, each behind a byte that says how long it is and stays. */
+const inPieces = (find: Places) => blanking(bytes => {
+  const from = new Uint32Array(bytes.length)
+  let count = 0
+  for (let at = 0; at < bytes.length; at += 1 + (bytes[at] ?? 0)) {
+    for (let next = at + 1; next <= at + (bytes[at] ?? 0) && next < bytes.length; next++) from[count++] = next
+  }
+  return find(Uint8Array.from(from.subarray(0, count), at => bytes[at] ?? 0))
+    .flatMap(([index, length]) => Array.from(from.subarray(index, index + length), (at): [number, number] => [at, 1]))
 })
 
 /** Content Credentials, a signed record of how a picture was made. No part of it can change, so one that names a place goes whole. */
@@ -279,7 +287,7 @@ const cleanChunk = async (chunk: Uint8Array): Promise<Uint8Array | null> => {
   const [keyword = '', compressed] = type === 'eXIf' ? [] : latin1(chunk.subarray(4)).split('\0', 2)
   const clean = chunk.slice()
   // Metadata that is packed or written out in digits goes whole and unread: a chunk of a type nobody knows is passed over.
-  if (NAMED_PLACE.test(type === 'caBX' ? latin1(chunk) : keyword) || /^Raw profile type (?!ic[cm])/.test(keyword) || (keyword === 'XML:com.adobe.xmp' && compressed?.[0] === '\x01')) {
+  if ((type === 'caBX' ? NAMED_PLACE.test(latin1(chunk)) : PLACE_NAME.test(keyword)) || /^Raw profile type (?!ic[cm])/.test(keyword) || (keyword === 'XML:com.adobe.xmp' && compressed?.[0] === '\x01')) {
     clean.fill(0).set([0x76, 0x6f, 0x49, 0x64])
     return clean
   }
@@ -323,7 +331,10 @@ const inPng: Find = async (read, size) => {
   return patches
 }
 
-/** A GIF is a row of parts, each of pieces that end with an empty one. Its XMP is a part of its own. */
+/**
+ * A GIF is a row of parts, each of pieces that end with an empty one. Its XMP is a part of its own, whose name ImageMagick
+ * writes in small letters.
+ */
 const inGif: Find = async (read, size) => {
   const patches: Patch[] = []
   const colours = (flags = 0) => (flags & 0x80 ? 3 * 2 ** ((flags & 7) + 1) : 0)
@@ -346,10 +357,15 @@ const inGif: Find = async (read, size) => {
     const isPicture = head[0] === 0x2c
     if (!isPicture && head[0] !== 0x21) break
     const end = await behind(at + (isPicture ? 11 + colours(head[9]) : 2))
-    if (latin1(head) === '!\xff\x0bXMP DataXMP') {
+    const name = latin1(head).toLowerCase()
+    if (name === '!\xff\x0bxmp dataxmp') {
       // In one part it has a tail that leads whoever takes it for pieces to its end.
       const isWhole = latin1(await read(Math.max(0, end - 258), 258)).includes('\x01\xff\xfe')
-      patches.push(...await within(read, at + 14, end - at - 14, isWhole ? inXmp : inPieces))
+      patches.push(...await within(read, at + 14, end - at - 14, isWhole ? inXmp : inPieces(xmpPlaces)))
+    }
+    // ImageMagick's own, for IPTC and for Photoshop's block that holds it too.
+    if (name === '!\xff\x0bmgkiptc0000' || name === '!\xff\x0bmgk8bim0000') {
+      patches.push(...await within(read, at + 14, end - at - 14, inPieces(iptcPlaces)))
     }
     at = end
   }

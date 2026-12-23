@@ -323,6 +323,10 @@ group('other pictures', () => {
     expect(clean[1]![1].every(byte => byte === 0)).toBe(true)
   })
 
+  test.for(['GPS', 'GPS Position', 'gps_lat', 'gps:lat', 'Longitude', 'photoshop:City'])('a PNG loses a text by the name of %s', async name => {
+    expect(textOf(await cleaned(png(chunk('tEXt', [...ascii(name), 0, ...ascii('35.39')]), IDAT)))).not.toContain('35.39')
+  })
+
   test.for([
     ['bytes among its pixels that read like a text', chunk('IDAT', [...be32(20), ...ascii('tEXtexif:GPSLatitude'), 0, ...ascii('35N'), ...zeros(4)])],
     ['colours in digits', [...chunk('tEXt', [...ascii('Raw profile type icc'), 0, ...ascii('00ff')]), ...IDAT]],
@@ -332,13 +336,14 @@ group('other pictures', () => {
   })
 
   // A GIF takes its XMP in pieces of up to 255 bytes, as macOS writes it, or in one part with a tail that leads out of it.
-  const pieces = (body: readonly number[]) => {
+  const pieces = (body: readonly number[], length = 255) => {
     const found: number[] = []
-    for (let at = 0; at < body.length; at += 255) found.push(Math.min(255, body.length - at), ...body.slice(at, at + 255))
+    for (let at = 0; at < body.length; at += length) found.push(Math.min(length, body.length - at), ...body.slice(at, at + length))
     return [...found, 0]
   }
   const TAIL = [1, ...Array.from({ length: 256 }, (_, index) => 255 - index), 0]
-  const xmpPart = (body: readonly number[]) => [0x21, 0xff, 11, ...ascii('XMP DataXMP'), ...body]
+  const appPart = (name: string, body: readonly number[]) => [0x21, 0xff, 11, ...ascii(name), ...body]
+  const xmpPart = (body: readonly number[]) => appPart('XMP DataXMP', body)
   const gif = (part: readonly number[], pixels: readonly number[] = [1, 2, 3], behind: readonly number[] = []) => new Uint8Array([
     ...ascii('GIF89a'), 2, 0, 2, 0, 0x80, 0, 0, ...zeros(6), 0x21, 0xf9, 4, ...zeros(5), ...part,
     0x2c, ...zeros(8), 0x81, ...zeros(12), 2, ...pieces(pixels), ...behind, 0x3b,
@@ -356,9 +361,30 @@ group('other pictures', () => {
         expect(left).not.toMatch(PLACED)
         expect(left).toContain('hdrgm:Version="1.0"')
         const isRest = (index: number) => index < start || index >= start + length || (isCut && (index - start) % 256 === 0)
-        expect(clean.filter((_, index) => isRest(index))).toEqual(file.filter((_, index) => isRest(index)))
+        expect(textOf(clean.filter((_, index) => isRest(index)))).toBe(textOf(file.filter((_, index) => isRest(index))))
       }
     }
+  })
+
+  test('a GIF loses them from every part of XMP, however its pieces are cut and its name is written', async () => {
+    const parts = [xmpPart(pieces(ascii(XMP), 77)), xmpPart([...ascii(XMP), ...TAIL]), appPart('xmp dataxmp', pieces(ascii(XMP), 254))]
+    const file = gif([], zeros(9_000), parts.flat())
+    const clean = await cleaned(file)
+    expect(textOf(clean)).not.toMatch(/35,|139,41|139\.69|WGS/)
+    expect(textOf(clean).match(/Harbour/g)).toHaveLength(parts.length)
+    expect(clean.at(-1)).toBe(0x3b)
+  })
+
+  test.for(['MGKIPTC0000', 'MGK8BIM0000'])('a GIF of ImageMagick loses the names of places from its %s', async name => {
+    const long = [...dataset(120, 'x'.repeat(250)), ...IPTC]
+    const clean = textOf(await cleaned(gif(appPart(name, pieces(long)))))
+    expect(clean).not.toMatch(/Raw|wai|Thai|land/)
+    expect(clean.match(/Boats/g)).toHaveLength(2)
+  })
+
+  test('a part of a GIF that another program put there is left alone', async () => {
+    const file = gif([...appPart('NETSCAPE2.0', [3, 1, 0, 0, 0]), ...appPart('ICCRGBG1012', pieces(ascii(XMP)))])
+    expect(await placePatches(readAt(file), file.length)).toEqual([])
   })
 
   test('a GIF without a place is left alone, and so are pixels that read like one', async () => {
@@ -397,7 +423,8 @@ group('other pictures', () => {
     const file = (body: number[]) => new Uint8Array(inEvery(body)[kind as keyof ReturnType<typeof inEvery>])
     expect(textOf(await cleaned(file(GPS_CLAIM)))).not.toMatch(/35,39|GPSLatitude|exif:Make/)
     expect(textOf(await cleaned(file(signed('"photoshop:City":"Rawai",'))))).not.toMatch(NAMES)
-    for (const place of ['"gps":{"lat":35.39},', '"exif:GPSAltitude":"35.39",']) expect(textOf(await cleaned(file(signed(place))))).not.toMatch(/35.39/)
+    // The last is written as CBOR.
+    for (const place of ['"gps":{"lat":35.39},', '"exif:GPSAltitude":"35.39",', '\x63gps\xa1\x63lat\x6535.39']) expect(textOf(await cleaned(file(signed(place))))).not.toMatch(/35.39/)
     // Those of a camera have a small picture in them, whose bytes can be anything.
     for (const none of [signed(''), signed('"thumbnail":"\x8fGpS\x02",')]) expect(await placePatches(readAt(file(none)), file(none).length)).toEqual([])
   })
