@@ -190,14 +190,17 @@ describe('a file of an app', () => {
     expect(told).toHaveBeenCalledWith({ id: 'f1', folder: null })
   })
 
-  test('that has no copy left is stored again', async () => {
+  test.for([
+    ['has no copy left', []], ['has one only on storage that was removed', [{ g: 'replica', k: 'removed', v: { locator: 'a', encrypted: false, storedSize: 3 } }]],
+  ] as const)('that %s is stored again', async ([, left]) => {
     const { d } = await setup()
     const id = await save(d, handed('a.txt', 'one'))
     const node = d.library.view().nodes.get(id!)
-    await d.library.commit([{ e: 'content', id: node && isFile(node) ? node.contentId : '', g: 'replica', k: FKN_BACKEND, v: null }])
+    const content = { e: 'content', id: node && isFile(node) ? node.contentId : '' } as const
+    await d.library.commit([{ ...content, g: 'replica', k: FKN_BACKEND, v: null }, ...left.map(each => ({ ...content, ...each }))])
     const again = await save(d, handed('a.txt', 'one'))
     const stored = d.library.view().nodes.get(again!)
-    expect(d.library.view().contents.get(stored && isFile(stored) ? stored.contentId : '')?.replicas).toHaveLength(1)
+    expect(d.library.view().contents.get(stored && isFile(stored) ? stored.contentId : '')?.replicas.map(({ backendId }) => backendId)).toEqual([FKN_BACKEND])
   })
 
   test('that another device saved under another date is given back, and nothing is stored twice', async () => {
