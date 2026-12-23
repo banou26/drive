@@ -85,6 +85,12 @@ describe('a file of an app', () => {
     expect((await saved(d, handed('notes.txt', 'note')))!.folder).toBe(null)
   })
 
+  // An upload leaves these out without a word, and then the app would wait for one that never comes.
+  test.for(['.DS_Store', 'Thumbs.db', 'desktop.ini'])('is saved though an upload leaves it out: %s', async name => {
+    const { d } = await setup()
+    expect(whereIs(d, await save(d, handed(`Sintel/${name}`, 'one')))).toBe(`Ripple/Sintel/${name}`)
+  })
+
   test('is taken in pieces of at most 8 MiB, one after the other', async () => {
     const { d } = await setup()
     const bytes = new Uint8Array(2 * PIECE + 3).map((_, index) => index % 251)
