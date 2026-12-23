@@ -1,6 +1,6 @@
 import type { Backend } from '../backends/port'
 import type { Draft } from '../domain/ops'
-import type { FileNode, Id, LibraryView } from '../domain/types'
+import type { Content, FileNode, Id, LibraryView } from '../domain/types'
 import type { Library } from '../library/library'
 
 import { packsInUse } from '../domain/photos'
@@ -64,25 +64,28 @@ export const purge = async ({ library }: Parts, ids: readonly Id[]): Promise<voi
  * Leaves the copies that the contents `ids` have on `backendId` to the reconciler to remove, but never a last one, and
  * answers how many contents another copy stays for. `also` goes in the same commit when there is any. A copy is marked
  * as `omit` first and looked at again once that is stored: of two devices that take the last two copies at once, one
- * sees the other's mark. An FKN copy stays when a live link opens it, but for that of the file `ending`. `lasting` leaves
- * the marks, so that no new copy is made there.
+ * sees the other's mark. An FKN copy stays when a live link opens it, but for that of the file `ending`, and one for which
+ * `isDone` is no longer true. `lasting` leaves the marks, so that no new copy is made there.
  */
 export const withdraw = async (
   { library }: Parts,
   backendId: string,
   ids: readonly Id[],
-  { lasting = false, also = [], ending }: { lasting?: boolean, also?: readonly Draft[], ending?: Id } = {},
+  { lasting = false, also = [], ending, isDone = () => true }: {
+    lasting?: boolean, also?: readonly Draft[], ending?: Id, isDone?: (view: LibraryView, content: Content) => boolean
+  } = {},
 ): Promise<number> => {
   const omit = (id: Id, v: boolean): Draft => ({ e: 'content', id, g: 'omit', k: backendId, v })
   await library.commit(ids.map(id => omit(id, true)))
   await library.sync()
   const view = library.view()
   const seen = library.status() === 'ready'
-  const kept = ids.flatMap(id => view.contents.get(id) ?? []).filter(({ id, replicas, omitted = [] }) => {
+  const kept = ids.flatMap(id => view.contents.get(id) ?? []).filter(content => {
+    const { id, replicas, omitted = [] } = content
     // Whoever has taken the mark back since asks for the copy again.
     const isAsked = !omitted.includes(backendId) && replicas.some(replica => replica.backendId === backendId)
     const isOpened = backendId === FKN_BACKEND && isLinked(view, id, ending)
-    return seen && !isAsked && !isOpened && replicas.some(({ backendId: other }) => other !== backendId && isAdded(view, other) && !omitted.includes(other))
+    return seen && !isAsked && !isOpened && isDone(view, content) && replicas.some(({ backendId: other }) => other !== backendId && isAdded(view, other) && !omitted.includes(other))
   })
   const marked = new Set(lasting ? kept.map(({ id }) => id) : [])
   await library.commit([

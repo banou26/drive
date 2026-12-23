@@ -15,7 +15,7 @@ import { shareFile, stopSharing } from '../../src/transfer/reshare'
 import { saveFile } from '../../src/transfer/save'
 import { KEY } from '../library/helpers'
 import { textAnonymously } from './share-rig'
-import { dav, pathsOf, storageWorld } from './storage-rig'
+import { dav, pathsOf, replicaOn, storageWorld } from './storage-rig'
 
 const APP = { id: 'app1', name: 'Ripple' }
 const PIECE = 8 * 1_048_576
@@ -456,6 +456,26 @@ describe('when the person keeps files elsewhere', () => {
     const node = other.library.view().nodes.get(id)
     const copy = node && isFile(node) ? fknCopy(other.library.view(), linkedOf(node)) : null
     expect(await textAnonymously(w, copy!.locator, copy!.key)).toBe('one')
+  })
+
+  // Whoever does that may remove the other storage next, and with it the only copy left.
+  test.for(['FKN', 'a storage without a copy'])('it stays on FKN when another device has made %s the default meanwhile', async which => {
+    const { w, d } = await setupBox()
+    const next = which === 'FKN' ? FKN_BACKEND : await d.storage.add(dav('New', false))
+    if (next !== FKN_BACKEND) d.wraps.set(next, backend => ({ ...backend, put: () => Promise.reject(platformError('unavailable', 'away')) }))
+    const id = (await save(d, handed('a.txt', 'one')))!
+    const node = d.library.view().nodes.get(id)
+    const copy = () => replicaOn(d.library, node && isFile(node) ? node.contentId : '', FKN_BACKEND)?.locator
+    const before = copy()
+    expect(before).toBeDefined()
+    const away = await w.device()
+    const { commit } = d.library
+    d.library.commit = async drafts => {
+      if (drafts.some(draft => draft.g === 'omit')) await away.storage.setPrimary(next)
+      return commit(drafts)
+    }
+    await d.pass()
+    expect(copy()).toBe(before)
   })
 
   test('it stays on FKN too when that keeps a copy of everything, also once it no longer does', async () => {

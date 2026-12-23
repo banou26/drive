@@ -101,14 +101,16 @@ export const isPassing = (content: Content): boolean => content.omitted?.include
 
 export const pass = (contentId: Id, v: boolean): Draft => ({ e: 'content', id: contentId, g: 'omit', k: PASSING, v })
 
-/** The contents whose FKN copy has done its part: every storage of the settings has one, and no link opens it. */
-export const passedContents = (view: LibraryView): Content[] =>
-  liveContents(view).filter(content => {
-    if (!isPassing(content) || exposure(view).has(content.id)) return false
-    const wanted = targetsOf(view).filter(target => !content.omitted?.includes(target))
-    const held = new Set(content.replicas.map(replica => replica.backendId))
-    return held.has(FKN_BACKEND) && !wanted.includes(FKN_BACKEND) && wanted.length > 0 && wanted.every(target => held.has(target))
-  })
+/** Whether the FKN copy of a content has done its part: every storage of the settings has one, and no link opens it. */
+export const isPassed = (view: LibraryView, content: Content): boolean => {
+  if (!isPassing(content) || exposure(view).has(content.id)) return false
+  const targets = targetsOf(view)
+  const wanted = targets.filter(target => !content.omitted?.includes(target))
+  const held = new Set(content.replicas.map(replica => replica.backendId))
+  return held.has(FKN_BACKEND) && !targets.includes(FKN_BACKEND) && wanted.length > 0 && wanted.every(target => held.has(target))
+}
+
+export const passedContents = (view: LibraryView): Content[] => liveContents(view).filter(content => isPassed(view, content))
 
 export const isLeaving = (content: Content): boolean => content.omitted?.includes(LEAVING) ?? false
 
