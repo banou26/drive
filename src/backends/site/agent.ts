@@ -19,7 +19,8 @@ export type SiteReader = { origin: string, url: (reference: unknown) => string }
 /**
  * One service Drive can store in through its web app. `appUrl` is the page the agent runs in, on `origin`;
  * `signInUrl` is where the person signs in; `domains` every host either one passes through. `signedIn` is a selector
- * that matches only while the person is signed in. `signInWith` names the account system the sign-in goes through,
+ * that matches only while the person is signed in. It asks whether an element is there, never for a piece of a text, a
+ * link or a label, which FKN counts as reading the page. `signInWith` names the account system the sign-in goes through,
  * when it is one the platform knows its way around.
  * `blank` says the agent needs only the page's origin and cookies, so on the cloud it runs in an empty page presented
  * at `origin` and nothing of the service's app is loaded; the extension cannot do that and loads `appUrl` itself.

@@ -458,6 +458,9 @@ const readerUrl = (reference: unknown) => {
   return parsed.href
 }
 
+/** The picture of the account in the bar on top of Google's pages, which nobody sees who is signed out. */
+export const ACCOUNT_PICTURE = '#gb a[role="button"] img, img.gbii'
+
 export const GOOGLE_DRIVE: SiteProvider = {
   id: 'google-drive',
   name: 'Google Drive',
@@ -475,7 +478,7 @@ export const GOOGLE_DRIVE: SiteProvider = {
     'google.com',
     'googleusercontent.com',
   ],
-  signedIn: 'button[guidedhelpid="new_menu_button"], a[href*="accounts.google.com/SignOutOptions"]',
+  signedIn: `button[guidedhelpid="new_menu_button"], ${ACCOUNT_PICTURE}`,
   agent: googleAgent,
   reader: { origin: USERCONTENT, url: readerUrl },
 }

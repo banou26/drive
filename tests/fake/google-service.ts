@@ -401,7 +401,8 @@ export const createGoogleService = (options: GoogleOptions = {}) => {
     const before = DECOYS.slice(0, 3).map((each, index) => `"k${index}":"${each}"`).join(',')
     const after = DECOYS.slice(3, 6).map((each, index) => `"m${index}":"${each}"`).join(',')
     return html(`<script>window.WIZ_global_data={${before},${config}${after},"md":[${metadataHost}]}</script>`
-      + '<button guidedhelpid="new_menu_button">New</button><a href="https://accounts.google.com/SignOutOptions?hl=en">Account</a>')
+      + '<div id="gb"><a role="button" aria-expanded="false" href="https://accounts.google.com/SignOutOptions?hl=en"><img class="gbii" alt=""></a></div>'
+      + '<button guidedhelpid="new_menu_button">New</button>')
   }
 
   const drive = (request: MockRequest, url: URL): MockResponse => {
