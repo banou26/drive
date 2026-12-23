@@ -30,23 +30,23 @@ export const filesOfFolder = (view: LibraryView, folderId: Id): Picked => {
 
 export const filesOfAlbum = (view: LibraryView, albumId: Id): Picked => ({ folders: [], files: albumItems(view, albumId) })
 
-const BARE = '_bare_'
+const OF_LINK = '_link_'
 
 /**
- * A new id for a bare copy of a content: the same photo or video without where it was taken, for a link that does not
- * include places. It is a content of its own, with an FKN copy and no file, and its id says whose copy it is. It is
- * needed only as long as a file has the original and the link lives.
+ * A new id for a copy of a content that one link alone hands out: a photo or video without where it was taken, or a file
+ * that nothing else keeps on FKN. It is a content of its own, with an FKN copy and no file, and its id says whose copy it
+ * is. It is needed only as long as a file has the original and the link lives.
  */
-export const bareId = (contentId: Id): Id => `${contentId}${BARE}${crypto.randomUUID().slice(0, 8)}`
+export const linkCopyId = (contentId: Id): Id => `${contentId}${OF_LINK}${crypto.randomUUID().slice(0, 8)}`
 
-/** The content a bare copy was made of, `null` for any other content. */
+/** The content that a link's own copy was made of, `null` for any other content. */
 export const originalOf = (contentId: Id): Id | null => {
-  const at = contentId.indexOf(BARE)
+  const at = contentId.indexOf(OF_LINK)
   return at < 0 ? null : contentId.slice(0, at)
 }
 
 /** The content the link of a file opens. */
-export const linkedOf = (file: FileNode): Id => file.bareCopy ?? file.contentId
+export const linkedOf = (file: FileNode): Id => file.linkCopy ?? file.contentId
 
 /** The FKN copy a link hands out for a content. */
 export const fknCopy = (view: LibraryView, contentId: Id): { locator: string, key: string } | null => {

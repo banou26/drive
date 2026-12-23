@@ -1,16 +1,20 @@
 // A key handed out in a manifest cannot be taken back: ending a folder link deletes the manifest at once, then stores
 // every copy it listed again under a fresh key, even when the tab that began it closes half way.
+import type { Draft } from '../../src/domain/ops'
 import type { Platform } from '../../src/platform/port'
+import type { Parts } from '../../src/transfer/purge'
 
 import { describe, expect, test } from 'vite-plus/test'
 
+import { exposure } from '../../src/domain/share-manifest'
 import { FKN_BACKEND } from '../../src/domain/types'
 import { platformError } from '../../src/platform/port'
 import { createShare, endShare, resumeEnding } from '../../src/transfer/collection-share'
 import { purge } from '../../src/transfer/purge'
+import { shareFile, stopSharing } from '../../src/transfer/reshare'
 import { ACCOUNT, folder, gate } from '../library/helpers'
 import { manualPacks } from './photo-rig'
-import { fknOf, openAnonymously, pairOf, shareParts, textAnonymously, tripTree } from './share-rig'
+import { fknOf, manifestOf, openAnonymously, pairOf, shareParts, textAnonymously, tripTree } from './share-rig'
 import { storageWorld } from './storage-rig'
 
 const FILES = ['f1', 'f2', 'f3', 'f4', 'f5']
@@ -164,6 +168,90 @@ describe('endShare', () => {
     }))
     await resumeEnding(d.parts)
     expect([...d.library.view().shares.keys()]).toEqual([first])
+  })
+
+  // Each of the two devices still sees the link that the other one ends.
+  test.for([
+    ['a folder and a file', ['folder', 'f1']],
+    ['two files of the same bytes', ['f1', 'twin']],
+    ['two folders', ['folder', 'album']],
+  ] as const)('the links to %s end on two devices at the same moment, and nothing opens what they opened', async ([, kinds]) => {
+    const { w, d, shareId, old } = await fiveFiles()
+    await d.library.commit([
+      { e: 'file', id: 'twin', g: 'born', v: 1 },
+      { e: 'file', id: 'twin', g: 'name', v: 'twin.txt' },
+      { e: 'file', id: 'twin', g: 'parent', v: null },
+      { e: 'file', id: 'twin', g: 'body', v: { contentId: 'c-f1', modifiedAt: 1 } },
+      { e: 'album', id: 'best', g: 'info', v: { name: 'Best', createdAt: 1 } },
+      { e: 'album', id: 'best', g: 'item', k: 'f1', v: 1 },
+    ])
+    const ends = new Map<string, (parts: Parts) => Promise<void>>()
+    if (kinds.some(kind => kind === 'folder')) ends.set('folder', parts => endShare(parts, shareId))
+    else await endShare(d.parts, shareId)
+    const parts = shareParts(w, d)
+    if (kinds.some(kind => kind === 'album')) {
+      const album = await createShare(parts, { kind: 'album', target: 'best' })
+      ends.set('album', each => endShare(each, album))
+    }
+    for (const id of kinds) {
+      if (id === 'folder' || id === 'album') continue
+      await shareFile(parts, id)
+      ends.set(id, each => stopSharing(each, id))
+    }
+    const pair = pairOf(d, 'c-f1')!
+    if (ends.has('folder')) expect(pair).toEqual(old.get('f1'))
+    const away = await w.device()
+    await Promise.all([d, away].map((device, index) => ends.get(kinds[index]!)!(device.parts)))
+    await d.library.sync()
+    expect(await openAnonymously(w, ...pair)).toBe(null)
+    expect(await d.read('f1.txt')).toBe('text of f1')
+    expect([...exposure(d.library.view())]).toEqual([])
+  })
+
+  describe('one link that ends and one to the same files that is made on another device', () => {
+    /** `fiveFiles`, all of them in the album Best too and `f1` with a link of its own, on two devices that know of all that. */
+    const twoDevices = async () => {
+      const { w, d, shareId } = await fiveFiles()
+      await d.library.commit([
+        { e: 'album', id: 'best', g: 'info', v: { name: 'Best', createdAt: 1 } },
+        ...FILES.map((k): Draft => ({ e: 'album', id: 'best', g: 'item', k, v: 1 })),
+      ])
+      const away = await w.device()
+      const texts = async (id: string) => {
+        await away.library.sync()
+        const { files } = (await manifestOf(w, away.library.view().shares.get(id)!))!
+        return Promise.all(files.map(({ locator, key }) => textAnonymously(w, locator, key)))
+      }
+      return { w, d, away, shareId, texts, making: () => createShare(shareParts(w, away), { kind: 'album', target: 'best' }) }
+    }
+    const ALL = FILES.map(id => `text of ${id}`)
+
+    test('leave it every file when it is made just after, before that device has heard of the end', async () => {
+      const { d, shareId, texts, making } = await twoDevices()
+      await endShare(d.parts, shareId)
+      expect((await texts(await making())).sort()).toEqual(ALL)
+    })
+
+    test.for([
+      ['just before, and the one that ends has not heard of it', false],
+      ['while a copy is stored again for the one that ends', true],
+    ] as const)('leave it every file when it is made %s', async ([, during]) => {
+      const { w, d, shareId, texts, making } = await twoDevices()
+      await endShare(d.parts, shareId)
+      await shareFile(shareParts(w, d), 'f1')
+      let made = during ? null : making()
+      await made
+      d.wraps.set(FKN_BACKEND, backend => ({ ...backend, put: async (...args) => {
+        const stored = await backend.put(...args)
+        await (made ??= making())
+        return stored
+      } }))
+      await stopSharing(d.parts, 'f1')
+      expect((await texts((await made)!)).sort()).toEqual(ALL)
+      expect(d.library.view().nodes.get('f1')).toMatchObject({ sharedAt: null })
+      await d.pass()
+      expect(w.server.objectUrls(ACCOUNT)).toHaveLength(FILES.length + 1)
+    })
   })
 
   test.for([['before', false], ['while', true]] as const)('of a folder deleted for good, %s its files are removed, stores none of them again', async ([, during]) => {

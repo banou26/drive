@@ -173,11 +173,11 @@ const share = (id: string, exposed: [string, string][], ending = false): Share =
 })
 
 describe('exposure', () => {
-  test('names shared files, live shares whose copy is current, and neither ending shares, replaced copies nor the original of a bare copy', () => {
+  test('names shared files, live shares whose copy is current, and neither ending shares, replaced copies nor the original of a copy that a link has of its own', () => {
     const view = viewOf([
       file('fa', null, { sharedAt: 1 }),
       file('fb', null, { contentId: 'c-fa', sharedAt: 2 }),
-      { ...file('own', null, { contentId: 'c-fc', sharedAt: 3 }), bareCopy: 'c-fc_bare_1' },
+      { ...file('own', null, { contentId: 'c-fc', sharedAt: 3 }), linkCopy: 'c-fc_link_1' },
       file('fc', null),
     ], ['c-fa', 'c-fc', 'c-fd', 'c-fe'].map((id, index) => content(id, index + 1)), {
       shares: new Map([
@@ -189,7 +189,7 @@ describe('exposure', () => {
     expect(new Map([...exposure(view)].map(([id, by]) => [id, [...by].sort()]))).toEqual(new Map([
       ['c-fa', ['fa', 'fb', 's1']],
       ['c-fc', ['s1']],
-      ['c-fc_bare_1', ['own']],
+      ['c-fc_link_1', ['own']],
     ]))
   })
 })

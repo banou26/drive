@@ -128,8 +128,8 @@ export const leaveCopy = ({ size, mime, key, sha256 }: Content, { backendId, ...
 const leavings = new WeakMap<LibraryView, Set<Id>>()
 
 /**
- * The contents that are leaving and that no file and no picture needs again. A bare copy needs no mark: it leaves once no
- * file has the original or no live link names it.
+ * The contents that are leaving and that no file and no picture needs again. The copy of a link needs no mark: it leaves
+ * once no file has the original or no live link names it.
  */
 export const leavingContents = (view: LibraryView): ReadonlySet<Id> => {
   const cached = leavings.get(view)

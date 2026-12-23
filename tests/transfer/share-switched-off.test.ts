@@ -1,18 +1,19 @@
-// A file that a person keeps off FKN has a copy there only while a link opens it. That copy is saved together with the
-// link, so whatever stops a link half way leaves nothing of the file on FKN.
+// A file that a person keeps off FKN has a copy there only for a link, of that link alone and saved together with it. So
+// whatever stops a link half way leaves nothing of the file on FKN, and links to the same file never get in each other's way.
 import type { Backend } from '../../src/backends/port'
 import type { Draft } from '../../src/domain/ops'
 import type { Device } from './photo-rig'
 
 import { describe, expect, test } from 'vite-plus/test'
 
-import { FKN_BACKEND } from '../../src/domain/types'
+import { linkedOf, originalOf } from '../../src/domain/share-manifest'
+import { FKN_BACKEND, isFile } from '../../src/domain/types'
 import { platformError } from '../../src/platform/port'
 import { collect } from '../../src/transfer/collect'
 import { createShare, endShare } from '../../src/transfer/collection-share'
 import { createMemoryJobStore } from '../../src/transfer/journal'
 import { shareFile, stopSharing } from '../../src/transfer/reshare'
-import { ACCOUNT } from '../library/helpers'
+import { ACCOUNT, gate } from '../library/helpers'
 import { fknOf, manifestOf, pairOf, shareParts, textAnonymously, tripTree } from './share-rig'
 import { dav, storageWorld } from './storage-rig'
 
@@ -31,7 +32,8 @@ const setup = async (names = NAMES) => {
   return { w, d, box, parts: shareParts(w, d), objects, before: objects() }
 }
 
-const onFkn = (d: Device) => NAMES.filter(name => fknOf(d, `c-${name}`))
+/** The files of `NAMES` that a link has a copy of. */
+const onFkn = (d: Device) => NAMES.filter(name => [...d.library.view().contents.keys()].some(id => originalOf(id) === `c-${name}`))
 
 const wrapped = (d: Device, change: (backend: Backend) => Partial<Backend>) =>
   d.wraps.set(FKN_BACKEND, backend => ({ ...backend, ...change(backend) }))
@@ -53,7 +55,7 @@ const heldPut = (d: Device, nth = 1) => {
 
 const folder = { kind: 'folder', target: 'top' } as const
 
-test('a file that is switched off on FKN is there while a link opens it, and still counts as switched off', async () => {
+test('a file that is switched off on FKN is there only as the copy of a link, and still counts as switched off', async () => {
   const { w, d, parts, objects, before } = await setup()
   const id = await createShare(parts, folder)
   const list = (await manifestOf(w, d.library.view().shares.get(id)!))!
@@ -61,7 +63,7 @@ test('a file that is switched off on FKN is there while a link opens it, and sti
   expect(await textAnonymously(w, listed.locator, listed.key)).toBe('text of one')
   await d.pass()
   expect(onFkn(d)).toEqual(NAMES)
-  expect(pairOf(d, 'c-one')).toEqual([listed.locator, listed.key])
+  expect(fknOf(d, 'c-one')).toBeUndefined()
   expect(d.library.view().contents.get('c-one')?.omitted).toEqual([FKN_BACKEND])
   await endShare(d.parts, id)
   await d.pass()
@@ -126,7 +128,7 @@ describe('nothing of it is left on FKN', () => {
   })
 })
 
-describe('a content has one FKN copy, whoever makes it first', () => {
+describe('two links to one file that is not on FKN', () => {
   const TWIN: Draft[] = [
     { e: 'file', id: 'twin', g: 'born', v: 1 },
     { e: 'file', id: 'twin', g: 'name', v: 'twin.txt' },
@@ -134,41 +136,50 @@ describe('a content has one FKN copy, whoever makes it first', () => {
     { e: 'file', id: 'twin', g: 'body', v: { contentId: 'c-one', modifiedAt: 1 } },
   ]
 
-  test.for([
-    ['a file', (parts: ReturnType<typeof shareParts>) => shareFile(parts, 'one')],
-    ['a folder', (parts: ReturnType<typeof shareParts>) => createShare(parts, folder)],
-  ] as const)('the link of %s opens the one that another device has made meanwhile', async ([, make]) => {
+  /** What the link of a file opens. */
+  const pairOfFile = (d: Device, id: string) => {
+    const node = d.library.view().nodes.get(id)
+    return node && isFile(node) ? pairOf(d, linkedOf(node))! : null
+  }
+
+  test('open and end each for itself, though two devices make them at the same moment', async () => {
     const { w, d, parts, objects, before } = await setup(['one'])
     await d.library.commit(TWIN)
-    const held = heldPut(d)
-    const making = make(parts)
-    await held.begun
-    const away = await w.device()
-    await shareFile(shareParts(w, away), 'twin')
-    const theirs = pairOf(away, 'c-one')!
-    held.release()
-    const id = await making
-    expect(pairOf(d, 'c-one')).toEqual(theirs)
-    const share = id && d.library.view().shares.get(id)
-    if (share) expect((await manifestOf(w, share))!.files.map(({ locator }) => locator)).toContain(theirs[0])
-    expect(objects()).toHaveLength(before.length + (share ? 2 : 1))
+    let writes!: ReturnType<typeof gate>
+    let slow = false
+    const away = await w.device({ files: files => (writes = gate(files, 'write', () => slow)).files })
+    slow = true
+    const making = shareFile(shareParts(w, away), 'twin')
+    await writes.arrived
+    const id = await createShare(parts, folder)
+    writes.release()
+    await making
+    for (const each of [d, away]) await each.library.sync()
+    const own = pairOfFile(d, 'twin')!
+    const { locator, key } = (await manifestOf(w, d.library.view().shares.get(id)!))!.files.find(({ name }) => name === 'one.txt')!
+    expect([await textAnonymously(w, ...own), await textAnonymously(w, locator, key)]).toEqual(['text of one', 'text of one'])
+    await stopSharing(d.parts, 'twin')
+    expect([await textAnonymously(w, ...own), await textAnonymously(w, locator, key)]).toEqual([null, 'text of one'])
+    await endShare(d.parts, id)
+    expect(objects()).toHaveLength(before.length)
+    expect(await textAnonymously(w, locator, key)).toBe(null)
   })
 
   // The list of a folder takes a moment to store, in which the same file can get a link of its own.
-  test('a file shared by itself while the list of its folder is stored has the copy that both open', async () => {
-    const { w, d, parts, objects, before } = await setup(['one'])
+  test('open and end each for itself when one is made while the list of the other is stored', async () => {
+    const { w, d, parts } = await setup(['one'])
     const held = heldPut(d, 2)
     const making = createShare(parts, folder)
     await held.begun
     await shareFile(parts, 'one')
-    const own = pairOf(d, 'c-one')!
+    const own = pairOfFile(d, 'one')!
     held.release()
     const id = await making
     const list = (await manifestOf(w, d.library.view().shares.get(id)!))!
-    expect(pairOf(d, 'c-one')).toEqual(own)
-    expect(list.files.map(({ locator }) => locator)).toContain(own[0])
-    expect(objects()).toHaveLength(before.length + 2)
+    expect(list.files.map(({ locator }) => locator)).not.toContain(own[0])
     await stopSharing(d.parts, 'one')
-    expect(await textAnonymously(w, ...own)).toBe('text of one')
+    expect(await textAnonymously(w, ...own)).toBe(null)
+    const { locator, key } = list.files.find(({ name }) => name === 'one.txt')!
+    expect(await textAnonymously(w, locator, key)).toBe('text of one')
   })
 })

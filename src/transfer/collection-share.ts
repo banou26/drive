@@ -5,13 +5,12 @@ import type { Locks } from '../library/library'
 import type { Parts } from './purge'
 import type { LinkCopy } from './reshare'
 
-import { buildManifest, encodeManifest, exposure, filesOfAlbum, filesOfFolder, fknCopy, originalOf } from '../domain/share-manifest'
+import { buildManifest, encodeManifest, filesOfAlbum, filesOfFolder, fknCopy } from '../domain/share-manifest'
 import { FKN_BACKEND, SHARE_MAX_FILES } from '../domain/types'
 import { pool } from '../library/sync'
 import { errorCode, platformError } from '../platform/port'
 import { createPackReader } from './packs'
-import { leavingContents } from './policy'
-import { copyForLink, fknOf, mayHavePlace, rekey } from './reshare'
+import { copyForLink, fknOf, isDue, mayHavePlace, rekey } from './reshare'
 
 /** `paused` once the account's uploads of this hour are used up. */
 export type Progress = (done: number, total: number, paused?: boolean) => void
@@ -61,8 +60,8 @@ const RETRIES = 10
 const sleep = (ms: number) => new Promise<void>(resolve => setTimeout(resolve, ms))
 
 /**
- * Makes a link to a folder or an album as it is now: an FKN copy of every file that has none, or without `places` a bare
- * copy of each that says where it was taken, the link's own pack of pictures, the manifest, then one commit. Once the
+ * Makes a link to a folder or an album as it is now: an FKN copy of every file that has none, and without `places` one of
+ * each that says where it was taken, the link's own pack of pictures, the manifest, then one commit. Once the
  * account's uploads of this hour are used up it goes on by itself when there are some again, and with copies made it
  * waits out a storage that is away for some minutes. When a step fails, every object this call stored for the link is
  * removed and nothing is committed; the FKN copies that the settings ask for stay as ordinary copies.
@@ -98,9 +97,6 @@ export const createShare = async (
     copies.set(contentId, copy)
   }
 
-  /** Those of `copies` the link needs: a content can have got an FKN copy meanwhile, and has only one. */
-  const needed = () => new Map([...copies].filter(([contentId, { id }]) => id !== contentId || !fknCopy(library.view(), id)))
-
   const patiently = async <T>(run: () => Promise<T>, total: number): Promise<T> => {
     for (let failures = 0; ;) {
       // Rejects once the session is closed: what is stored from then on would go to whoever signed in next.
@@ -117,25 +113,24 @@ export const createShare = async (
     }
   }
 
-  /** Stores the list and commits the link, or answers `null` when it has to be done again for what has changed meanwhile. */
+  /** Stores the list and commits the link, or answers `null` when a file has joined that is not ready. */
   const finish = async (): Promise<Id | null> => {
+    // Another device can have ended a link and replaced copies that the list would name.
+    await library.sync()
     const view = library.view()
     const { picked, name } = pick(view, kind, target)
     if (waiting(view).length > 0) return null
-    const own = needed()
     const pack = await storeLinkPack(parts, fkn, view, picked)
     if (pack.stored) stored.push(pack.stored.replica)
     const packRef = pack.stored && { locator: pack.stored.replica.locator, key: pack.stored.key }
     const madeAt = parts.now()
-    const manifest = buildManifest(view, { kind, name, madeAt, picked, pack: packRef, thumbs: pack.thumbs, copies: own, places })
+    const manifest = buildManifest(view, { kind, name, madeAt, picked, pack: packRef, thumbs: pack.thumbs, copies, places })
     const sealed = await fkn.put(new Blob([encodeManifest(manifest)]))
     stored.push(sealed.replica)
-    await library.sync()
-    if (needed().size < own.size) return null
     const locators = new Map(picked.files.map((file, index) => [file.contentId, manifest.files[index]?.locator ?? '']))
     const id = crypto.randomUUID()
     await library.commit([
-      ...[...own].flatMap(([contentId, copy]) => (locators.has(contentId) ? copy.drafts : [])),
+      ...[...copies].flatMap(([contentId, copy]) => (locators.has(contentId) ? copy.drafts : [])),
       {
         e: 'share',
         id,
@@ -143,7 +138,7 @@ export const createShare = async (
         v: {
           kind, target, name: manifest.name, madeAt, count: manifest.files.length,
           manifest: { locator: sealed.replica.locator, key: sealed.key }, pack: packRef,
-          exposed: [...locators].map(([contentId, locator]) => [own.get(contentId)?.id ?? contentId, locator]),
+          exposed: [...locators].map(([contentId, locator]) => [copies.get(contentId)?.id ?? contentId, locator]),
           ...(places ? { places } : {}),
         },
       },
@@ -176,15 +171,10 @@ export const createShare = async (
 /** Whether a failure is about one copy alone. After any other, such as the end of the session, nothing more may be stored. */
 const isOfOne = (error: unknown) => ['quota', 'not-found'].includes(errorCode(error) ?? '')
 
-// The copies of a deleted file go by themselves. A bare copy is leaving only because this link ends, which takes it along.
-const isDue = (view: LibraryView, [contentId, locator]: Share['exposed'][number]) =>
-  fknCopy(view, contentId)?.locator === locator && !exposure(view).has(contentId)
-    && (originalOf(contentId) !== null || !leavingContents(view).has(contentId))
-
 /**
- * Stores again under a fresh key, or removes when it is a bare one, every copy an ending link listed that is still the
- * content's FKN copy and that no other live link names, then deletes the link for good. A copy another live link names is
- * left: ending that link handles it. One that has no room or is not there holds up no other: it rejects at the end.
+ * Stores again under a fresh key, or removes when it is the link's own, every copy of an ending link that is due, then
+ * deletes the link for good. A copy another live link names is left: ending that link handles it. One that has no room or
+ * is not there holds up no other: it rejects at the end.
  */
 export const finishEnding = async (parts: Parts, shareId: Id, onProgress?: Progress): Promise<void> => {
   const { library } = parts
@@ -214,6 +204,8 @@ export const endShare = async (parts: Parts, shareId: Id, onProgress?: Progress)
     const fkn = fknOf(parts)
     await Promise.all([share.manifest, ...share.pack ? [share.pack] : []].map(ref => fkn.remove(objectOf(ref))))
     await parts.library.commit([{ e: 'share', id: shareId, g: 'ending', v: true }])
+    // Of two devices that end the last two links to a copy at the same moment, one hears of the other's here and takes it.
+    await parts.library.sync()
   }
   await finishEnding(parts, shareId, onProgress)
 }

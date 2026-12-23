@@ -93,7 +93,7 @@ describe('createShare', () => {
     expect(manifest.files.map(each => [each.name, each.folder])).toEqual([['b.txt', -1]])
   })
 
-  test('with FKN not a target, a file kept elsewhere gets an FKN copy first; ending drops it without storing again', async () => {
+  test('with FKN not a target, the link has copies of its own of files kept elsewhere; ending it removes them', async () => {
     const w = storageWorld()
     const d = await w.device()
     const primary = await d.storage.add(dav('Box', true))
@@ -104,11 +104,10 @@ describe('createShare', () => {
     const id = await createShare(shareParts(w, d), { kind: 'folder', target: 'top' }, (done, total) => progress.push([done, total]))
     expect(progress).toEqual([[1, 2], [2, 2]])
     const manifest = (await manifestOf(w, d.library.view().shares.get(id)!))!
-    expect(manifest.files.map(each => each.locator)).toEqual([fknOf(d, 'c-a')!.locator, fknOf(d, 'c-b')!.locator])
+    expect([fknOf(d, 'c-a'), fknOf(d, 'c-b')]).toEqual([undefined, undefined])
     expect(await Promise.all(manifest.files.map(each => textAnonymously(w, each.locator, each.key)))).toEqual(['aaa', 'bbb'])
     await endShare(d.parts, id)
-    expect(fknOf(d, 'c-a')).toBeUndefined()
-    expect(fknOf(d, 'c-b')).toBeUndefined()
+    expect([...d.library.view().contents.keys()].sort()).toEqual(['c-a', 'c-b'])
     expect(w.server.objectUrls(ACCOUNT)).toEqual([])
     expect(d.library.view().shares.size).toBe(0)
     expect([await d.read('a.txt'), await d.read('b.txt')]).toEqual(['aaa', 'bbb'])

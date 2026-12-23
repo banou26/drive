@@ -1,9 +1,10 @@
-// A share link reaches only an FKN copy, so sharing a file kept elsewhere makes one first, and ending the link drops a
-// copy the settings never asked FKN to keep.
+// A share link reaches only what is on FKN, so a link to a file kept elsewhere has a copy of its own there, which goes with
+// it. So does the file's own FKN copy, from settings of before, when they no longer ask for one.
 import { afterEach, describe, expect, test, vi } from 'vite-plus/test'
 
 import { createProviders } from '../../src/app/providers'
 import { parseShare } from '../../src/domain/share-codec'
+import { fknCopy, linkedOf } from '../../src/domain/share-manifest'
 import { FKN_BACKEND, isFile } from '../../src/domain/types'
 import { platformError } from '../../src/platform/port'
 import { shareFile, stopSharing } from '../../src/transfer/reshare'
@@ -16,23 +17,28 @@ afterEach(() => {
   vi.unstubAllGlobals()
 })
 
-const setup = async (fknMirror: boolean) => {
+const setup = async (fknMirror: boolean, already = false) => {
   const w = storageWorld()
   const d = await w.device()
   const primary = await d.storage.add(dav('Box', true))
   await d.storage.setPrimary(primary)
   await d.storage.setFknMirror(fknMirror)
-  await d.addFile('f1', 'a.txt', 'shared bytes', [primary])
+  await d.addFile('f1', 'a.txt', 'shared bytes', already ? [FKN_BACKEND, primary] : [primary])
   const share = () => shareFile({ ...d.parts, now: w.server.time }, 'f1', {}, d.health)
   const sharedAt = () => {
     const node = d.library.view().nodes.get('f1')
     return node && isFile(node) ? node.sharedAt : undefined
   }
-  return { w, d, primary, share, sharedAt }
+  /** The FKN copy that the link opens. */
+  const opened = () => {
+    const node = d.library.view().nodes.get('f1')
+    return node && isFile(node) ? fknCopy(d.library.view(), linkedOf(node)) : null
+  }
+  return { w, d, primary, share, sharedAt, opened }
 }
 
 describe('sharing a file kept elsewhere', () => {
-  test('makes the FKN copy first, and the link opens with no account', async () => {
+  test('makes a copy for the link first, which opens with no account', async () => {
     const { w, d, share, sharedAt } = await setup(false)
     expect(replicaOn(d.library, 'c-f1', FKN_BACKEND)).toBeUndefined()
     await share()
@@ -56,17 +62,16 @@ describe('sharing a file kept elsewhere', () => {
     expect(d.library.view().contents.get('c-f1')?.omitted).toEqual([FKN_BACKEND])
   })
 
-  test('the FKN copy a link hands out has a key of its own, not the one that opens the other copies', async () => {
-    const { d, share } = await setup(false)
+  test.for([['of its own', false], ['of the file', true]] as const)('the copy %s that a link hands out has a key that opens no other copy', async ([, fknMirror]) => {
+    const { d, share, opened } = await setup(fknMirror)
     await share()
-    const content = d.library.view().contents.get('c-f1')!
-    const copy = replicaOn(d.library, 'c-f1', FKN_BACKEND)
-    expect(copy?.key).toMatch(/^[A-Za-z0-9_-]{43}$/)
-    expect(copy?.key).not.toBe(content.key)
+    expect(opened()?.key).toMatch(/^[A-Za-z0-9_-]{43}$/)
+    expect(opened()?.key).not.toBe(d.library.view().contents.get('c-f1')!.key)
+    expect(replicaOn(d.library, 'c-f1', FKN_BACKEND)?.locator).toBe(fknMirror ? opened()!.locator : undefined)
   })
 
-  test('ending the link drops the FKN copy without storing it again when FKN is not a target', async () => {
-    const { w, d, share, sharedAt } = await setup(false)
+  test.for([['of the link', false], ['of the file', true]] as const)('ending the link drops the FKN copy %s without storing it again when FKN is not a target', async ([, already]) => {
+    const { w, d, share, sharedAt } = await setup(false, already)
     await share()
     expect(w.server.objectUrls(ACCOUNT)).toHaveLength(1)
     await stopSharing(d.parts, 'f1')
@@ -77,7 +82,7 @@ describe('sharing a file kept elsewhere', () => {
   })
 
   test('ending the link stores the FKN copy again when another device has let go of the other copy', async () => {
-    const { w, d, primary, share, sharedAt } = await setup(false)
+    const { w, d, primary, share, sharedAt } = await setup(false, true)
     await share()
     const old = replicaOn(d.library, 'c-f1', FKN_BACKEND)!
     const away = await w.device()
@@ -108,7 +113,7 @@ describe('sharing a file kept elsewhere', () => {
   })
 
   test.for([['dropped', false], ['stored again', true]] as const)('the copy a link opened goes later when it cannot be removed as it is %s', async ([, fknMirror]) => {
-    const { w, d, share } = await setup(fknMirror)
+    const { w, d, share } = await setup(fknMirror, true)
     await share()
     const old = replicaOn(d.library, 'c-f1', FKN_BACKEND)!
     d.wraps.set(FKN_BACKEND, backend => ({ ...backend, remove: () => Promise.reject(platformError('unavailable', 'no')) }))

@@ -6,8 +6,8 @@ import type { BackendConfig, Id, Media, Replica, Share, Stamp, StorageSettings, 
  * Ops are idempotent and commute, so any set of them folds to the same state in any order.
  * A node is visible once `born`, `name` and `parent` are all set (and `body` for a file); a content once `blob` is.
  * A backend's `config` holds its address and credentials: they live only in this sealed log and in memory.
- * A file's `share` holds when its link was made, and with it the content the link opens when that is a bare copy, or that
- * the person chose to include places.
+ * A file's `share` holds when its link was made, and with it the content the link opens when that is a copy of its own, or
+ * that the person chose to include places.
  * An album exists once `info` is set; an `item` is keyed by the file's id and holds when it was added.
  * A share exists once `info` is set and is written once; `ending` and `dead` are its only later changes.
  * A batch that creates an entity carries all of them, and a batch is never split across segments.

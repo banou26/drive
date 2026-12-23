@@ -57,10 +57,10 @@ const nodeRows: { rule: string, drafts: Draft[], id: string, node: unknown }[] =
     node: { ...FILE, starred: true, trashedAt: 99, sharedAt: 98 },
   },
   {
-    rule: 'a share on a bare copy reads that beside its time',
-    drafts: [...file('f1'), { e: 'file', id: 'f1', g: 'share', v: { at: 98, copy: 'c1_bare_1' } }],
+    rule: 'a share with a copy of its own reads that beside its time',
+    drafts: [...file('f1'), { e: 'file', id: 'f1', g: 'share', v: { at: 98, copy: 'c1_link_1' } }],
     id: 'f1',
-    node: { ...FILE, sharedAt: 98, bareCopy: 'c1_bare_1' },
+    node: { ...FILE, sharedAt: 98, linkCopy: 'c1_link_1' },
   },
   {
     rule: 'a share that includes places says so beside its time',

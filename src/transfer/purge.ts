@@ -46,7 +46,7 @@ export const purge = async ({ library }: Parts, ids: readonly Id[]): Promise<voi
   })
   for (const id of subtree) {
     const node = view.nodes.get(id)
-    if (!node || !isFile(node) || node.sharedAt === null || node.bareCopy || !files.has(node.contentId)) continue
+    if (!node || !isFile(node) || node.sharedAt === null || node.linkCopy || !files.has(node.contentId)) continue
     const copy = fknCopy(view, node.contentId)
     if (copy) drafts.push(...endedLink(node, copy))
   }

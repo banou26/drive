@@ -1,5 +1,5 @@
 // Whoever opens a link must not learn where a photo was taken unless the person chose to say so, so a photo that says it
-// is shared as a bare copy. Only the link needs that copy, so it has to go with the link, or with the photo.
+// is shared as a copy without it. Only the link needs that copy, so it has to go with the link, or with the photo.
 import type { Backend } from '../../src/backends/port'
 import type { Draft } from '../../src/domain/ops'
 import type { Media } from '../../src/domain/types'
@@ -57,9 +57,9 @@ const setup = async () => {
   }
   const share = (id: string) => d.library.view().shares.get(id)!
   const listed = async (id: string, name: string) => (await manifestOf(w, share(id)))!.files.find(each => each.name === name)!
-  /** The FKN copies of every bare copy in the library. */
-  const bare = () => [...d.library.view().contents.values()].flatMap(({ id, replicas }) => (originalOf(id) === null ? [] : replicas.map(({ locator }) => locator)))
-  return { w, d, parts, objects, file, share, listed, bare }
+  /** The copies that links have of their own. */
+  const ofLinks = () => [...d.library.view().contents.values()].flatMap(({ id, replicas }) => (originalOf(id) === null ? [] : replicas.map(({ locator }) => locator)))
+  return { w, d, parts, objects, file, share, listed, ofLinks }
 }
 
 /** `p`, the photo that says where it was taken, in the folder Trip and only on `box`, given no type. */
@@ -126,7 +126,7 @@ const wrapped = (d: Device, change: (backend: Backend) => Partial<Backend>) =>
 
 describe('a link to a folder or an album', () => {
   test('hands out a copy without the place, says nothing of it, and leaves the photo as it is', async () => {
-    const { w, d, parts, share, listed, objects, bare } = await setup()
+    const { w, d, parts, share, listed, objects, ofLinks } = await setup()
     const before = objects()
     const progress: number[][] = []
     const id = await createShare(parts, { kind: 'folder', target: 'top' }, (done, total) => progress.push([done, total]))
@@ -140,7 +140,7 @@ describe('a link to a folder or an album', () => {
     expect(await placeIn(handedOut)).toBeUndefined()
     expect((await manifestOf(w, share(id)))!.places).toBeUndefined()
     expect(share(id).exposed.map(([contentId, locator]) => [originalOf(contentId), locator])).toContainEqual(['c-p', photo.locator])
-    expect(bare()).toEqual([photo.locator])
+    expect(ofLinks()).toEqual([photo.locator])
     expect(d.library.view().contents.get('c-p')).toMatchObject({ media: { place: [12.582, 98.135] }, replicas: [{ locator: own.locator }] })
     expect(exposure(d.library.view()).has('c-p')).toBe(false)
     expect(progress).toEqual([[1, 2], [2, 2]])
@@ -195,7 +195,7 @@ describe('a link to a folder or an album', () => {
   })
 
   test('leaves no copy of a photo that was moved out while the link was made', async () => {
-    const { d, parts, objects, share, bare } = await setup()
+    const { d, parts, objects, share, ofLinks } = await setup()
     const before = objects()
     const held = heldPut(d)
     const making = createShare(parts, { kind: 'folder', target: 'top' })
@@ -203,7 +203,7 @@ describe('a link to a folder or an album', () => {
     await d.library.commit([{ e: 'file', id: 'p', g: 'parent', v: null }])
     held.release()
     const id = await making
-    expect(bare()).toEqual([])
+    expect(ofLinks()).toEqual([])
     expect(objects()).toHaveLength(before.length + 1)
     expect(share(id).count).toBe(3)
   })
@@ -396,7 +396,7 @@ describe('a link to a file', () => {
     expect(bytes.length).toBe(PLACED.length)
     expect(await placeIn(bytes)).toBeUndefined()
     expect(file('p')?.sharedAt).toBe(w.server.time())
-    expect(pairOf(d, file('p')!.bareCopy!)).toEqual([link.locator, link.key])
+    expect(pairOf(d, file('p')!.linkCopy!)).toEqual([link.locator, link.key])
     expect(exposure(d.library.view()).has('c-p')).toBe(false)
     const other = await w.device()
     expect(linkOf(other.library.view(), 'p')).toBe(linkOf(d.library.view(), 'p'))
@@ -410,7 +410,7 @@ describe('a link to a file', () => {
     await shareFile(parts, 'q')
     for (const id of ['p', 'q']) {
       expect(opened(linkOf(d.library.view(), id)).locator).toBe(fknOf(d, `c-${id}`)!.locator)
-      expect(file(id)?.bareCopy).toBeUndefined()
+      expect(file(id)?.linkCopy).toBeUndefined()
       expect(exposure(d.library.view()).has(`c-${id}`)).toBe(true)
     }
     expect(objects()).toEqual(before)
@@ -454,7 +454,7 @@ describe('a link to a file', () => {
     held.release()
     await slow
     expect(file('p')).toEqual(away.library.view().nodes.get('p'))
-    const [locator, key] = pairOf(d, file('p')!.bareCopy ?? 'c-p')!
+    const [locator, key] = pairOf(d, file('p')!.linkCopy ?? 'c-p')!
     expect(objects()).toHaveLength(before.length + (places ? 0 : 1))
     await stopSharing(d.parts, 'p')
     expect(await openAnonymously(w, locator, key)).toBe(null)
@@ -464,9 +464,9 @@ describe('a link to a file', () => {
   test('is made again when the copy it opened is gone', async () => {
     const { w, d, parts, file } = await setup()
     await shareFile(parts, 'p')
-    await d.library.commit([{ e: 'content', id: file('p')!.bareCopy!, g: 'dead', v: true }])
+    await d.library.commit([{ e: 'content', id: file('p')!.linkCopy!, g: 'dead', v: true }])
     await shareFile(parts, 'p')
-    const [locator, key] = pairOf(d, file('p')!.bareCopy!)!
+    const [locator, key] = pairOf(d, file('p')!.linkCopy!)!
     expect(await openAnonymously(w, locator, key)).not.toBe(null)
   })
 
@@ -494,7 +494,7 @@ describe('a link to a file', () => {
     const { w, d, parts, file, objects } = await setup()
     const [before, photo] = [objects(), fknOf(d, 'c-p')]
     await shareFile(parts, 'p')
-    const [locator, key] = pairOf(d, file('p')!.bareCopy!)!
+    const [locator, key] = pairOf(d, file('p')!.linkCopy!)!
     wrapped(d, () => ({ remove: () => Promise.reject(platformError('unavailable', 'Down')) }))
     await expect(stopSharing(d.parts, 'p')).rejects.toMatchObject({ code: 'unavailable' })
     expect(file('p')!.sharedAt).not.toBe(null)
@@ -502,21 +502,21 @@ describe('a link to a file', () => {
     await stopSharing(d.parts, 'p')
     expect(await openAnonymously(w, locator, key)).toBe(null)
     expect(file('p')).toMatchObject({ sharedAt: null })
-    expect(file('p')?.bareCopy).toBeUndefined()
+    expect(file('p')?.linkCopy).toBeUndefined()
     expect(d.library.view().contents.size).toBe(4)
     expect(objects()).toEqual(before)
     expect(fknOf(d, 'c-p')).toEqual(photo)
   })
 })
 
-describe('bare copies', () => {
+describe('the copies of links', () => {
   const all = async () => {
     const rig = await setup()
     await rig.d.library.commit(TWIN)
     const id = await createShare(rig.parts, { kind: 'folder', target: 'top' })
     await shareFile(rig.parts, 'p')
     const inFolder = (await rig.listed(id, 'p.heic')).locator
-    const ofFile = pairOf(rig.d, rig.file('p')!.bareCopy!)![0]
+    const ofFile = pairOf(rig.d, rig.file('p')!.linkCopy!)![0]
     return { ...rig, id, inFolder, ofFile }
   }
 
@@ -529,18 +529,18 @@ describe('bare copies', () => {
     expect(await collect({ ...d.parts, journal: createMemoryJobStore() }, w.server.time() + WEEK)).toBe(0)
     expect(objects()).toEqual(expect.arrayContaining([inFolder, ofFile]))
     await purge(d.parts, ['a'])
-    // A tab that still runs a version without bare copies would remove the ones marked.
+    // A tab that still runs a version without them would remove the ones marked.
     expect([...d.library.view().contents.values()].filter(({ id, omitted }) => originalOf(id) !== null && omitted)).toEqual([])
     await d.pass()
     expect(objects()).toEqual(expect.arrayContaining([inFolder, ofFile]))
   })
 
   test('go with the file for good, the one in a folder link once no file has the photo', async () => {
-    const { d, objects, inFolder, ofFile, bare } = await all()
+    const { d, objects, inFolder, ofFile, ofLinks } = await all()
     await purge(d.parts, ['p'])
     await d.pass()
     expect(objects()).not.toContain(ofFile)
-    expect(bare()).toEqual([inFolder])
+    expect(ofLinks()).toEqual([inFolder])
     await purge(d.parts, ['twin'])
     await d.pass()
     expect(objects()).not.toContain(inFolder)
