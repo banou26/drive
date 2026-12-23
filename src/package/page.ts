@@ -1,7 +1,10 @@
 import icon from '../../public/drive.svg?raw'
 
 const CSS = `
+/* FKN's page that runs a package gives its root and body a ground and a colour scheme of their own. */
 :root {
+  color-scheme: normal;
+  background: none;
   --bg: #f6f7f9;
   --text: #14161a;
   --muted: #5b6472;
@@ -36,6 +39,7 @@ body {
   padding: 16px;
   display: grid;
   place-items: center;
+  background: none;
   color: var(--text);
   font-family: system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
   line-height: 1.45;

@@ -78,8 +78,10 @@ test('Allow counts only once the question has been on screen for half a second',
   expect(await answer).toBe(true)
 })
 
+// FKN's own page around a package fills the frame, and Drive's styles come after its.
 test('only the launcher fills the frame: before and after the question the app shows through', async () => {
-  const filled = () => getComputedStyle(document.body).background !== ''
+  document.head.innerHTML = '<style>html, body { color-scheme: light dark; background: #f3f4f6 }</style>'
+  const filled = () => [document.documentElement, document.body].some(each => getComputedStyle(each).backgroundColor !== 'none')
   drawLauncher()
   expect(filled()).toBe(true)
   clearPage()
