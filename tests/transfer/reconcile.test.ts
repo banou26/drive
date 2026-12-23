@@ -127,6 +127,26 @@ describe('copies to the targets', () => {
   })
 })
 
+// They hear of the same new files at once, and are equally quick.
+test('two devices that are open share the work', async () => {
+  const FILES = 40
+  const w = storageWorld()
+  const devices = [await w.device(), await w.device()]
+  const box = await devices[0]!.storage.add(dav('Box', false, true))
+  for (let index = 0; index < FILES; index++) await devices[0]!.addFile(`f${index}`, `${index}.txt`, `${index}`, [FKN_BACKEND])
+  let copies = 0
+  for (const { library, wraps } of devices) {
+    await library.sync()
+    wraps.set(box, backend => ({ ...backend, put: async (...args) => {
+      copies++
+      await new Promise(resolve => setTimeout(resolve, 5))
+      return backend.put(...args)
+    } }))
+  }
+  await Promise.all(devices.map(({ pass }) => pass()))
+  expect(copies).toBeLessThan(1.5 * FILES)
+})
+
 describe('kicks', () => {
   test('kicks that keep coming do not push the pass further away', async () => {
     const w = storageWorld()

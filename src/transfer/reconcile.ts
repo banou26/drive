@@ -50,6 +50,7 @@ const REMOVERS = 5
 const REMOVALS = 200
 const LOOK_MS = 1_000
 const SETTLE_MS = 5_000
+const RECHECK_MS = 2_000
 const BACKEND_CODES: ReadonlySet<string> = new Set(['denied', 'unavailable'])
 
 const timeout: Schedule = (run, ms) => {
@@ -143,8 +144,8 @@ export const createReconciler = (options: {
   locks?: Locks
   now: () => number
   schedule?: Schedule
-  /** Waits until a removal that another device has under way is over, 5 s by default. */
-  settle?: () => Promise<unknown>
+  /** Waits for what another device has under way, by a timer by default. */
+  wait?: (ms: number) => Promise<unknown>
   /** Random, and the same each time the app opens on this device, so that a copy tried again gets the name it had. */
   seed?: string
   parallel?: number
@@ -154,7 +155,7 @@ export const createReconciler = (options: {
   const { parts, now, seed = crypto.randomUUID() } = options
   const { library } = parts
   const schedule = options.schedule ?? timeout
-  const settle = options.settle ?? (() => new Promise(resolve => setTimeout(resolve, SETTLE_MS)))
+  const wait = options.wait ?? (ms => new Promise(resolve => setTimeout(resolve, ms)))
   const listeners = new Set<() => void>()
   const activeListeners = new Set<() => void>()
   const backoff = new Map<string, { until: number, delay: number }>()
@@ -262,7 +263,7 @@ export const createReconciler = (options: {
     const gone = removed.filter(({ replica }) => !replica.encrypted)
     if (gone.length > 0) {
       await library.commit(gone.map(copy => markGone(copy, true)))
-      if (library.view().backends.get(backendId)?.kind !== 'local') await settle()
+      if (library.view().backends.get(backendId)?.kind !== 'local') await wait(SETTLE_MS)
     }
     // A copy that another device has stored meanwhile keeps its content. Without a connection that cannot be seen.
     await library.sync()
@@ -297,6 +298,24 @@ export const createReconciler = (options: {
       ...missingCopies(view).map(({ content, target }) => task(content.id, target, tag => replicate(parts, content, target, options.health, { tag }))),
       ...misplacedCopies(view, backends).map(copy => task(copy.content.id, copy.replica.backendId, tag => relocate(parts, copy, tag))),
     ].filter(each => backends.has(each.backendId) && !waiting(each))
+      // In an order of its own: two devices that go in the same one keep the same pace, and make every copy twice.
+      .map(each => ({ each, at: Math.random() })).sort((a, b) => a.at - b.at).map(({ each }) => each)
+  }
+
+  /**
+   * Of the copies that two devices store in the same moment only the later one is named, and neither has seen the other's.
+   * So the one just made is looked at again, and goes when nothing names it by then. That is safe for as long as nobody can
+   * have removed it already and stored a new file under its name.
+   */
+  const recheck = async ({ contentId, backendId }: Task) => {
+    const at = now()
+    const content = library.view().contents.get(contentId)
+    const made = content?.replicas.find(replica => replica.backendId === backendId)
+    if (!content || !made) return
+    await wait(RECHECK_MS)
+    await library.sync()
+    const backend = parts.backends().get(backendId)
+    if (ready() && backend && now() - at < SETTLE_MS && !isNamed(library.view(), made)) await drop(library, backend, content, made)
   }
 
   const attempt = async (task: Task) => {
@@ -317,14 +336,15 @@ export const createReconciler = (options: {
       while (ready()) {
         const before = library.view()
         // The removals go on beside the copies: neither a long run of these nor a storage that never answers holds up the other.
-        const removing: Promise<void>[] = []
-        const remove = () => void removing.push(...removals().map(attempt))
+        const beside: Promise<void>[] = []
+        const remove = () => void beside.push(...removals().map(attempt))
         remove()
         await pool(copies(), options.parallel ?? 2, async task => {
           await attempt(task)
+          beside.push(recheck(task).catch(() => {}))
           remove()
         })
-        await Promise.all(removing)
+        await Promise.all(beside)
         if (library.view() === before && removals().length === 0) return
       }
     } finally {

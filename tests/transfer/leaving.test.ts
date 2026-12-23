@@ -545,7 +545,8 @@ describe('the copies of a file deleted for good', () => {
       },
     }))
     await d.pass()
-    expect([copies, pathsOf(w.storeOf(box))]).toEqual([6, []])
+    expect(pathsOf(w.storeOf(box))).toEqual([])
+    expect(copies).toBeGreaterThanOrEqual(6)
     expect(before).toBeLessThan(6)
   })
 
@@ -633,6 +634,68 @@ describe('a copy that no file names any more', () => {
     const [path, ...others] = pathsOf(w.storeOf(box))
     expect(others).toEqual([])
     expect((await w.look()).view().contents.get('c-f1')?.replicas.find(each => each.backendId === box)?.locator).toBe(path)
+  })
+
+  // Neither has seen the copy of the other when it stores its own, and the first one has looked once more by then.
+  test.for([['make', false], ['move', true]] as const)('is not left when two devices %s one in the same moment', async ([, moves]) => {
+    const { w, box } = await setup()
+    const [looking, stored] = [hold(), hold()]
+    const d = await w.device({ recheck: () => {
+      looking.arrive()
+      return stored.held
+    } })
+    await d.addFile('f1', 'a.txt', 'one', moves ? [FKN_BACKEND, box] : [FKN_BACKEND])
+    if (moves) await createActions(d.library, { now: () => 2 }).rename('f1', 'b.txt')
+    let passing: Promise<void> | undefined
+    const late = await w.device({ files: files => ({ ...files, list: async () => {
+      const found = await files.list()
+      if (passing) {
+        await Promise.race([looking.arrived, passing])
+        await w.server.advance(1)
+      }
+      return found
+    } }) })
+    const then = <A extends unknown[], R>(run: (...args: A) => Promise<R>) => async (...args: A): Promise<R> => {
+      const made = await run(...args)
+      passing ??= d.pass()
+      return made
+    }
+    late.wraps.set(box, backend => ({ ...backend, put: then(backend.put), move: then(backend.move!) }))
+    await late.pass()
+    stored.release()
+    await passing
+    const named = (await w.look()).view().contents.get('c-f1')?.replicas.find(each => each.backendId === box)?.locator
+    expect(pathsOf(w.storeOf(box))).toEqual([named])
+  })
+
+  test('is not left when another device ends the file in the same moment', async () => {
+    const w = storageWorld()
+    const away = await w.device()
+    const d = await w.device({
+      recheck: () => away.library.commit([{ e: 'file', id: 'f1', g: 'dead', v: true }, { e: 'content', id: 'c-f1', g: 'dead', v: true }]),
+    })
+    const box = await d.storage.add(dav('Box', false, true))
+    await d.addFile('f1', 'a.txt', 'one', [FKN_BACKEND])
+    await d.pass()
+    expect(pathsOf(w.storeOf(box))).toEqual([])
+  })
+
+  test('is not looked for by a tab that slept meanwhile, since its name may be that of a new file', async () => {
+    const w = storageWorld()
+    const away = await w.device()
+    let box = ''
+    const d = await w.device({ recheck: async () => {
+      if (pathsOf(w.storeOf(box)).includes('b.txt')) return
+      await away.library.sync()
+      await createActions(away.library, { now: () => 2 }).rename('f1', 'b.txt')
+      await away.pass()
+      await w.storeOf(box).store.put('a.txt', new Blob(['two']))
+      await w.server.advance(5_000)
+    } })
+    box = await d.storage.add(dav('Box', false, true))
+    await d.addFile('f1', 'a.txt', 'one', [FKN_BACKEND])
+    await d.pass()
+    expect([textAt(w.storeOf(box), 'a.txt'), textAt(w.storeOf(box), 'b.txt')]).toEqual(['two', 'one'])
   })
 
   // The storage takes the second file of a name for a newer version of the first.

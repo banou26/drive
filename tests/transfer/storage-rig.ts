@@ -42,7 +42,10 @@ export const storageWorld = () => {
     locks?: Locks
     files?: (files: Platform['files']) => Platform['files']
     refreshQuota?: () => void
+    /** The wait before the name of a removed copy is free. */
     settle?: () => Promise<unknown>
+    /** The wait before a copy just made is looked at again. */
+    recheck?: () => Promise<unknown>
   } = {}) => {
     const platform = shared.device()
     const library = shared.open(options.files ? options.files(platform.files) : platform.files)
@@ -71,7 +74,7 @@ export const storageWorld = () => {
         health,
         refreshQuota: options.refreshQuota,
         seed,
-        settle: options.settle ?? (async () => {}),
+        wait: async ms => (ms < 5_000 ? options.recheck : options.settle)?.(),
         schedule: (run, ms) => {
           const timer = { run, ms, live: true }
           timers.push(timer)
