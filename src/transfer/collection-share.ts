@@ -127,7 +127,7 @@ export const createShare = async (
     await library.sync()
     const files = new Set(pick(library.view(), kind, target).picked.files.map(file => file.contentId))
     await finishEndings(parts, id => files.has(id)).catch((error: unknown) => {
-      if (errorCode(error) === null) throw error
+      if (!['unavailable', 'integrity', 'invalid'].includes(errorCode(error) ?? '')) throw error
     })
     const view = library.view()
     const { picked, name } = pick(view, kind, target)
@@ -219,7 +219,8 @@ export const finishEnding = async (
       if (isDue(library.view(), pair)) await rekey(parts, pair[0])
       onProgress?.(++done, todo.length)
     } catch (error) {
-      if (!isOfOne(error)) throw error
+      // A large file that breaks off says nothing of the others, and three failures do.
+      if (!isOfOne(error) && (errorCode(error) !== 'unavailable' || failures.length >= PARALLEL)) throw error
       failures.push(error)
     }
   })

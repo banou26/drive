@@ -201,6 +201,25 @@ describe('crawl', () => {
     expect(textAt(w.storeOf(box), copy!.locator)).toBe('new and longer')
   })
 
+  // Both see the name taken, and would give their copy the same other one. Deleting one of the two files then took both.
+  test('two tabs of one browser that take in the same file at once have a copy each', async () => {
+    const w = storageWorld()
+    const tabs = [await w.device({ seed: 'one browser' }), await w.device({ seed: 'one browser' })] as const
+    const [source, box] = [await tabs[0].storage.add(dav('Source', false)), await tabs[0].storage.add(dav('Box', false))]
+    await tabs[1].library.sync()
+    await w.storeOf(box).store.put('a.txt', new Blob(['taken']))
+    await w.storeOf(source).store.put('a.txt', new Blob(['one']))
+    const copies = await Promise.all(tabs.map(async d => {
+      const crawl = createCrawl({ ...d.parts, files: d.platform.files, status: d.storage.status, now: w.server.time })
+      const id = await crawl.adopt(source, 'a.txt', 1, box)
+      crawl.close()
+      const node = d.library.view().nodes.get(id)
+      return node && isFile(node) ? replicaOn(d.library, node.contentId, box)!.locator : ''
+    }))
+    expect(new Set(copies).size).toBe(2)
+    expect(copies.map(copy => textAt(w.storeOf(box), copy))).toEqual(['one', 'one'])
+  })
+
   test('a file adopted while the tab closes has both copies, since that may be stored all the same', async () => {
     const w = storageWorld()
     let slow = false

@@ -19,11 +19,11 @@ import { storageWorld } from './storage-rig'
 
 const FILES = ['f1', 'f2', 'f3', 'f4', 'f5']
 
-const fiveFiles = async () => {
+const fiveFiles = async (more: readonly string[] = []) => {
   const w = storageWorld()
   const d = await w.device()
   await d.library.commit(folder('top', 'Five'))
-  for (const id of FILES) await d.addFile(id, `${id}.txt`, `text of ${id}`, [FKN_BACKEND], 'top')
+  for (const id of [...FILES, ...more]) await d.addFile(id, `${id}.txt`, `text of ${id}`, [FKN_BACKEND], 'top')
   const shareId = await createShare(shareParts(w, d), { kind: 'folder', target: 'top' })
   const old = new Map(FILES.map(id => [id, pairOf(d, `c-${id}`)!]))
   return { w, d, shareId, old }
@@ -118,18 +118,19 @@ describe('endShare', () => {
     }
   })
 
-  test('a copy that cannot be stored again holds up no other, and goes with the next try', async () => {
+  // The second is one large file that breaks off, while the others would go through.
+  test.for(['quota', 'unavailable'] as const)('a copy that cannot be stored again holds up no other, and goes with the next try: %s', async code => {
     const { w, d, shareId, old } = await fiveFiles()
     let puts = 0
     d.wraps.set(FKN_BACKEND, backend => ({
       ...backend,
-      put: (...args) => (++puts === 1 ? Promise.reject(platformError('quota', 'Storage quota exceeded')) : backend.put(...args)),
+      put: (...args) => (++puts === 1 ? Promise.reject(platformError(code, 'No')) : backend.put(...args)),
     }))
     const opening = async () => {
       const texts = await Promise.all(FILES.map(id => textAnonymously(w, ...old.get(id)!)))
       return texts.filter(text => text !== null).length
     }
-    await expect(endShare(d.parts, shareId)).rejects.toMatchObject({ code: 'quota' })
+    await expect(endShare(d.parts, shareId)).rejects.toMatchObject({ code })
     expect([await opening(), puts, d.library.view().shares.get(shareId)?.ending]).toEqual([1, 5, true])
     await resumeEnding(d.parts)
     expect([await opening(), puts, d.library.view().shares.size]).toEqual([0, 6, 0])
@@ -146,17 +147,41 @@ describe('endShare', () => {
   }
 
   // What is stored after a sign-out would go to whoever signs in next.
-  test.for([['FKN cannot be reached', false], ['the session is closed', true]] as const)('nothing more is stored once %s', async ([, closed]) => {
+  test('nothing more is stored once the session is closed', async () => {
     const { d } = await twoEnding()
     let puts = 0
     d.wraps.set(FKN_BACKEND, backend => ({ ...backend, put: (...args) => {
       puts++
-      if (!closed) return Promise.reject(platformError('unavailable', 'Down'))
       d.library.close()
       return backend.put(...args)
     } }))
     await expect(resumeEnding(d.parts)).rejects.toThrow()
     expect(puts).toBeLessThanOrEqual(3)
+  })
+
+  // FKN answers this a moment before the app knows that somebody else is signed in.
+  test('nor is the list of a new link once FKN refuses the copies of the one that is ending', async () => {
+    const { w, d, shareId } = await fiveFiles()
+    await d.library.commit([{ e: 'share', id: shareId, g: 'ending', v: true }])
+    let lists = 0
+    d.wraps.set(FKN_BACKEND, backend => ({ ...backend, put: (data, ...rest) => {
+      if (!(data instanceof Blob)) return Promise.reject(platformError('account-changed', 'Another account is signed in.'))
+      lists++
+      return backend.put(data, ...rest)
+    } }))
+    await expect(createShare(shareParts(w, d), { kind: 'folder', target: 'top' })).rejects.toMatchObject({ code: 'account-changed' })
+    expect(lists).toBe(0)
+  })
+
+  test('few copies are tried once FKN cannot be reached', async () => {
+    const { d, shareId } = await fiveFiles(['g1', 'g2', 'g3', 'g4', 'g5', 'g6', 'g7', 'g8'])
+    let puts = 0
+    d.wraps.set(FKN_BACKEND, backend => ({ ...backend, put: () => {
+      puts++
+      return Promise.reject(platformError('unavailable', 'Down'))
+    } }))
+    await expect(endShare(d.parts, shareId)).rejects.toMatchObject({ code: 'unavailable' })
+    expect(puts).toBeLessThanOrEqual(6)
   })
 
   test.for(['not-found', 'quota', 'object-cap', 'rate'] as const)('a link that cannot be finished holds up no other: %s', async code => {
@@ -334,14 +359,14 @@ describe('endShare', () => {
     })
 
     // As a large video on a weak connection. The person has just stopped the link to make it again without places.
-    test('hold up no new one when a file cannot be stored again now, whose old copy goes once the new one ends too', async () => {
+    test.for(['unavailable', 'integrity', 'invalid'] as const)('hold up no new one when a file cannot be stored again now, whose old copy goes once the new one ends too: %s', async code => {
       const { w, d, away, shareId, texts, making } = await twoDevices()
       const old = pairOf(d, 'c-f1')!
       const stuck = pairOf(d, 'c-f2')!
       await d.library.commit([{ e: 'share', id: shareId, g: 'ending', v: true }])
       await away.library.sync()
       away.wraps.set(FKN_BACKEND, backend => ({ ...backend, open: (replica, ...rest) => (replica.locator === stuck[0]
-        ? Promise.reject(platformError('unavailable', 'The upload broke off'))
+        ? Promise.reject(platformError(code, 'The upload broke off'))
         : backend.open(replica, ...rest)) }))
       const id = await making()
       expect(await texts(id)).toEqual(ALL)

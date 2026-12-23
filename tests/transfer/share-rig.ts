@@ -27,13 +27,18 @@ export const manifestOf = async (w: World, share: Share) => {
 }
 
 const MOST_ASKS = 500
+const MOST_LOOKS = 20_000
 
 /** Gives up on a link that is made over and over, which would never leave a timer the time to end the test. */
 export const shareParts = (w: World, d: Device) => {
-  let asks = 0
+  let [asks, looks] = [0, 0]
   const counted = <T>(ask: () => Promise<T>) => (++asks > MOST_ASKS ? Promise.reject(new Error('This never ends.')) : ask())
   const library = {
     ...d.library,
+    view: () => {
+      if (++looks > MOST_LOOKS) throw new Error('This never ends.')
+      return d.library.view()
+    },
     sync: () => counted(() => d.library.sync()),
     commit: (...args: Parameters<typeof d.library.commit>) => counted(() => d.library.commit(...args)),
   }

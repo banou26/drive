@@ -9,9 +9,10 @@ import { readFileSync } from 'node:fs'
 
 import { afterEach, describe, expect, test, vi } from 'vite-plus/test'
 
+import { createCrawl } from '../../src/app/crawl'
 import { hashFile } from '../../src/crypto/sha256'
 import { parseShare } from '../../src/domain/share-codec'
-import { exposure, includesPlaces, isPhoto, originalOf } from '../../src/domain/share-manifest'
+import { exposure, includesPlaces, isPhoto, linkedOf, originalOf } from '../../src/domain/share-manifest'
 import { FKN_BACKEND, isFile } from '../../src/domain/types'
 import { readHeifExif } from '../../src/media/heif'
 import { platformError } from '../../src/platform/port'
@@ -457,6 +458,25 @@ describe('a link to a file', () => {
     await expect(shareFile(parts, 'r')).rejects.toThrow('The file "r.heic" cannot be read now.')
     await shareFile(parts, 'r')
     expect(await placeIn((await openAnonymously(w, ...pairOf(d, file('r')!.linkCopy!)!))!)).toBeUndefined()
+  })
+
+  // Drive has no hash of a file it found on the person's storage, so nothing tells that it is a newer one by now.
+  test('never opens a newer version that another program has saved where Drive found the file', async () => {
+    const w = storageWorld()
+    const d = await w.device()
+    const nas = await d.storage.add(dav('Nas', false))
+    const save = (text: string, modified: number) => w.storeOf(nas).objects.set('plan.txt', { bytes: new TextEncoder().encode(text), modified })
+    save('The first plan.', 1)
+    const crawl = createCrawl({ ...d.parts, files: d.platform.files, status: d.storage.status, now: w.server.time })
+    const id = await crawl.adopt(nas, 'plan.txt', 1, FKN_BACKEND)
+    crawl.close()
+    save('Another plan, and a longer one.', 2)
+    let opens = 0
+    d.wraps.set(FKN_BACKEND, backend => ({ ...backend, open: (...args) => (++opens === 1 ? Promise.reject(platformError('unavailable', 'Down')) : backend.open(...args)) }))
+    await expect(shareFile(shareParts(w, d), id)).rejects.toThrow('The file "plan.txt" cannot be read now.')
+    await shareFile(shareParts(w, d), id)
+    const node = d.library.view().nodes.get(id) as FileNode
+    expect(await textAnonymously(w, ...pairOf(d, linkedOf(node))!)).toBe('The first plan.')
   })
 
   test('opens a copy without the place when the one that goes to FKN comes from other storage than was looked at', async () => {

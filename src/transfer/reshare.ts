@@ -41,17 +41,16 @@ export const copyForLink = async (parts: Parts, content: Content, name: string, 
   const fail = (error: unknown): never => {
     throw platformError(errorCode(error) ?? 'not-found', `The file "${name}" cannot be read now.`)
   }
-  const { replica: from, size, read, whole } = await readWhole(parts.backends(), content, health).catch(fail)
+  // What lies at the place of a readable copy can be another file by now, so beside one on FKN only sealed ones are looked at.
+  const known = has() ? { ...content, replicas: content.replicas.filter(replica => replica.encrypted) } : content
+  const { replica: from, size, read, whole } = await readWhole(parts.backends(), known, health).catch(fail)
   const bytes = async (at: number, length: number) => new Uint8Array(await new Response(read(at, at + length)).arrayBuffer().catch(fail))
   const patches = isLooked ? await placePatches(bytes, size) : []
   if (!patches || (isLooked && patches.length === 0 && content.media?.place)) throw new Error(`The place could not be removed from "${name}".`)
   if (patches.length === 0) {
-    const wasThere = has()
-    // It makes none of a file that is in the trash by now.
-    if (!wasThere && isWantedOn(library.view(), content, FKN_BACKEND)) await replicate(parts, content, FKN_BACKEND, health).catch(fail)
-    // What was seen in a readable copy can be that of another file in its place, so the copy on FKN is looked at itself.
-    if (has() && (!isLooked || from.encrypted)) return null
-    if (has() && !wasThere) return copyForLink(parts, library.view().contents.get(content.id) ?? content, name, places, health)
+    // It makes none when there is one, nor of a file that is in the trash by now.
+    if (isWantedOn(library.view(), content, FKN_BACKEND)) await replicate(parts, content, FKN_BACKEND, health).catch(fail)
+    if (has()) return from.encrypted ? null : copyForLink(parts, library.view().contents.get(content.id) ?? content, name, places, health)
   }
   const { replica, key } = await fknOf(parts).put({ size, stream: whole().pipeThrough(patching(patches)) }).catch(fail)
   const { backendId, ...v } = replica
