@@ -14,7 +14,7 @@ export type FileToSave = {
   size: number
   /**
    * When it last changed, in ms. A file at the same path with the same size and date is taken for this one, and nothing
-   * is read. So give a date that is the same on every device, such as the torrent's own and not the download's.
+   * is read. So give a date that is the same on every device: the file's own, not that of a download.
    */
   modifiedAt: number
   /** Its MIME type. */
