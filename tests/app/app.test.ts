@@ -7,7 +7,8 @@ import type { Platform } from '../../src/platform/port'
 import { describe, expect, test, vi } from 'vite-plus/test'
 
 import { createApp } from '../../src/app/app'
-import { FKN_BACKEND } from '../../src/domain/types'
+import { fknCopy, linkedOf } from '../../src/domain/share-manifest'
+import { FKN_BACKEND, isFile } from '../../src/domain/types'
 import { createLibrary } from '../../src/library/library'
 import { platformError } from '../../src/platform/port'
 import { createMemoryJobStore } from '../../src/transfer/journal'
@@ -220,15 +221,22 @@ describe('the app', () => {
     app.close()
   })
 
-  test('closing the tab would lose a link that is being made, and an upload', async () => {
+  test('closing the tab would lose a link that is being made or stopped, and an upload', async () => {
     const { app, device, session } = await twins()
     expect(session.busy()).toBe(false)
-    for (const make of [() => session.shares.create('folder', 'trip'), () => session.share('missing').catch(() => {})]) {
+    const steps = [
+      () => session.shares.create('folder', 'trip'),
+      () => session.shares.end([...session.library.view().shares.keys()][0]!),
+      () => session.share('missing').catch(() => {}),
+      () => session.share('a'),
+      () => session.stopSharing('a'),
+    ]
+    for (const step of steps) {
       const release = device.hold('objects.put')
-      const making = make()
+      const running = step()
       expect(session.busy()).toBe(true)
       release()
-      await making
+      await running
       await vi.waitFor(() => expect(session.busy()).toBe(false))
     }
     const release = device.hold('objects.put')
@@ -245,6 +253,8 @@ describe('the app', () => {
     const release = device.hold('objects.put')
     const ending = session.shares.end(first)
     await until(session.library, () => session.library.view().shares.get(first)?.ending === true)
+    await vi.waitFor(() => expect(session.library.pending()).toBe(false), 4_000)
+    await new Promise(resolve => setTimeout(resolve, 20))
     const making = session.shares.create('folder', 'trip')
     release()
     await ending
@@ -266,6 +276,33 @@ describe('the app', () => {
     const id = await making
     expect(locatorIn(session)).not.toBe(old)
     expect(session.library.view().shares.get(id)?.exposed).toEqual([['c-a', locatorIn(session)]])
+    app.close()
+  })
+
+  // Ending one stores every file of it again, which can take hours.
+  test.for([['a file', false], ['a folder', true]] as const)('the link of %s stops to open at once while another one is still ending', async ([, inFolder]) => {
+    const { app, device, server, session } = await twins()
+    const { replica: { backendId, ...replica }, key } = await session.backends().get(FKN_BACKEND)!.put(new Blob(['two']))
+    await session.library.commit([
+      ...folder('other'), ...file('c', 'c.txt', 'other'),
+      { e: 'content', id: 'c-c', g: 'blob', v: { size: 3, mime: 'text/plain', key } },
+      { e: 'content', id: 'c-c', g: 'replica', k: backendId, v: replica },
+      { e: 'content', id: 'c-c', g: 'omit', k: FKN_BACKEND, v: true },
+    ])
+    const first = await session.shares.create('folder', 'trip')
+    const second = inFolder ? await session.shares.create('folder', 'other') : await session.share('c').then(() => '')
+    const opens = () => {
+      const view = session.library.view()
+      const node = view.nodes.get('c')
+      return view.shares.get(second)?.manifest.locator ?? (node && isFile(node) ? fknCopy(view, linkedOf(node))?.locator : undefined)
+    }
+    const locator = opens()
+    expect(server.objectUrls('alice')).toContain(locator)
+    device.hold('objects.put')
+    void session.shares.end(first).catch(() => {})
+    await until(session.library, () => session.library.view().shares.get(first)?.ending === true)
+    void (inFolder ? session.shares.end(second) : session.stopSharing('c')).catch(() => {})
+    await vi.waitFor(() => expect(server.objectUrls('alice')).not.toContain(locator))
     app.close()
   })
 

@@ -9,7 +9,7 @@ import { describe, expect, test } from 'vite-plus/test'
 import { exposure } from '../../src/domain/share-manifest'
 import { FKN_BACKEND } from '../../src/domain/types'
 import { platformError } from '../../src/platform/port'
-import { createShare, endShare, resumeEnding } from '../../src/transfer/collection-share'
+import { createShare, endShare, finishEnding, resumeEnding } from '../../src/transfer/collection-share'
 import { purge } from '../../src/transfer/purge'
 import { shareFile, stopSharing } from '../../src/transfer/reshare'
 import { ACCOUNT, folder, gate } from '../library/helpers'
@@ -108,6 +108,7 @@ describe('endShare', () => {
     expect(stillOld.length).toBeGreaterThan(0)
     expect(stillOld.length).toBeLessThan(FILES.length)
     await resumeEnding(other.parts)
+    await other.pass()
     expect(other.library.view().shares.has(shareId)).toBe(false)
     for (const id of FILES) {
       const [locator, key] = old.get(id)!
@@ -158,16 +159,36 @@ describe('endShare', () => {
     expect(puts).toBeLessThanOrEqual(3)
   })
 
-  test('a link that cannot be finished holds up no other', async () => {
+  test.for(['not-found', 'quota', 'object-cap', 'rate'] as const)('a link that cannot be finished holds up no other: %s', async code => {
     const { d, other } = await twoEnding()
     const [first] = d.library.view().shares.keys()
     const stuck = new Set((first === other ? ['f6'] : FILES).map(id => fknOf(d, `c-${id}`)!.locator))
     d.wraps.set(FKN_BACKEND, backend => ({
       ...backend,
-      open: (replica, ...rest) => (stuck.has(replica.locator) ? Promise.reject(platformError('not-found', 'Gone')) : backend.open(replica, ...rest)),
+      open: (replica, ...rest) => (stuck.has(replica.locator) ? Promise.reject(platformError(code, 'No')) : backend.open(replica, ...rest)),
     }))
     await resumeEnding(d.parts)
     expect([...d.library.view().shares.keys()]).toEqual([first])
+  })
+
+  // An account that holds the most files it can takes no new copy, and one of those that go makes room for the next.
+  test('the copies that only go do so first, also on an account that can store no other', async () => {
+    const w = storageWorld()
+    const d = await w.device()
+    await d.library.commit(folder('top', 'Five'))
+    for (const id of FILES) await d.addFile(id, `${id}.txt`, `text of ${id}`, [FKN_BACKEND], 'top')
+    await d.library.commit(['c-f4', 'c-f5'].map((id): Draft => ({ e: 'content', id, g: 'omit', k: FKN_BACKEND, v: true })))
+    const shareId = await createShare(shareParts(w, d), { kind: 'folder', target: 'top' })
+    const files = (await manifestOf(w, d.library.view().shares.get(shareId)!))!.files
+    let puts = 0
+    d.wraps.set(FKN_BACKEND, backend => ({ ...backend, put: () => {
+      puts++
+      return Promise.reject(platformError('object-cap', 'No'))
+    } }))
+    await expect(endShare(d.parts, shareId)).rejects.toMatchObject({ code: 'object-cap' })
+    const texts = await Promise.all(files.map(({ locator, key }) => textAnonymously(w, locator, key)))
+    expect(texts).toEqual(['text of f1', 'text of f2', 'text of f3', null, null])
+    expect(puts).toBeLessThanOrEqual(3)
   })
 
   // Each of the two devices still sees the link that the other one ends.
@@ -252,6 +273,20 @@ describe('endShare', () => {
       await d.pass()
       expect(w.server.objectUrls(ACCOUNT)).toHaveLength(FILES.length + 1)
     })
+
+    test.for([['another device', false], ['the same device', true]] as const)('leave it every file when it ends on %s while the list of the new one is stored', async ([, same]) => {
+      const { w, d, away, shareId, texts, making } = await twoDevices()
+      await endShare(d.parts, shareId)
+      await shareFile(shareParts(w, d), 'f1')
+      await away.library.sync()
+      let ending: Promise<void> | null = null
+      away.wraps.set(FKN_BACKEND, backend => ({ ...backend, put: async (...args) => {
+        await (ending ??= stopSharing(same ? { ...away.parts, backends: () => new Map([[FKN_BACKEND, backend]]) } : d.parts, 'f1'))
+        return backend.put(...args)
+      } }))
+      expect(await texts(await making())).toEqual(ALL)
+      expect(away.library.view().nodes.get('f1')).toMatchObject({ sharedAt: null })
+    })
   })
 
   test.for([['before', false], ['while', true]] as const)('of a folder deleted for good, %s its files are removed, stores none of them again', async ([, during]) => {
@@ -277,6 +312,27 @@ describe('endShare', () => {
     expect(puts).toBe(0)
     expect(w.server.objectUrls(ACCOUNT)).toEqual([])
     expect([d.library.view().contents.size, d.library.view().shares.size]).toEqual([0, 0])
+  })
+
+  test('two devices that finish a link at the same time share the work', async () => {
+    const w = storageWorld()
+    const d = await w.device()
+    const ids = Array.from({ length: 40 }, (_, index) => `n${index}`)
+    await d.library.commit(folder('top', 'Many'))
+    for (const id of ids) await d.addFile(id, `${id}.txt`, `text of ${id}`, [FKN_BACKEND], 'top')
+    const shareId = await createShare(shareParts(w, d), { kind: 'folder', target: 'top' })
+    await d.library.commit([{ e: 'share', id: shareId, g: 'ending', v: true }])
+    const second = await w.device()
+    let puts = 0
+    for (const { wraps } of [d, second]) wraps.set(FKN_BACKEND, backend => ({ ...backend, put: (...args) => {
+      puts++
+      return backend.put(...args)
+    } }))
+    await Promise.all([d, second].map(({ parts }) => finishEnding(parts, shareId)))
+    await second.library.sync()
+    expect(second.library.view().shares.size).toBe(0)
+    expect(puts).toBeLessThan(62)
+    expect(await Promise.all(ids.map(id => second.read(`${id}.txt`)))).toEqual(ids.map(id => `text of ${id}`))
   })
 
   test('ending a link already ending goes straight to finishing it, and removes no manifest again', async () => {

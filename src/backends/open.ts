@@ -76,28 +76,32 @@ export const openContent = async (
 ): Promise<ByteSource> => openFirst(backends, content, signal, health)
 
 /**
- * All bytes of a content, for a new copy of it. What lies at the place of a readable copy can be another file by now, and
- * a folder on this device another one than that of the device which made the copy. Then the stream fails before its end.
+ * A content for a new copy of it, with `whole` for all its bytes. What lies at the place of a readable copy can be another
+ * file by now, and a folder on this device another one than that of the device which made the copy. Then that stream fails
+ * before its end, while `read` does not tell.
  */
 export const readWhole = async (
   backends: ReadonlyMap<string, Backend>,
   content: Content,
   health?: Health,
-): Promise<{ size: number, stream: ReadableStream<Uint8Array> }> => {
+): Promise<ByteSource & { whole: () => ReadableStream<Uint8Array> }> => {
   const { replica, size, read } = await openFirst(backends, content, undefined, health)
-  if (replica.encrypted) return { size, stream: read(0, size) }
-  const hash = createSha256()
-  let left = size
-  const check = (isWhole: boolean) => {
-    if (!isWhole) throw platformError('not-found', 'Another file has taken the place of this copy.')
+  const whole = () => {
+    if (replica.encrypted) return read(0, size)
+    const hash = createSha256()
+    let left = size
+    const check = (isWhole: boolean) => {
+      if (!isWhole) throw platformError('not-found', 'Another file has taken the place of this copy.')
+    }
+    return read(0, size).pipeThrough(new TransformStream<Uint8Array, Uint8Array>({
+      transform: (chunk, controller) => {
+        hash.update(chunk)
+        left -= chunk.length
+        check(left > 0 || !content.sha256 || hash.digest() === content.sha256)
+        controller.enqueue(chunk)
+      },
+      flush: () => check(left === 0),
+    }))
   }
-  return { size, stream: read(0, size).pipeThrough(new TransformStream<Uint8Array, Uint8Array>({
-    transform: (chunk, controller) => {
-      hash.update(chunk)
-      left -= chunk.length
-      check(left > 0 || !content.sha256 || hash.digest() === content.sha256)
-      controller.enqueue(chunk)
-    },
-    flush: () => check(left === 0),
-  })) }
+  return { size, read, whole }
 }

@@ -84,6 +84,31 @@ test('so is every file when the settings keep none on FKN', async () => {
   expect(onFkn(d)).toEqual([])
 })
 
+// Its copy on FKN is on its way out, and another device may be about to remove it.
+test('a link never hands out the FKN copy of a file that is switched off there', async () => {
+  const { d, parts } = await setup([])
+  await d.library.commit(['c-a', 'c-b'].map((id): Draft => ({ e: 'content', id, g: 'omit', k: FKN_BACKEND, v: true })))
+  await shareFile(parts, 'b')
+  const id = await createShare(parts, folder)
+  const node = d.library.view().nodes.get('b')
+  const opened = [...d.library.view().shares.get(id)!.exposed.map(([content]) => content), node && isFile(node) ? linkedOf(node) : '']
+  expect(opened.map(originalOf)).toEqual(['c-a', 'c-b', 'c-b'])
+})
+
+test('a file that is switched off on FKN while the link of its folder is made gets a copy of the link', async () => {
+  const { w, d, parts } = await setup([])
+  let isOff = false
+  const id = await createShare(parts, folder, undefined, async run => {
+    const off: Draft[] = [{ e: 'content', id: 'c-a', g: 'omit', k: FKN_BACKEND, v: true }]
+    if (!isOff) await d.library.commit(off)
+    isOff = true
+    return run()
+  })
+  const { locator, key } = (await manifestOf(w, d.library.view().shares.get(id)!))!.files.find(({ name }) => name === 'a.txt')!
+  expect(locator).not.toBe(fknOf(d, 'c-a')?.locator)
+  expect(await textAnonymously(w, locator, key)).toBe('aaa')
+})
+
 describe('nothing of it is left on FKN', () => {
   test('when the link of its folder cannot be made', async () => {
     const { d, parts, objects, before } = await setup()

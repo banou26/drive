@@ -55,6 +55,10 @@ export const fknCopy = (view: LibraryView, contentId: Id): { locator: string, ke
   return content && replica ? { locator: replica.locator, key: replica.key ?? content.key } : null
 }
 
+/** The one a new link can hand out: not that of a content which is switched off on FKN, since it is on its way out. */
+export const lastingCopy = (view: LibraryView, contentId: Id): { locator: string, key: string } | null =>
+  (view.contents.get(contentId)?.omitted?.includes(FKN_BACKEND) ? null : fknCopy(view, contentId))
+
 /** A photo or video, by what Drive read of it or only by its type, like a camera's raw file. */
 export const isPhoto = (content: Content | undefined): boolean =>
   content !== undefined && (content.media !== undefined || /^(?:image|video)\//.test(content.mime))
@@ -93,7 +97,7 @@ export const buildManifest = (view: LibraryView, options: {
   const files = picked.files.map((file): ShareFile => {
     const copy = copies.get(file.contentId) ?? fknCopy(view, file.contentId)
     const content = view.contents.get(file.contentId)
-    if (!copy || !content) throw new Error(`"${file.name}" has no copy a link can reach.`)
+    if (!copy || !content) throw new Error(`The file "${file.name}" has no copy a link can reach.`)
     const thumb = thumbs.get(content.id)
     return {
       name: linkName(file.name),

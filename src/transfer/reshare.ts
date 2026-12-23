@@ -4,12 +4,12 @@ import type { Draft } from '../domain/ops'
 import type { Content, Id, LibraryView, Replica, Share } from '../domain/types'
 import type { Parts } from './purge'
 
-import { openContent } from '../backends/open'
-import { exposure, fknCopy, isPhoto, linkCopyId, linkedOf, originalOf } from '../domain/share-manifest'
+import { readWhole } from '../backends/open'
+import { exposure, fknCopy, isPhoto, lastingCopy, linkCopyId, linkedOf, originalOf } from '../domain/share-manifest'
 import { FKN_BACKEND, isFile } from '../domain/types'
 import { patching, placePatches } from '../media/place'
 import { errorCode, platformError } from '../platform/port'
-import { isWantedOn, leavingContents } from './policy'
+import { isWantedOn, leaveCopy, leavingContents } from './policy'
 import { withdraw } from './purge'
 import { drop, replicate } from './reconcile'
 
@@ -34,23 +34,28 @@ export type LinkCopy = { id: Id, locator: string, key: string, replica: Replica,
  */
 export const copyForLink = async (parts: Parts, content: Content, name: string, places: boolean, health?: Health): Promise<LinkCopy | null> => {
   const isLooked = !places && mayHavePlace(content)
-  const has = () => fknCopy(parts.library.view(), content.id) !== null
+  const has = () => lastingCopy(parts.library.view(), content.id) !== null
   if (!isLooked && has()) return null
   const fail = (error: unknown): never => {
     throw platformError(errorCode(error) ?? 'not-found', `The file "${name}" cannot be read now.`)
   }
-  const { size, read } = await openContent(parts.backends(), content, undefined, health).catch(fail)
+  // Another file can have taken the place of the copy, which shows only when all of it is read.
+  const orFail = (error: unknown): never => {
+    if (errorCode(error) === 'not-found') fail(error)
+    throw error
+  }
+  const { size, read, whole } = await readWhole(parts.backends(), content, health).catch(fail)
   const bytes = async (at: number, length: number) => new Uint8Array(await new Response(read(at, at + length)).arrayBuffer().catch(fail))
   const patches = isLooked ? await placePatches(bytes, size) : []
   if (!patches || (isLooked && patches.length === 0 && content.media?.place)) throw new Error(`The place could not be removed from "${name}".`)
   if (patches.length === 0) {
     if (has()) return null
     if (isWantedOn(parts.library.view(), content, FKN_BACKEND)) {
-      await replicate(parts, content, FKN_BACKEND, health)
+      await replicate(parts, content, FKN_BACKEND, health).catch(orFail)
       return null
     }
   }
-  const { replica, key } = await fknOf(parts).put({ size, stream: read(0, size).pipeThrough(patching(patches)) })
+  const { replica, key } = await fknOf(parts).put({ size, stream: whole().pipeThrough(patching(patches)) }).catch(orFail)
   const { backendId, ...v } = replica
   const id = linkCopyId(content.id)
   return { id, locator: replica.locator, key, replica, drafts: [
@@ -88,7 +93,7 @@ export const shareFile = async (
     // That can take minutes, and another tab or device may have shared or deleted the file meanwhile.
     await library.sync()
     if (!unshared()) return await discard()
-    if (!copy && !fknCopy(library.view(), content.id)) throw new Error('This file cannot be shared.')
+    if (!copy && !lastingCopy(library.view(), content.id)) throw new Error('This file cannot be shared.')
     const at = parts.now()
     const kept = { ...(copy ? { copy: copy.id } : {}), ...(places && mayHavePlace(content) ? { places } : {}) }
     await library.commit([
@@ -116,8 +121,8 @@ export const isDue = (view: LibraryView, [contentId, locator]: Share['exposed'][
 /**
  * Takes the FKN copy of a content out of the reach of the links that ended. Since a key cannot be taken back, the copy is
  * stored again under a fresh key of its own, leaving the content's key for every other copy; when FKN is not a target and
- * another copy stays, the FKN copy goes instead. The link of the file `fileId` ends in the same commit, and the old copy
- * is removed only once that commit is stored. A link's own copy is removed first, and then its content.
+ * another copy stays, the FKN copy goes instead. The link of the file `fileId` ends in the same commit, which leaves the
+ * old copy to the removals, and that is removed once it is stored. A link's own copy is removed first, and then its content.
  */
 export const rekey = async (parts: Parts, contentId: Id, fileId?: Id): Promise<void> => {
   const { library, backends } = parts
@@ -132,19 +137,20 @@ export const rekey = async (parts: Parts, contentId: Id, fileId?: Id): Promise<v
     return library.commit([{ e: 'content', id: contentId, g: 'dead', v: true }, ...also])
   }
   const lasting = content.omitted?.includes(FKN_BACKEND)
-  if (!isWantedOn(view, content, FKN_BACKEND) && await withdraw(parts, FKN_BACKEND, [contentId], { lasting, also }) > 0) {
-    // Not left to the next pass, which may be days away: until then the link would still open.
-    await backend.remove(old).catch(() => {})
-    return
+  if (isWantedOn(view, content, FKN_BACKEND) || await withdraw(parts, FKN_BACKEND, [contentId], { lasting, also }) === 0) {
+    const source = await backend.open(old, old.key ?? content.key)
+    const { replica, key } = await backend.put({ size: source.size, stream: source.read(0, source.size) })
+    // That can take minutes, in which another device may have made a link that names the old copy, or replaced that too.
+    await library.sync()
+    if (fknCopy(library.view(), contentId)?.locator !== old.locator || isLinked(library.view(), contentId, fileId)) {
+      await library.commit(also)
+      return drop(library, backend, content, replica)
+    }
+    const { backendId, ...v } = replica
+    await library.commit([{ e: 'content', id: contentId, g: 'replica', k: backendId, v: { ...v, key } }, ...leaveCopy(content, old), ...also])
   }
-  const source = await backend.open(old, old.key ?? content.key)
-  const { replica, key } = await backend.put({ size: source.size, stream: source.read(0, source.size) })
-  // That can take minutes, in which another device may have made a link that names the old copy.
-  await library.sync()
-  const isKept = isLinked(library.view(), contentId, fileId)
-  const { backendId, ...v } = replica
-  await library.commit([...isKept ? [] : [{ e: 'content', id: contentId, g: 'replica', k: backendId, v: { ...v, key } } as const], ...also])
-  await drop(library, backend, content, isKept ? replica : old)
+  // Not left to the next pass, which may be days away: until then the link would still open.
+  await backend.remove(old).catch(() => {})
 }
 
 /**

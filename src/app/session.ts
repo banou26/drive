@@ -300,10 +300,10 @@ export const createSession = (options: SessionOptions): Session => {
     },
     purge: ids => purgeTrash(parts, ids).then(finishLinks),
     share: (id, choice) => counted(shareFile({ ...parts, now }, id, choice, health)),
-    stopSharing: id => oneAtATime(() => stopSharing(parts, id)),
+    stopSharing: id => counted(stopSharing(parts, id)),
     shares: {
       create: (kind, target, choice, onProgress) => counted(createShare({ ...parts, now }, { kind, target, ...choice }, onProgress, oneAtATime)),
-      end: (id, onProgress) => oneAtATime(() => endShare(parts, id, onProgress)),
+      end: (id, onProgress) => counted(endShare(parts, id, onProgress, oneAtATime)),
       url: share => shareUrl(options.origin, share.manifest.locator, share.manifest.key, share.name, share.kind),
       social: platform.social.share,
     },

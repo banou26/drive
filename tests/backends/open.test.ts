@@ -20,9 +20,9 @@ const read = async (there: string, encrypted = false, known = true) => {
   const { replica, key } = await backend.put(new Blob([TEXT]), { place: { path: 'thesis.txt' } })
   if (!encrypted) await memory.store.put('thesis.txt', new Blob([there]))
   const content: Content = { id: 'c1', size: TEXT.length, mime: 'text/plain', key, replicas: [replica], ...(known ? { sha256: await hashFile(new Blob([TEXT])) } : {}) }
-  const { size, stream } = await readWhole(new Map([['nas', backend]]), content)
+  const { size, whole } = await readWhole(new Map([['nas', backend]]), content)
   let length = 0
-  const failure = await stream.pipeTo(new WritableStream({ write: chunk => { length += chunk.length } })).then(() => null, (error: { code?: string }) => error.code)
+  const failure = await whole().pipeTo(new WritableStream({ write: chunk => { length += chunk.length } })).then(() => null, (error: { code?: string }) => error.code)
   return { size, length, failure }
 }
 

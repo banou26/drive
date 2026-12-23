@@ -76,6 +76,37 @@ describe('createShare', () => {
     }
   })
 
+  /** Runs `change` with the number of each new object on FKN before that is stored: the pack of pictures, then the list. */
+  const beforePut = (d: Device, change: (nth: number) => Promise<unknown>) => {
+    let puts = 0
+    d.wraps.set(FKN_BACKEND, backend => ({ ...backend, put: async (...args) => {
+      await change(++puts)
+      return backend.put(...args)
+    } }))
+    return () => puts
+  }
+
+  test.for([['pictures', 1], ['list', 2]] as const)('a file that leaves the folder before the %s of its link can be stored is in neither', async ([, nth]) => {
+    const { w, d } = await withPictures()
+    beforePut(d, async put => {
+      if (put === nth) await d.library.commit([{ e: 'file', id: 'b', g: 'parent', v: null }])
+    })
+    const id = await createShare(shareParts(w, d), { kind: 'folder', target: 'top' })
+    const manifest = (await manifestOf(w, d.library.view().shares.get(id)!))!
+    expect(manifest.files.map(({ name }) => name)).toEqual(['a.txt'])
+    expect((await openAnonymously(w, manifest.pack!.locator, manifest.pack!.key))!).toEqual(Uint8Array.of(1, 2, 3))
+    expect(onlyReplicasStored(w, d.library).sort()).toEqual([manifest.pack!.locator, d.library.view().shares.get(id)!.manifest.locator].sort())
+  })
+
+  test('files that go on joining the folder do not hold its link up', async () => {
+    const { w, d } = await withPictures()
+    const puts = beforePut(d, async put => {
+      if (put <= 20) await d.library.commit([...file(`n${put}`, `n${put}.txt`, 'top'), { e: 'file', id: `n${put}`, g: 'body', v: { contentId: 'c-a', modifiedAt: 1 } }])
+    })
+    const id = await createShare(shareParts(w, d), { kind: 'folder', target: 'top' })
+    expect([puts(), d.library.view().shares.get(id)?.count]).toEqual([2, 2])
+  })
+
   test('an album link lists its live items with no folders', async () => {
     const w = storageWorld()
     const d = await w.device()

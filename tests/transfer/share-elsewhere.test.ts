@@ -14,7 +14,7 @@ import { shareFile, stopSharing } from '../../src/transfer/reshare'
 import { linkOf } from '../../src/ui/sharing/share-link'
 import { createFakePlatform } from '../fake/platform'
 import { ACCOUNT } from '../library/helpers'
-import { manifestOf, shareParts, textAnonymously } from './share-rig'
+import { manifestOf, shareParts, textAnonymously, tripTree } from './share-rig'
 import { dav, replicaOn, storageWorld } from './storage-rig'
 
 afterEach(() => {
@@ -104,6 +104,23 @@ describe('sharing a file kept elsewhere', () => {
     expect(await d.read('a.txt')).toBe('shared bytes')
   })
 
+  // Storage with readable names is open to other programs, and a link must not hand out what one of those put there.
+  test.for([
+    ['the file', false, false], ['the file, which goes to FKN too', false, true], ['its folder', true, false], ['its folder, which goes to FKN too', true, true],
+  ] as const)('is not possible for %s when another file lies where the only copy was', async ([, inFolder, fknMirror]) => {
+    const w = storageWorld()
+    const d = await w.device()
+    const nas = await d.storage.add(dav('Nas', false))
+    await d.storage.setPrimary(nas)
+    await d.storage.setFknMirror(fknMirror)
+    await tripTree(d, [nas])
+    w.storeOf(nas).objects.set('Trip/a.txt', { bytes: new TextEncoder().encode('my diary'), modified: 2 })
+    const parts = shareParts(w, d)
+    await expect(inFolder ? createShare(parts, { kind: 'folder', target: 'top' }) : shareFile(parts, 'a')).rejects.toThrow('The file "a.txt" cannot be read now.')
+    const other = inFolder && fknMirror ? [replicaOn(d.library, 'c-b', FKN_BACKEND)?.locator] : []
+    expect([replicaOn(d.library, 'c-a', FKN_BACKEND), w.server.objectUrls(ACCOUNT)]).toEqual([undefined, other])
+  })
+
   test('ending the link leaves the FKN copy of the file to a link that another device has just made', async () => {
     const { w, d, share, sharedAt } = await setup(false, true)
     await d.library.commit([
@@ -164,11 +181,19 @@ describe('sharing a file kept elsewhere', () => {
     expect(w.server.objectUrls(ACCOUNT)).toEqual([now.locator])
   })
 
-  test.for([['dropped', false], ['stored again', true]] as const)('the copy a link opened goes later when it cannot be removed as it is %s', async ([, fknMirror]) => {
+  test.for([
+    ['cannot be removed as it is dropped', false, false],
+    ['cannot be removed as it is stored again', true, false],
+    ['is still there when the tab closes as it is dropped', false, true],
+    ['is still there when the tab closes as it is stored again', true, true],
+  ] as const)('the copy a link opened goes later when it %s', async ([, fknMirror, closes]) => {
     const { w, d, share } = await setup(fknMirror, true)
     await share()
     const old = replicaOn(d.library, 'c-f1', FKN_BACKEND)!
-    d.wraps.set(FKN_BACKEND, backend => ({ ...backend, remove: () => Promise.reject(platformError('unavailable', 'no')) }))
+    d.wraps.set(FKN_BACKEND, backend => ({ ...backend, remove: async () => {
+      if (closes) d.library.close()
+      throw platformError('unavailable', 'no')
+    } }))
     await stopSharing(d.parts, 'f1')
     expect(w.server.objectUrls(ACCOUNT)).toContain(old.locator)
     await (await w.device()).pass()

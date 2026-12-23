@@ -6,7 +6,7 @@ import { isPhoto } from '../../domain/share-manifest'
 import { errorCode } from '../../platform/port'
 import { kindFor } from '../files/kinds'
 import { itemsText } from '../shared/format'
-import { once } from './stopping'
+import { limitText, once } from './stopping'
 
 /** A folder's or an album's link as the dialog shows it: none, one that opens, or one being stopped. */
 export type LinkState = { live: Share } | { ending: Share } | null
@@ -54,13 +54,12 @@ export const linkRow = (share: Share, running: ReadonlyMap<string, Progress>): {
 }
 
 export const endFailure = (error: unknown): string =>
-  errorCode(error) === 'quota' ? 'Not enough storage to finish stopping.' : 'Stopping could not finish.'
+  errorCode(error) === 'quota' ? 'Not enough storage to finish stopping.' : limitText(error) ?? 'Stopping could not finish.'
 
 // A sentence written for people, which may name a file. Anything else is a message of the machinery.
 const SENTENCE = /^[A-Z](?:[^".!?\n]|"[^"\n]{1,255}"){0,100}[.!?]$/
 
 export const makeFailure = (error: unknown): string => {
   if (errorCode(error) === 'quota') return 'Not enough storage to share.'
-  if (errorCode(error) === 'rate') return 'Upload limit reached for this hour. Try again later.'
-  return error instanceof Error && SENTENCE.test(error.message) ? error.message : 'The link could not be made.'
+  return limitText(error) ?? (error instanceof Error && SENTENCE.test(error.message) ? error.message : 'The link could not be made.')
 }

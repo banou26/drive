@@ -49,5 +49,11 @@ export const stopSharing = (session: Session, id: Id): Promise<void> => once(id,
 /** The keys of the commands running, each with its progress. */
 export const useRunning = (): ReadonlyMap<string, Progress> => useSyncExternalStore(subscribe, () => snapshot)
 
+/** What a failure says of the limits of the account, `null` when it is about something else. */
+export const limitText = (error: unknown): string | null => {
+  if (errorCode(error) === 'rate') return 'Upload limit reached for this hour. Try again later.'
+  return errorCode(error) === 'object-cap' ? 'This account holds the maximum number of files.' : null
+}
+
 export const stopFailure = (error: unknown): string =>
-  errorCode(error) === 'quota' ? 'Not enough storage to stop sharing.' : 'Sharing could not be stopped.'
+  errorCode(error) === 'quota' ? 'Not enough storage to stop sharing.' : limitText(error) ?? 'Sharing could not be stopped.'

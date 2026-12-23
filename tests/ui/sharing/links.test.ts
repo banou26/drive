@@ -7,6 +7,7 @@ import { describe, expect, test } from 'vite-plus/test'
 import { emptyView } from '../../../src/domain/view'
 import { platformError } from '../../../src/platform/port'
 import { endFailure, endingOf, endKey, linkRow, linkState, makeFailure, offersPlaces, stoppingText } from '../../../src/ui/sharing/links'
+import { stopFailure } from '../../../src/ui/sharing/stopping'
 import { file } from '../view'
 
 const share = (id: string, extra: Partial<Share> = {}): Share => ({
@@ -47,11 +48,18 @@ describe('linkState', () => {
 test('makeFailure says why in one short line', () => {
   expect(makeFailure(platformError('quota', 'storage: over quota'))).toBe('Not enough storage to share.')
   expect(makeFailure(new Error('This folder already has a link.'))).toBe('This folder already has a link.')
-  expect(makeFailure(platformError('rate', 'storage: too many objects stored this hour, try again later'))).toBe('Upload limit reached for this hour. Try again later.')
   expect(makeFailure(new Error('The place could not be removed from "What? IMG_1.HEIC".'))).toBe('The place could not be removed from "What? IMG_1.HEIC".')
+  expect(makeFailure(new Error('The file "a.txt" has no copy a link can reach.'))).toBe('The file "a.txt" has no copy a link can reach.')
   expect(makeFailure(new Error('First line. Second line.'))).toBe('The link could not be made.')
   expect(makeFailure(new Error('Unexpected token " in "a.json" at 3'))).toBe('The link could not be made.')
   expect(makeFailure('nope')).toBe('The link could not be made.')
+})
+
+test.for([
+  ['rate', 'storage: too many objects stored this hour, try again later', 'Upload limit reached for this hour. Try again later.'],
+  ['object-cap', 'Object limit exceeded', 'This account holds the maximum number of files.'],
+] as const)('a link that cannot be made or stopped because of the limit "%s" says so', ([code, message, said]) => {
+  for (const failure of [makeFailure, endFailure, stopFailure]) expect(failure(platformError(code, message))).toBe(said)
 })
 
 // A file moved in from another storage was given no type, yet its place is left out all the same.
@@ -95,5 +103,7 @@ describe('a link being stopped', () => {
     expect(stoppingText({ done: 0, total: 2 })).toBe('Stopping 0 of 2')
     expect(endFailure(platformError('quota', 'storage: over quota'))).toBe('Not enough storage to finish stopping.')
     expect(endFailure(new Error('This link is gone.'))).toBe('Stopping could not finish.')
+    expect(stopFailure(platformError('quota', 'storage: over quota'))).toBe('Not enough storage to stop sharing.')
+    expect(stopFailure(new Error('This link is gone.'))).toBe('Sharing could not be stopped.')
   })
 })
