@@ -8,7 +8,9 @@ export const ONEDRIVE_ORIGIN = 'https://onedrive.live.com'
 export const LOGIN_LIVE = 'https://login.live.com'
 export const CID = '0123456789abcdef'
 export const DRIVE_ID = 'od-drive-0123'
-export const TOKEN_KEY = 'Identity.OAuth.i:0h.f|membership|tester@example.com|https://api.onedrive.com||'
+/** Where the web app keeps its token for an account. The person is in the key, so two accounts keep a token each. */
+export const tokenKey = (account: string) => `Identity.OAuth.i:0h.f|membership|${account}@example.com|https://api.onedrive.com||`
+export const TOKEN_KEY = tokenKey(DRIVE_ID)
 
 type Item = {
   id: string
@@ -58,12 +60,15 @@ export const createOnedriveService = (options: OnedriveOptions = {}) => {
   const uploads = new Map<string, Upload>()
   const jobs = new Map<string, CopyJob>()
   const downloads = new Map<string, string>()
-  const sessions = new Set<string>()
+  const sessions = new Map<string, string>()
   const tokens = new Map<string, TokenRecord>()
   let serial = 0
+  let minted = 0
   let clock = 1_750_000_000_000
 
   const state = {
+    /** The account the next sign-in is to, as its drive's id. Every account sees the same files. */
+    account: DRIVE_ID,
     /** Every request: method, host and path. */
     log: [] as string[],
     /** Bytes the download address served. */
@@ -158,18 +163,17 @@ export const createOnedriveService = (options: OnedriveOptions = {}) => {
     return sid !== '' && sessions.has(sid)
   }
 
-  const bearer = (request: MockRequest): boolean => {
+  /** The account a request's token is of, while it is good. */
+  const bearer = (request: MockRequest): string | undefined => {
     const match = /^Bearer\s+(.+)$/i.exec(request.headers.authorization ?? '')
-    const token = match?.[1]?.trim()
-    if (!token) return false
-    const record = tokens.get(token)
-    if (!record) return false
-    return sessions.has(record.sid) && record.expiresAt > now()
+    const record = tokens.get(match?.[1]?.trim() ?? '')
+    return record && record.expiresAt > now() ? sessions.get(record.sid) : undefined
   }
 
   const mintToken = (sid: string) => {
     const value = `odtok-${randomBytes(12).toString('base64url')}`
-    const expiration = now() + ttlMs
+    // A later token expires later, also one of the same millisecond.
+    const expiration = now() + ttlMs + minted++
     tokens.set(value, { sid, expiresAt: expiration })
     return JSON.stringify({ expiration, value })
   }
@@ -323,7 +327,7 @@ export const createOnedriveService = (options: OnedriveOptions = {}) => {
         return answer(302, null, { location: `${LOGIN_LIVE}/signin?continue=${encodeURIComponent(ONEDRIVE_ORIGIN + '/')}` })
       }
       return json(200, {
-        id: DRIVE_ID,
+        id: bearer(request) ?? sessions.get(request.cookies.ODSID ?? ''),
         driveType: 'personal',
         webUrl: `${ONEDRIVE_ORIGIN}/personal/${CID}/Documents`,
         owner: { user: { displayName: 'Tester', email: 'tester@example.com' } },
@@ -511,7 +515,7 @@ export const createOnedriveService = (options: OnedriveOptions = {}) => {
 
   const newSession = () => {
     const sid = randomBytes(16).toString('base64url')
-    sessions.add(sid)
+    sessions.set(sid, state.account)
     return [
       `ODSID=${sid}; Domain=.live.com; Path=/; Secure; SameSite=None; HttpOnly; Max-Age=86400`,
       `ODUSER=1; Domain=.onedrive.live.com; Path=/; Secure; SameSite=None; Max-Age=86400`,
@@ -550,10 +554,11 @@ export const createOnedriveService = (options: OnedriveOptions = {}) => {
         }
         const sid = request.cookies.ODSID ?? ''
         const tokenJson = mintToken(sid)
+        const key = tokenKey(sessions.get(sid) ?? '')
         return html(
           `<div data-automationid="spartan-od-app-container">OneDrive Mock</div>`
-          + `<script>localStorage.setItem(${JSON.stringify(TOKEN_KEY)}, ${JSON.stringify(tokenJson)})</script>`,
-          { 'x-mock-localstorage': JSON.stringify([[TOKEN_KEY, tokenJson]]) },
+          + `<script>localStorage.setItem(${JSON.stringify(key)}, ${JSON.stringify(tokenJson)})</script>`,
+          { 'x-mock-localstorage': JSON.stringify([[key, tokenJson]]) },
         )
       }
       return error(404, 'itemNotFound')

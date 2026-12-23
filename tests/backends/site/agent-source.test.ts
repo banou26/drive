@@ -11,6 +11,7 @@ import { afterEach, expect, test } from 'vite-plus/test'
 
 import { createBridge } from '../../../src/backends/site/bridge'
 import { GOOGLE_DRIVE } from '../../../src/backends/site/google'
+import { GOOGLE_PHOTOS } from '../../../src/backends/site/google-photos'
 import { ONEDRIVE } from '../../../src/backends/site/onedrive'
 import { PROVIDERS } from '../../../src/backends/site/providers'
 import { readerAgent } from '../../../src/backends/site/reader'
@@ -113,11 +114,12 @@ const outerNames = (file: string) => {
 
 const AGENTS: Array<[string, SiteAgent, string]> = [
   ...[...PROVIDERS.values()].map(provider => [provider.id, provider.agent, `src/backends/site/${provider.id.split('-')[0]}.ts`] as [string, SiteAgent, string]),
+  [GOOGLE_PHOTOS.id, GOOGLE_PHOTOS.agent, 'src/backends/site/google-photos.ts'],
   ['the reader', readerAgent, 'src/backends/site/reader.ts'],
 ]
 
 test('every production provider\'s agent and the reader agent is one function that names nothing of its module', () => {
-  expect(AGENTS.map(([name]) => name)).toEqual(['google-drive', 'onedrive', 'the reader'])
+  expect(AGENTS.map(([name]) => name)).toEqual(['google-drive', 'onedrive', 'google-photos', 'the reader'])
   for (const [name, agent, file] of AGENTS) {
     const source = agent.toString().trim()
     expect(AGENT_SHAPE.test(source), name).toBe(true)

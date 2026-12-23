@@ -1,18 +1,22 @@
 /**
  * The code a provider runs in the service's own page, with the person's own signed-in session there. It answers the
  * messages of `protocol.ts` on `port`, for paths under `options.folder` in the service.
+ * The page's jar is shared, so another tab or app can sign another account in while it is open. An agent whose `whoami`
+ * names the account goes on for one only and is signed out for any other: the first it meets, or `options.account`, which
+ * `whoami` answered on this page before the agent was installed again.
  * It must be ONE arrow function or function expression (never a method shorthand) with no import and no reference to
  * anything outside its own body: it is sent as its source text, so anything it reaches outside itself does not exist
  * in the page.
  */
-export type SiteAgent = (port: MessagePort, options: { folder: string }) => void
+export type SiteAgent = (port: MessagePort, options: { folder: string, account?: string }) => void
 
 /**
  * How a service's file bytes are read when its own page cannot fetch them (they sit on another origin that answers
  * only itself). The agent's `locate` answers a reference to a file, and `url` turns it into the address its bytes are
  * read from with a `Range` header. That request is made by Drive's own reader agent in a second, empty page presented
  * at `origin`, which only the cloud can do: a provider with a `reader` is never `native`. When the address answers
- * something else than the bytes, the agent's `unlock` is asked once for a reference to try instead.
+ * something else than the bytes, the agent's `unlock` is asked once for a reference to try instead, unless the file is
+ * read whole.
  */
 export type SiteReader = { origin: string, url: (reference: unknown) => string }
 
@@ -29,6 +33,7 @@ export type SiteReader = { origin: string, url: (reference: unknown) => string }
  * frame on the browser's own cookies.
  * Without `reader` the agent reads bytes itself, through `open`.
  * `uploadChunk` overrides the default upload chunk size when a service requires a specific fragment alignment.
+ * `purpose` is what the person reads when asked to let Drive run code there; by default, that it keeps files there.
  */
 export type SiteProvider = {
   id: string
@@ -42,6 +47,7 @@ export type SiteProvider = {
   domains: string[]
   signedIn: string
   uploadChunk?: number
+  purpose?: string
   agent: SiteAgent
   reader?: SiteReader
 }

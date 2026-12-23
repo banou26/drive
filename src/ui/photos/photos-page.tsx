@@ -3,7 +3,7 @@ import type { FilterLink } from '../files/filter'
 
 import { css } from '@emotion/react'
 import { useMemo, useState } from 'react'
-import { useSearch } from 'wouter'
+import { useLocation, useSearch } from 'wouter'
 
 import { groupByDay, searchPhotos, timeline } from '../../domain/photos'
 import { useLibrary, useSession } from '../context'
@@ -42,6 +42,7 @@ const PhotosPage = () => {
   const trash = useTrash()
   const { view } = useLibrary()
   const viewer = useViewer()
+  const [, navigate] = useLocation()
   const params = new URLSearchParams(useSearch())
   const query = (params.get('q') ?? '').trim()
   const favorites = params.get('filter') === 'favorites'
@@ -102,6 +103,7 @@ const PhotosPage = () => {
           <>
             No photos yet
             <Button onClick={() => upload(pickFiles())}>Upload photos</Button>
+            <Button onClick={() => navigate('/photos/import')}>Import from Google Photos</Button>
           </>
         )}
       />

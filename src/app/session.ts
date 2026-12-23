@@ -18,6 +18,7 @@ import type { Albums } from './albums'
 import type { AppCommands } from './apps'
 import type { CrawlStore } from './crawl'
 import type { FolderChannel, FolderCommands } from './folders'
+import type { GooglePhotos } from './google-photos'
 import type { ListedCommands } from './listed'
 import type { ProviderCommands } from './providers'
 import type { StorageCommands } from './storage'
@@ -28,6 +29,7 @@ import { createBackends } from '../backends/registry'
 import { shareUrl } from '../domain/share-codec'
 import { trashRoots } from '../domain/tree'
 import { createLibrary } from '../library/library'
+import { platformError } from '../platform/port'
 import { createBackfill } from '../transfer/backfill'
 import { collect } from '../transfer/collect'
 import { createShare, endShare, resumeEnding } from '../transfer/collection-share'
@@ -45,6 +47,7 @@ import { createAlbums } from './albums'
 import { createApps } from './apps'
 import { createCrawl } from './crawl'
 import { createFolders } from './folders'
+import { createGooglePhotos } from './google-photos'
 import { createListed } from './listed'
 import { createProviders } from './providers'
 import { serial } from './serial'
@@ -72,6 +75,10 @@ export type Session = {
   albums: Albums
   /** The FKN apps the person lets add files. */
   apps: AppCommands
+  /** The person's Google Photos, made on the first call. `null` where no page can be attached. */
+  googlePhotos: () => GooglePhotos | null
+  /** Goes on with the uploads of tabs closed since. */
+  takeOver: () => Promise<void>
   /** The session's media tools, closed with it. */
   media: MediaTools
   /** The bytes of one small picture. */
@@ -120,7 +127,7 @@ export type SessionOptions = {
   folderChannel?: (libraryId: string) => FolderChannel
   /** A NEW iframe, already in the document, on every call, for a site storage to attach its service's page to. Without it such a storage cannot be reached. */
   mount?: () => HTMLIFrameElement
-  /** Where a site storage remembers that this device signed in to it, in memory by default. */
+  /** What this device keeps of the sign-in to a site storage, in memory by default. */
   seen?: (backendId: string) => Seen
   /** The services a site storage can be in, the built-in list by default. */
   providers?: ReadonlyMap<string, SiteProvider>
@@ -196,6 +203,9 @@ const deferredHandles = (get: () => Promise<LocalHandles>): LocalHandles => ({
   request: async id => (await get()).request(id),
 })
 
+// Longer than a reload takes, shorter than the time between two syncs.
+const RELOAD_MS = 20_000
+
 export const createSession = (options: SessionOptions): Session => {
   // A link made while another is ending could name a copy about to be replaced.
   const oneAtATime = serial()
@@ -224,15 +234,38 @@ export const createSession = (options: SessionOptions): Session => {
   const refresh = () => quota.refresh().catch(() => {})
   const packs = createPackWriter({ parts: { library, backends } })
   const videos = options.frames ? createVideoThumbs({ parts: { library, backends }, media: options.media, frames: options.frames }) : undefined
+  let photos: GooglePhotos | null = null
+  const googlePhotos = () => {
+    if (photos || !sites) return photos
+    const made = createGooglePhotos({ frames: sites.frames, mount: sites.mount, seen: options.seen?.('google-photos'), id: library.libraryId() ?? undefined })
+    made.subscribe(() => {
+      if (made.status() !== 'signed-out' && uploads.view().pause === 'signed-out') uploads.resume()
+    })
+    photos = made
+    return made
+  }
+  const locks = options.locks
   const uploads = createUploads({
     library,
     backends,
     journal,
+    remote: {
+      // Asked before each one, or photos are downloaded for a storage that then refuses them.
+      file: async (origin, signal, onProgress) => {
+        if (await storage.status(library.view().storage.primary) !== 'ready') throw Object.assign(new Error('The default storage is not ready.'), { code: 'storage' })
+        const source = googlePhotos()
+        if (!source) throw platformError('unavailable', 'Google Photos cannot be reached here.')
+        return source.file(origin.key, signal, onProgress)
+      },
+    },
+    recoverLock: locks && (run => locks.tryRun(`drive:recover:${library.libraryId()}`, run)),
+    importLock: locks && (run => locks.run(`drive:import:${library.libraryId()}`, run)),
     tabId: options.tabId,
     presence: options.presence,
     quota: quota.get,
     refreshQuota: quota.refresh,
     media: options.media,
+    unpictured: () => backfill.kick(),
     packs,
     videos,
     now,
@@ -259,7 +292,7 @@ export const createSession = (options: SessionOptions): Session => {
     refreshQuota: refresh,
     onBrought: (contentId, file) => {
       const { media, thumbs } = library.view().contents.get(contentId) ?? {}
-      if (media && !thumbs) pictures.thumbnail(contentId, file, media.kind)
+      if (media && !thumbs) void pictures.thumbnail(contentId, file, media.kind)
     },
     locks: options.locks,
     channel: options.folderChannel && lateChannel(whenKnown(library, options.folderChannel)),
@@ -288,8 +321,14 @@ export const createSession = (options: SessionOptions): Session => {
     isKept: folders.overlaps,
     sites,
     site: registry.site,
-    changed: reconciler.kick,
-    onRemoved: id => crawl.forgetBackend(id),
+    changed: () => {
+      reconciler.kick()
+      goOn()
+    },
+    onRemoved: id => {
+      crawl.forgetBackend(id)
+      options.seen?.(id).set(null)
+    },
   })
   const crawl = createCrawl({ ...parts, files: platform.files, status: storage.status, now })
   crawlRef = crawl
@@ -299,12 +338,29 @@ export const createSession = (options: SessionOptions): Session => {
   const albums = createAlbums(library, { now })
   const apps = createApps(library, { now })
   const thumbs = createPackReader({ parts, health })
-  const backfill = createBackfill({ parts, media: options.media, packs, videos, locks: options.locks, health })
+  const backfill = createBackfill({ parts, media: options.media, packs, videos, skip: uploads.makesPicture, locks: options.locks, health })
+  /** Ends the pause of imports that waited for the default storage, once this device can use it. */
+  const goOn = () => {
+    if (uploads.view().pause !== 'storage') return
+    void storage.status(library.view().storage.primary).then(status => {
+      if (status === 'ready' && uploads.view().pause === 'storage') uploads.resume()
+    }, () => {})
+  }
   let uploading = false
+  let paused = uploads.view().pause
+  let unwatch = () => {}
   const stopUploads = uploads.subscribe(() => {
-    const busy = uploads.busy()
+    const { jobs, pause } = uploads.view()
+    const busy = jobs.some(({ phase }) => phase === 'queued' || phase === 'uploading' || phase === 'stored')
     if (uploading && !busy) backfill.kick()
     uploading = busy
+    if (pause === paused) return
+    paused = pause
+    unwatch()
+    const { primary } = library.view().storage
+    unwatch = pause === 'storage' ? storage.watch(primary, goOn) : () => {}
+    // A storage that refused a photo may wait for the person: then the next one says so, not a pause that ends by itself.
+    if (pause === 'busy') void storage.status(primary).then(status => status !== 'ready' && uploads.view().pause === 'busy' && uploads.resume(), () => {})
   })
   let collecting: ReturnType<typeof setTimeout> | undefined
   let seen = library.view()
@@ -323,15 +379,15 @@ export const createSession = (options: SessionOptions): Session => {
     if (library.view() !== seen) {
       seen = library.view()
       reconciler.kick()
+      goOn()
     }
     if (started || library.status() !== 'ready') return
     started = true
     reconciler.kick()
     backfill.kick()
     void crawl.load().catch(() => {})
-    void uploads.recover()
+    void refresh().then(() => uploads.recover()).catch(() => {})
     void sweepTrash(parts, now()).catch(() => {}).then(finishLinks)
-    void refresh()
     collecting = setTimeout(() => void collect({ ...parts, journal }, now()).catch(() => {}), options.collectDelay ?? 60_000)
   })
 
@@ -350,6 +406,10 @@ export const createSession = (options: SessionOptions): Session => {
     actions,
     albums,
     apps,
+    googlePhotos,
+    takeOver: async () => {
+      if (locks && started && !uploads.busy()) await uploads.recover(RELOAD_MS)
+    },
     media: options.media,
     thumb: thumbs.read,
     download: { file: id => downloadFile(parts, id), selection: ids => downloadSelection(parts, ids) },
@@ -369,11 +429,13 @@ export const createSession = (options: SessionOptions): Session => {
       clearTimeout(collecting)
       stop()
       stopUploads()
+      unwatch()
       uploads.close()
       for (const stopOne of stopLooking) stopOne()
       sayIdle()
       folders.close()
       pictures.close()
+      photos?.close()
       backfill.close()
       videos?.close()
       packs.close()

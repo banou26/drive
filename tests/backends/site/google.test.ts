@@ -69,6 +69,23 @@ describe('signing in', () => {
     expect([rig.session.status(), await rig.store.size('a.txt')]).toEqual(['ready', 3])
   })
 
+  test('an open page whose jar another tab signed out is signed out at its next request, in the middle of an upload too', async () => {
+    const rig = await googleRig()
+    await rig.store.put('a.txt', new Blob(['abc']))
+    rig.fake.clearCookies()
+    rig.google.state.log = []
+    await expect(rig.store.size('a.txt')).rejects.toMatchObject({ code: 'denied' })
+    expect([rig.session.status(), rig.google.state.log]).toEqual(['signed-out', []])
+
+    await rig.signIn()
+    expect(await rig.session.signIn()).toBe('authed')
+    rig.google.state.after = request => {
+      if (isChunk(request)) rig.fake.clearCookies()
+    }
+    await expect(rig.store.put('b.bin', new Blob([patterned(9 * MIB)]))).rejects.toMatchObject({ code: 'denied' })
+    expect([rig.session.status(), rig.google.files()]).toEqual(['signed-out', [`${FOLDER}/a.txt`]])
+  })
+
   test('a 401 while still signed in is asked once more with a fresh key, and goes through', async () => {
     const rig = await googleRig()
     await rig.store.put('a.txt', new Blob(['abc']))

@@ -50,6 +50,9 @@ const isSimpleHeader = (name: string, value: string) =>
   || (name === 'content-type' && /^(text\/plain|multipart\/form-data|application\/x-www-form-urlencoded)\b/.test(value))
   || (name === 'range' && /^bytes=\d+-\d*$/.test(value))
 
+/** The site a host is on. No host here is under a suffix of more than one label. */
+const siteOf = (host: string) => host.split('.').slice(-2).join('.')
+
 const listed = (value: string | undefined) => (value ?? '').split(',').map(each => each.trim().toLowerCase()).filter(Boolean)
 
 /**
@@ -85,6 +88,9 @@ export const createFakeFrames = (options: {
     allows: 0,
     blanks: [] as string[],
     signIns: [] as SignInRequest[],
+    /** The domains of every sign-out of the jar. */
+    signOuts: [] as string[][],
+    warms: 0,
     childIframes: [] as Array<{ src: string, removed: boolean }>,
   }
   let declined = false
@@ -424,7 +430,9 @@ export const createFakeFrames = (options: {
 
   const frames: Platform['frames'] = {
     extension: () => options.extension ?? false,
-    warm: () => {},
+    warm: () => {
+      counts.warms++
+    },
     attach: async ({ iframe, jar: kind, blank, onClose }) => attach(iframe, kind === 'native', blank, onClose).page,
     // The window is watched every few milliseconds until the jar is signed in (`authed`) or a test closes it (`closed`).
     signIn: request => {
@@ -448,6 +456,13 @@ export const createFakeFrames = (options: {
         windows.add(end)
         watch()
       })
+    },
+    // As FKN clears its jar: every cookie of each domain's whole site, those a single host set for itself included.
+    signOut: async domains => {
+      counts.signOuts.push(domains)
+      const sites = new Set(domains.map(siteOf))
+      cookies.splice(0, cookies.length, ...cookies.filter(cookie => !sites.has(siteOf(cookie.domain))))
+      jar.signedIn = false
     },
   }
 

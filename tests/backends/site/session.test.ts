@@ -7,6 +7,7 @@ import { describe, expect, test } from 'vite-plus/test'
 
 import { createSeen } from '../../../src/backends/site/session'
 import { readAll } from '../../../src/crypto/bytes'
+import { platformError } from '../../../src/platform/port'
 import { patterned } from '../../pattern'
 import { settle, siteRig, until } from './rig'
 
@@ -62,6 +63,16 @@ describe('attaching', () => {
   })
 })
 
+test('a page that cannot be attached is busy, as it says nothing of a file, and unavailable to a storage; any other refusal stays as it was', async () => {
+  const rig = siteRig()
+  for (const [code, answered, stored] of [['unavailable', 'busy', 'unavailable'], ['denied', 'denied', 'denied']] as const) {
+    rig.fake.frames.attach = () => Promise.reject(platformError(code, 'The frame did not come.'))
+    await expect(rig.session.call('size', ['a.txt'])).rejects.toMatchObject({ code: answered, message: 'The frame did not come.' })
+    await expect(rig.store.size('a.txt')).rejects.toMatchObject({ code: stored, message: 'The frame did not come.' })
+  }
+  expect(rig.session.status()).toBe('unknown')
+})
+
 describe('the idle timer', () => {
   test('closes the page after 5 minutes without work, and the next use attaches again', async () => {
     const rig = siteRig()
@@ -98,6 +109,18 @@ describe('the idle timer', () => {
     await reader.cancel()
     expect(rig.timers.live().map(timer => timer.ms)).toEqual([IDLE])
   })
+})
+
+test('a closed session attaches nothing again: not for a call, a read begun just before, or a sign-in window that ends after', async () => {
+  const rig = siteRig()
+  await rig.store.put('a.txt', new Blob(['a']))
+  const reading = readAll(rig.session.read('a.txt', 0, 1))
+  const signing = rig.session.signIn()
+  rig.session.close()
+  await expect(reading).rejects.toMatchObject({ code: 'unavailable' })
+  expect(await signing).toBe('failed')
+  await expect(rig.session.call('size', ['a.txt'])).rejects.toMatchObject({ code: 'unavailable' })
+  expect([rig.fake.counts.attaches, rig.fake.open()]).toEqual([1, 0])
 })
 
 describe('signing out', () => {
@@ -149,6 +172,7 @@ test('a sign-in whose check fails for another reason than being signed out stays
     warm: () => {},
     attach: () => Promise.reject(new Error('The network is down.')),
     signIn: () => Promise.resolve<SignInOutcome>('authed'),
+    signOut: () => Promise.resolve(),
   }
   const rig = siteRig({ session: { seen: createSeen(false), frames } })
   const states: string[] = []

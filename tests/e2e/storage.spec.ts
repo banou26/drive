@@ -24,7 +24,7 @@ test('the privacy page says what is kept of storage a person adds', async ({ pag
     'If you add storage inside another service, Drive opens pages of that service in a frame and stores your files through them, in the session you signed in to there.',
     'Google Drive and OneDrive are the services Drive can use this way today.',
     'For Google Drive the frame holds empty pages at drive.google.com and drive.usercontent.google.com. Nothing of Google\'s web app is loaded in them. For OneDrive the frame holds an empty page at onedrive.live.com and briefly loads OneDrive there when its short-lived token needs refreshing.',
-    'It is not your browser\'s own session: signing in to that service in a browser tab does not sign Drive in.',
+    'It is not your browser\'s own session: signing in to that service in a browser tab does not sign Drive in. Each device signs in for itself, and Drive keeps on it only a one-way hash of the account, to notice when another one is signed in.',
     'That service is reached through FKN\'s servers, so it sees an FKN address and not yours. What you upload and download there counts toward a daily volume: a free FKN account moves 5 GB a day at full speed and is slowed after that until the next day (UTC).',
     'With encryption off, the service can read them. FKN cannot: its servers only pass on a connection that is encrypted between your browser and the service.',
     'What Drive stored in Google Drive or OneDrive is deleted there for good and does not go to that service\'s trash or recycle bin. A file that was there before Drive does. On Google Drive the older copy also goes for good when a file is stored again; on OneDrive an overwritten copy can stay in its recycle bin or version history.',
@@ -33,12 +33,15 @@ test('the privacy page says what is kept of storage a person adds', async ({ pag
   await expect(page.getByText('daily relay volume')).toHaveCount(0)
 })
 
-test('the privacy page says what is kept on this device', async ({ page }) => {
+test('the privacy page says what is kept on this device, and what an import from Google Photos reads', async ({ page }) => {
   await boot(page, '/privacy')
+  await expect(page.getByRole('heading', { name: 'Import from Google Photos', level: 2 })).toBeVisible()
   for (const sentence of [
     'An entry holds the file\'s name, size, type, date and target folder, and in browsers that support it a handle to the file on disk.',
-    'Until the file is saved in your library it can also hold the file\'s key.',
+    'For a photo imported from Google Photos it also holds its Google Photos id, date, favorite mark and album.',
+    'Until the file is saved in your library it can also hold the file\'s key and hash, and a photo\'s date, camera and place.',
     'Your choice of theme, of list or grid, and of ambient mode for videos is kept in this browser, and so is a random value that Drive uses in the names of some files on storage you add.',
+    'Drive reads your photos, their names, dates and albums through empty pages at photos.google.com and video-downloads.googleusercontent.com, as you, and changes nothing there. The sign-in is kept in the same cookie jar as for Google Drive above, until you use another account. Drive keeps on the device only a one-way hash of the Drive account that signed in, and not which Google account it was. What is read counts toward the same daily volume.',
     'A shared photo or video carries what the camera wrote in it, such as the date, the time zone and the camera, but not the place unless you include places: the link opens a copy without it, which is deleted when you stop the link.',
     'Deleting a file for good removes its bytes from every storage that has a copy, unless another file in Drive has the same bytes. A copy on a storage that Drive cannot reach at that moment is removed the next time it can, as long as that storage is still added.',
     'The small pictures of photos and videos are stored in groups, and that of a deleted file is removed once every file of its group is deleted. A link to a folder or an album has small pictures of its own, which are removed when you stop sharing it.',

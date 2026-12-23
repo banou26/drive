@@ -75,9 +75,11 @@ const PrivacyPage = () => {
         <p>
           Uploads that have not finished are listed in this browser's storage so they survive a reload. An entry holds
           the file's name, size, type, date and target folder, and in browsers that support it a handle to the file on
-          disk. Until the file is saved in your library it can also hold the file's key. An entry is removed when its
-          upload finishes or is cancelled. A large file for a WebDAV server is written to this browser's storage on your
-          disk first, as the server gets it, and removed once it is sent.
+          disk. For a photo imported from Google Photos it also holds its Google Photos id, date, favorite mark and
+          album. Until the file is saved in your library it can also hold the file's key and hash, and a photo's date,
+          camera and place. An entry is removed when its upload finishes or is cancelled. A large file for a WebDAV
+          server is written to this browser's storage on your disk first, as the server gets it, and removed once it is
+          sent.
         </p>
         <p>
           Your choice of theme, of list or grid, and of ambient mode for videos is kept in this browser, and so is a
@@ -131,7 +133,7 @@ const PrivacyPage = () => {
           you. The sign-in is kept on this device in FKN's
           cookie jar for sites opened inside FKN apps, which other FKN apps on fkn.app use too. It is not your browser's
           own session: signing in to that service in a browser tab does not sign Drive in. Each device signs in for itself,
-          and Drive remembers on a device only that you signed in there.
+          and Drive keeps on it only a one-way hash of the account, to notice when another one is signed in.
         </p>
         <p>
           That service is reached through FKN's servers, so it sees an FKN address and not yours. What you upload and
@@ -144,6 +146,14 @@ const PrivacyPage = () => {
           What Drive stored in Google Drive or OneDrive is deleted there for good and does not go to that service's trash
           or recycle bin. A file that was there before Drive does. On Google Drive the older copy also goes for good when
           a file is stored again; on OneDrive an overwritten copy can stay in its recycle bin or version history.
+        </p>
+        <h2>Import from Google Photos</h2>
+        <p>
+          Drive reads your photos, their names, dates and albums through empty pages at photos.google.com and
+          video-downloads.googleusercontent.com, as you, and changes nothing there. The sign-in is kept in the same cookie
+          jar as for Google Drive above, until you use another account. Drive keeps on the device only a one-way hash of the
+          Drive account that signed in, and not which Google account it was. What is read counts toward the same daily
+          volume.
         </p>
         <h2>Other FKN apps</h2>
         <p>

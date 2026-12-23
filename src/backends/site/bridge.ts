@@ -1,5 +1,5 @@
 import type { AttachedPage } from '../../platform/port'
-import type { SiteProvider } from './agent'
+import type { SiteAgent, SiteProvider } from './agent'
 import type { FromAgent, Hello, SiteOp, SiteOps, ToAgent } from './protocol'
 import type { Schedule } from './schedule'
 
@@ -23,7 +23,9 @@ export type Upload = (path: string, data: Blob | { size: number, stream: Readabl
 
 /**
  * The service's page, reached over one port. A page counts as lost when a `document` event comes and a `ping` gets no
- * answer, or when any message waits past its deadline; each operation then goes on once more on a new install.
+ * answer, or when any message waits past its deadline; each operation then goes on once more on a new install. A read to
+ * Infinity cannot, since its bytes come only from the start: when it waits too long on a page that still answers a
+ * `ping`, it alone ends, as `unavailable`.
  */
 export type Bridge = {
   call: <K extends Simple>(op: K, args: SiteOps[K]['args']) => Promise<SiteOps[K]['value']>
@@ -49,12 +51,12 @@ const writeDeadline = (base: number, data: Uint8Array) => base + Math.ceil(data.
 
 const AGENT_SHAPE = /^(\(|async\s*\(|async\s+function\b|function\b|(async\s+)?[A-Za-z_$][\w$]*\s*=>)/
 
-const install = (arg: { key: string, folder: string }, agent: (port: MessagePort, options: { folder: string }) => void) => {
+const install = (arg: { key: string, folder: string, account?: string }, agent: SiteAgent) => {
   const listen = (event: MessageEvent) => {
     const port = event.ports[0]
     if (event.data?.type !== 'drive-site-hello' || event.data.key !== arg.key || !port) return
     removeEventListener('message', listen)
-    agent(port, { folder: arg.folder })
+    agent(port, { folder: arg.folder, account: arg.account })
   }
   addEventListener('message', listen)
 }
@@ -66,6 +68,7 @@ export const createBridge = (options: BridgeOptions): Bridge => {
   let nextId = 1
   let link: Promise<Link> | null = null
   let current: Link | null = null
+  let account: string | undefined
   let closed = false
 
   const lose = (target: Link) => {
@@ -80,10 +83,10 @@ export const createBridge = (options: BridgeOptions): Bridge => {
     target.handlers.clear()
   }
 
-  const ask = (target: Link, message: ToAgent, transfer: Transferable[] = [], ms = timeoutMs) =>
+  const ask = (target: Link, message: ToAgent, transfer: Transferable[] = [], ms = timeoutMs, late = () => lose(target)) =>
     new Promise<FromAgent>((resolve, reject) => {
       if (target.dead) return reject(LOST)
-      const stop = schedule(() => lose(target), ms)
+      const stop = schedule(late, ms)
       const settle = () => {
         stop()
         target.handlers.delete(message.id)
@@ -112,6 +115,8 @@ export const createBridge = (options: BridgeOptions): Bridge => {
     return answer.value
   }
 
+  const ping = (target: Link) => request(target, { id: nextId++, op: 'ping', args: [] }, [], pingMs).catch(() => {})
+
   const connect = async (): Promise<Link> => {
     const channel = new MessageChannel()
     const made: Link = { port: channel.port1, handlers: new Map(), dead: false, ready: false, checking: false }
@@ -119,7 +124,7 @@ export const createBridge = (options: BridgeOptions): Bridge => {
     channel.port1.onmessage = (event: MessageEvent<FromAgent>) => made.handlers.get(event.data?.id)?.answer(event.data)
     const key = crypto.randomUUID()
     try {
-      await page.evaluate(`(${install.toString()})(${JSON.stringify({ key, folder })}, (${agentSource}))`)
+      await page.evaluate(`(${install.toString()})(${JSON.stringify({ key, folder, account })}, (${agentSource}))`)
       await page.post({ type: 'drive-site-hello', key } satisfies Hello, provider.origin, [channel.port2])
     } catch (error) {
       const replaced = made.dead
@@ -141,7 +146,7 @@ export const createBridge = (options: BridgeOptions): Bridge => {
     if (!target || target.checking) return
     if (!target.ready) return lose(target)
     target.checking = true
-    void request(target, { id: nextId++, op: 'ping', args: [] }, [], pingMs).catch(() => {}).finally(() => {
+    void ping(target).then(() => {
       target.checking = false
     })
   })
@@ -185,6 +190,14 @@ export const createBridge = (options: BridgeOptions): Bridge => {
       if (!target.dead) target.port.postMessage({ id, type: 'cancel' } satisfies ToAgent)
     }
 
+    // Ends this read if the pull that waited too long still does once the page answered a ping: a chunk may have come since.
+    const stalled = ({ target, id }: { target: Link, id: number }) => {
+      const waiting = target.handlers.get(id)
+      void ping(target).then(() => {
+        if (target.handlers.get(id) === waiting) stop(siteError('unavailable', 'The file stopped arriving.'))
+      })
+    }
+
     signal?.addEventListener('abort', () => stop(signal.reason), { once: true })
 
     return new ReadableStream<Uint8Array>({
@@ -192,8 +205,8 @@ export const createBridge = (options: BridgeOptions): Bridge => {
         signal?.throwIfAborted()
         for (;;) {
           try {
-            const { target, id } = opened ?? await open()
-            const answer = await ask(target, { id, type: 'pull' })
+            const reading = opened ?? await open()
+            const answer = await ask(reading.target, { id: reading.id, type: 'pull' }, [], timeoutMs, end === Infinity ? () => stalled(reading) : undefined)
             if ('ok' in answer) {
               opened = null
               throw answer.ok ? siteError('unavailable', 'The page answered out of turn.') : siteError(answer.code, answer.message)
@@ -218,7 +231,11 @@ export const createBridge = (options: BridgeOptions): Bridge => {
   }
 
   return {
-    call: (op, args) => retried(target => request(target, { id: nextId++, op, args })) as never,
+    call: async (op, args) => {
+      const value = await retried(target => request(target, { id: nextId++, op, args }))
+      if (op === 'whoami') account = value as string
+      return value as never
+    },
     read,
     upload: createUpload({
       chunkSize: provider.uploadChunk,

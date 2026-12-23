@@ -456,7 +456,7 @@ describe('the copies of a file deleted for good', () => {
     const w = storageWorld()
     let blocked = false
     const d = await w.device({
-      locks: { tryRun: async (_, run) => (busy && blocked ? null : run()) },
+      locks: { run: (_, run) => run(), tryRun: async (_, run) => (busy && blocked ? null : run()) },
       files: files => ({ ...files, list: () => (!busy && blocked ? Promise.reject(platformError('unavailable', 'offline')) : files.list()) }),
     })
     const box = await d.storage.add(dav('Box', false))

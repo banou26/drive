@@ -1,7 +1,7 @@
 import type { Picked } from '../../transfer/uploads'
 
 import { css } from '@emotion/react'
-import { FileUp, FolderPlus, FolderUp, Plus, Upload } from 'lucide-react'
+import { FileUp, FolderPlus, FolderUp, ImageDown, Plus, Upload } from 'lucide-react'
 import { useState } from 'react'
 import { useLocation } from 'wouter'
 
@@ -59,7 +59,7 @@ const style = css`
 const UploadMenu = ({ onNewFolder }: { onNewFolder: () => void }) => {
   const { uploads } = useSession()
   const folderId = useOpenFolder()
-  const [location] = useLocation()
+  const [location, navigate] = useLocation()
   const [anchor, setAnchor] = useState<HTMLElement | null>(null)
   const notify = useFeedback()
   const photos = inPhotos(location)
@@ -94,6 +94,8 @@ const UploadMenu = ({ onNewFolder }: { onNewFolder: () => void }) => {
           )}
           <MenuItem onSelect={() => upload(pickFiles)}><FileUp size={18} aria-hidden />File upload</MenuItem>
           <MenuItem onSelect={() => upload(pickFolder)}><FolderUp size={18} aria-hidden />Folder upload</MenuItem>
+          <hr />
+          <MenuItem onSelect={() => navigate('/photos/import')}><ImageDown size={18} aria-hidden />Import from Google Photos</MenuItem>
         </Menu>
       ) : null}
     </>

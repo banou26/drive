@@ -1,10 +1,11 @@
-import type { SiteConfig } from '../../domain/types'
+import type { Id, SiteConfig } from '../../domain/types'
 import type { AttachedPage, Platform, SignInOutcome } from '../../platform/port'
 import type { SiteProvider } from './agent'
 import type { Bridge } from './bridge'
 import type { Source } from './located'
 import type { Schedule } from './schedule'
 
+import { toBase64Url } from '../../crypto/bytes'
 import { createBridge } from './bridge'
 import { locatedRead } from './located'
 import { isPageLost, pageLost, siteError } from './protocol'
@@ -13,15 +14,24 @@ import { timer } from './schedule'
 
 export type SiteStatus = 'ready' | 'signed-out' | 'unknown'
 
-/** Whether the person signed in to this service on this device before. Nothing else about the session is kept. */
-export type Seen = { get: () => boolean, set: () => void }
+/**
+ * What this device keeps of the person's sign-in to a service: `null` before the first one, then a hash that tells their
+ * account from another and names nobody. Nothing else about the session is kept.
+ */
+export type Seen = { get: () => string | null, set: (mark: string | null) => void }
 
-export const createSeen = (seen = false): Seen => ({
-  get: () => seen,
-  set: () => {
-    seen = true
-  },
-})
+/** Kept before the account was: it stands for the first account the service answers. */
+const ANY_ACCOUNT = '1'
+
+export const createSeen = (seen = false): Seen => {
+  let mark = seen ? ANY_ACCOUNT : null
+  return {
+    get: () => mark,
+    set: next => {
+      mark = next
+    },
+  }
+}
 
 /**
  * One service's page, attached on first use and closed after `idleMs` with nothing in flight, or at once when the
@@ -33,6 +43,8 @@ export const createSeen = (seen = false): Seen => ({
  * service's app, and a redirect off its origin is signed out. A provider with a `reader` reads bytes through a second
  * empty page presented at the reader's origin, attached on the first read and closed with the first. On the browser's
  * own session a provider that is not `native` is never attached: every operation rejects `unavailable`.
+ * It works for one account, the first this device signed in with. FKN's jar holds one sign-in per service for every
+ * session on it, so when that is another account's the session is signed out, with nothing else asked of the service.
  */
 export type SiteSession = Pick<Bridge, 'call' | 'read' | 'upload'> & {
   status: () => SiteStatus
@@ -44,9 +56,17 @@ export type SiteSession = Pick<Bridge, 'call' | 'read' | 'upload'> & {
    * When the window showed the person signed in, or closed (they may have signed in before closing it), the page is
    * attached again and the service asked who is signed in: `authed` once it answers, otherwise `failed` after `authed`
    * and `closed` after `closed`. Any other outcome is answered as it is, with nothing attached and the status unmoved.
+   * When it is another account, FKN's jar is signed out of the service so the next window lets the person choose, and
+   * the answer is `failed`. The browser's own session is never signed out.
    * A storage on the browser's own session in a service that does not work there answers `unsupported` and opens nothing.
    */
   signIn: () => Promise<SignInOutcome>
+  /**
+   * Signs FKN's jar out of the service, and with it every other session there, and forgets the account on this device, so
+   * the next sign-in may be to any. Rejects on the browser's own session.
+   */
+  signOut: () => Promise<void>
+  /** Ends the session for good: whatever is asked of it after rejects, and no page is attached again. */
   close: () => void
 }
 
@@ -58,9 +78,12 @@ export type SiteSessionOptions = {
   frames: Platform['frames']
   mount: () => HTMLIFrameElement
   provider: SiteProvider
-  config: Pick<SiteConfig, 'jar' | 'folder'>
-  /** Where "signed in on this device before" is remembered, in memory by default. */
+  /** `id` is the storage's. What `seen` keeps is a hash of it and the account, so it cannot be matched across storages. */
+  config: Pick<SiteConfig, 'jar' | 'folder'> & { id?: Id }
+  /** In memory by default. */
   seen?: Seen
+  /** Holds to no account of its own: once one that is not its own was signed out of the jar, the next may be any. */
+  anyAccount?: true
   schedule?: Schedule
   idleMs?: number
 }
@@ -71,6 +94,15 @@ type Held = Linked & { reader: Promise<Linked> | null, dropped: boolean }
 
 const signedOut = () => siteError('denied', 'Sign in to this storage again.')
 
+/** What every operation rejects with when the service answers for another account than this device's. */
+const OTHER_ACCOUNT = siteError('signed-out', 'Another account is signed in there.')
+
+const markOf = async (text: string) =>
+  toBase64Url(new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text))))
+
+/** Every open session on FKN's jar, which holds one sign-in per service: what one of them does to it holds for the others there. */
+const onJar = new Set<{ domains: string[], end: () => void, again: () => void }>()
+
 export const createSiteSession = (options: SiteSessionOptions): SiteSession => {
   const { frames, provider, config, schedule = timer, idleMs = 5 * 60_000 } = options
   const seen = options.seen ?? createSeen()
@@ -79,10 +111,10 @@ export const createSiteSession = (options: SiteSessionOptions): SiteSession => {
   let held: Promise<Held> | null = null
   let busy = 0
   let generation = 0
+  let closed = false
   let cancelIdle = () => {}
 
   const setStatus = (next: SiteStatus) => {
-    if (next === 'ready') seen.set()
     if (status === next) return
     status = next
     for (const listener of listeners) listener()
@@ -103,7 +135,7 @@ export const createSiteSession = (options: SiteSessionOptions): SiteSession => {
     }, () => {})
   }
 
-  const reason = `Keep your Drive files in your ${provider.name} storage`
+  const reason = provider.purpose ?? `Keep your Drive files in your ${provider.name} storage`
   const unserved = config.jar === 'native' && !provider.native
   const notServed = () => siteError('unavailable', `${provider.name} does not work in the browser's own session.`)
 
@@ -111,15 +143,23 @@ export const createSiteSession = (options: SiteSessionOptions): SiteSession => {
     const iframe = options.mount()
     return frames.attach({ iframe, domains: provider.domains, jar: config.jar, onClose: drop, ...(blank ? { blank } : {}) }).catch((error: unknown) => {
       iframe.remove()
-      throw error
+      const { code, message } = error as { code?: unknown, message: string }
+      throw code === 'unavailable' ? siteError('busy', message) : error
     })
   }
 
   const notAllowed = () => siteError('denied', `Running code on ${provider.name} was not allowed.`)
 
-  const whoami = async ({ bridge }: Held) => {
+  // The page is handed over only once this resolves, so nothing else is asked of the service for another account.
+  const whoami = async ({ bridge }: Held, at: number) => {
     try {
-      await bridge.call('whoami', [])
+      const account = await bridge.call('whoami', [])
+      const kept = seen.get() ?? ANY_ACCOUNT
+      const mark = account === '' ? kept : await markOf(`${config.id} ${account}`)
+      // The jar may have been signed out since this page asked.
+      if (at !== generation) throw pageLost('This page was closed.')
+      if (kept !== ANY_ACCOUNT && kept !== mark) throw OTHER_ACCOUNT
+      seen.set(mark)
       setStatus('ready')
     } catch (error) {
       if ((error as { code?: unknown }).code === 'signed-out') setStatus('signed-out')
@@ -128,6 +168,7 @@ export const createSiteSession = (options: SiteSessionOptions): SiteSession => {
   }
 
   const attach = async (): Promise<Held> => {
+    const at = generation
     const blank = config.jar === 'persistent' && provider.blank
     const page = await attachFrame(blank ? `${provider.origin}/` : undefined)
     try {
@@ -144,7 +185,7 @@ export const createSiteSession = (options: SiteSessionOptions): SiteSession => {
         }
       }
       const made = { page, bridge: createBridge({ page, provider, folder: config.folder, schedule }), reader: null, dropped: false }
-      await whoami(made)
+      await whoami(made, at)
       return made
     } catch (error) {
       page.close()
@@ -187,6 +228,7 @@ export const createSiteSession = (options: SiteSessionOptions): SiteSession => {
   }
 
   const open = (): Promise<Held> => {
+    if (closed) return Promise.reject(siteError('unavailable', 'This storage was closed.'))
     if (held) return held
     const attaching = attach().catch((error: unknown) => {
       if (held === attaching) held = null
@@ -265,12 +307,35 @@ export const createSiteSession = (options: SiteSessionOptions): SiteSession => {
     })
   }
 
+  const own = {
+    domains: provider.domains,
+    end: () => {
+      drop()
+      setStatus('signed-out')
+    },
+    // Its next use attaches a new page, which asks whether the account is this session's.
+    again: () => {
+      if (status !== 'signed-out' || seen.get() === null) return
+      drop()
+      setStatus('unknown')
+    },
+  }
+  if (config.jar === 'persistent') onJar.add(own)
+
+  const there = () => [...onJar].filter(each => each.domains.some(domain => provider.domains.includes(domain)))
+
+  const leave = async () => {
+    if (config.jar === 'native') throw siteError('unavailable', 'The browser\'s own session is never signed out.')
+    await frames.signOut(provider.domains)
+    for (const each of there()) each.end()
+  }
+
   return {
     call: (op, args) => run(bridge => bridge.call(op, args)),
     read,
     upload: (path, data, uploadOptions) => run(bridge => bridge.upload(path, data, uploadOptions)),
     status: () => status,
-    seen: seen.get,
+    seen: () => seen.get() !== null,
     subscribe: listener => {
       listeners.add(listener)
       return () => {
@@ -284,10 +349,25 @@ export const createSiteSession = (options: SiteSessionOptions): SiteSession => {
       return opening.then(outcome => {
         if (outcome !== 'authed' && outcome !== 'closed') return outcome
         drop()
-        return run(async () => {}, true).then((): SignInOutcome => 'authed', (): SignInOutcome => (outcome === 'authed' ? 'failed' : 'closed'))
+        return run(async () => {}, true).then((): SignInOutcome => {
+          if (config.jar === 'persistent') for (const each of there()) each.again()
+          return 'authed'
+        }, async (error: unknown): Promise<SignInOutcome> => {
+          if (error !== OTHER_ACCOUNT) return outcome === 'authed' ? 'failed' : 'closed'
+          await leave().then(() => {
+            if (options.anyAccount) seen.set(null)
+          }, () => {})
+          return 'failed'
+        })
       })
     },
+    signOut: async () => {
+      await leave()
+      seen.set(null)
+    },
     close: () => {
+      closed = true
+      onJar.delete(own)
       cancelIdle()
       listeners.clear()
       drop()

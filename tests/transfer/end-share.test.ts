@@ -12,7 +12,7 @@ import { platformError } from '../../src/platform/port'
 import { createShare, endShare, finishEnding, resumeEnding } from '../../src/transfer/collection-share'
 import { purge } from '../../src/transfer/purge'
 import { shareFile, stopSharing } from '../../src/transfer/reshare'
-import { ACCOUNT, folder, gate } from '../library/helpers'
+import { ACCOUNT, folder, gate, webLocks } from '../library/helpers'
 import { manualPacks } from './photo-rig'
 import { fknOf, manifestOf, openAnonymously, pairOf, shareParts, textAnonymously, tripTree } from './share-rig'
 import { storageWorld } from './storage-rig'
@@ -482,6 +482,7 @@ describe('endShare', () => {
     await d.library.commit([{ e: 'share', id: shareId, g: 'ending', v: true }])
     const names: string[] = []
     await resumeEnding(d.parts, {
+      ...webLocks(),
       tryRun: async name => {
         names.push(name)
         return null
@@ -489,7 +490,7 @@ describe('endShare', () => {
     })
     expect(names).toEqual([`drive:shares:${d.library.libraryId()}`])
     expect(d.library.view().shares.get(shareId)?.ending).toBe(true)
-    await resumeEnding(d.parts, { tryRun: async (_, run) => run() })
+    await resumeEnding(d.parts, webLocks())
     expect(d.library.view().shares.has(shareId)).toBe(false)
     expect(FILES.every(id => fknOf(d, `c-${id}`)?.key !== undefined)).toBe(true)
   })

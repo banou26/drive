@@ -47,7 +47,7 @@ describe('collect', () => {
       { e: 'content', id: 'c1', g: 'blob', v: { size: 9, mime: 'text/plain', key: referenced.key } },
       { e: 'content', id: 'c1', g: 'replica', k: backendId, v: replica },
     ])
-    await env.journal.put(env.jobOf(journaled))
+    await env.journal.put([env.jobOf(journaled)])
     const before = env.server.objectUrls(ACCOUNT)
     expect(before).toHaveLength(5)
     expect(await collect(env.parts, env.server.time())).toBe(1)

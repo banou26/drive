@@ -64,6 +64,8 @@ export type StorageCommands = {
    * (see the session's `signIn`). Rejects for a storage that is gone or that this build does not serve.
    */
   signIn: (id: Id) => Promise<SignInOutcome>
+  /** Signs FKN's jar out of the site's service, so any account can sign in to it next. Rejects as `signIn` does. */
+  signOut: (id: Id) => Promise<void>
   /** The folder that a local storage has on this device. */
   folder: (id: Id) => Promise<FileSystemDirectoryHandle | null>
   linkFolder: (id: Id, handle: FileSystemDirectoryHandle) => Promise<void>
@@ -207,6 +209,7 @@ export const createStorage = (parts: Parts, deps: {
       if (!deps.sites || entry?.kind !== 'site' || !provider || !session) return refuse('This storage cannot be signed in to here.')
       return session.signIn()
     },
+    signOut: id => sessionOf(id)?.signOut() ?? refuse('This storage cannot be signed out of here.'),
     folder: deps.handles.get,
     linkFolder: async (id, handle) => {
       if (await deps.isKept?.(handle)) return refuse('Drive uses this folder already.')

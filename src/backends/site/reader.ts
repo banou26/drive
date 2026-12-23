@@ -6,12 +6,13 @@ import type { SiteAgent } from './agent'
  * with the page's cookies, streamed one chunk of at most 1 MiB per `pull`. Only a 206 of exactly that range (by its
  * Content-Range, or by its length where another host does not expose that header), or a 200 of a whole file that is
  * that range, is taken; anything else (another status, an HTML page, a failed request) rejects before the first byte.
+ * With `end` Infinity the file is read whole, from 0: no range is asked, and a 200 of as many bytes as it says is taken.
  */
 export const readerAgent: SiteAgent = port => {
   const MIB = 1_048_576
   const reads = new Map<number, { opening: Promise<{ reader: ReadableStreamDefaultReader<Uint8Array>, left: number } | null>, rest: Uint8Array | null }>()
 
-  const failure = (message: string) => ({ code: 'unavailable', message })
+  const failure = (message: string, code = 'unavailable') => ({ code, message })
 
   // Only this agent's own failures carry their words out; anything else says nothing of what it read. A DOMException
   // has a `code` too, a number, and is not one of them.
@@ -23,9 +24,10 @@ export const readerAgent: SiteAgent = port => {
   }
 
   const fetched = async (url: string, start: number, end: number) => {
+    const unsized = end === Infinity
     let response: Response
     try {
-      response = await fetch(url, { credentials: 'include', headers: { range: `bytes=${start}-${end - 1}` } })
+      response = await fetch(url, { credentials: 'include', ...(unsized ? {} : { headers: { range: `bytes=${start}-${end - 1}` } }) })
     } catch {
       throw failure('The file could not be read.')
     }
@@ -36,12 +38,13 @@ export const readerAgent: SiteAgent = port => {
     // Another host's answer may not expose Content-Range through CORS; its Content-Length is readable there.
     const asked = given === null ? length === end - start : Number(range?.[1]) === start && Number(range?.[2]) === end - 1
     const partial = response.status === 206 && asked
-    const whole = response.status === 200 && start === 0 && length === end
+    const whole = response.status === 200 && start === 0 && (unsized || length === end)
     if (html || !(partial || whole) || !response.body) {
       void response.body?.cancel().catch(() => {})
-      throw failure(`The file address answered ${response.status}.`)
+      throw failure(`The file address answered ${response.status}.`, response.status === 429 || response.status >= 500 ? 'busy' : 'unavailable')
     }
-    return { reader: response.body.getReader(), left: end - start }
+    // Without a Content-Length `left` is NaN, which no check below holds against the file.
+    return { reader: response.body.getReader(), left: unsized ? length : end - start }
   }
 
   const open = (id: number, url: string, start: number, end: number) => {

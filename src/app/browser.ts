@@ -30,20 +30,21 @@ const mount = () => {
   return iframe
 }
 
-/** One flag per site storage in this browser: that the person signed in to it here before. */
-const seen = (backendId: string): Seen => {
+/** What this browser keeps of the sign-in to each site storage, under the storage's id. */
+export const seen = (backendId: string): Seen => {
   const key = `drive:site:${backendId}`
   return {
     get: () => {
       try {
-        return localStorage.getItem(key) === '1'
+        return localStorage.getItem(key)
       } catch {
-        return false
+        return null
       }
     },
-    set: () => {
+    set: mark => {
       try {
-        localStorage.setItem(key, '1')
+        if (mark === null) localStorage.removeItem(key)
+        else localStorage.setItem(key, mark)
       } catch {}
     },
   }
@@ -81,7 +82,8 @@ export const startApp = (platform: Platform, providers: ReadonlyMap<string, Site
     seed: seed(),
     providers,
   })
-  keepSynced(app.sync)
+  // Uploads in a hidden tab store many small batches, which only a sync folds together.
+  keepSynced(app.sync, () => app.state().session?.uploads.busy() === true)
   void clearSpool()
   window.addEventListener('beforeunload', event => {
     if (app.state().session?.busy()) event.preventDefault()

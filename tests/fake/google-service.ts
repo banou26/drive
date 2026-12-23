@@ -43,6 +43,8 @@ type Item = {
 
 type Upload = { title: string, parents: string[], total: number, bytes: Uint8Array, received: number, done: string | null }
 
+type Session = { account: string, cookies: Record<string, string> }
+
 const keyOf = (seed: string) => `AIza${createHash('sha256').update(seed).digest('base64url').slice(0, 35)}`
 
 /** The key Drive's web app sends with its API requests, the only one the API takes. */
@@ -69,11 +71,13 @@ export const createGoogleService = (options: GoogleOptions = {}) => {
   const ROOT = 'rootFolder0'
   const items = new Map<string, Item>([[ROOT, { id: ROOT, title: 'My Drive', mimeType: FOLDER, parents: [], bytes: null, created: 0, trashed: false, gated: false }]])
   const uploads = new Map<string, Upload>()
-  const sessions = new Map<string, Record<string, string>>()
+  const sessions = new Map<string, Session>()
   const tokens = new Map<string, string>()
   let serial = 0
   let clock = 1_750_000_000_000
   const state = {
+    /** The account the next sign-in is to, as its `permissionId`. Every account sees the same files. */
+    account: 'perm-0123',
     /** Every request: method, host and path. */
     log: [] as string[],
     /** Bytes the download address served. */
@@ -126,10 +130,11 @@ export const createGoogleService = (options: GoogleOptions = {}) => {
     ...(item.bytes && item.mimeType !== DOCUMENT ? { fileSize: String(item.bytes.byteLength) } : {}),
   })
 
-  const signedIn = (request: MockRequest) => {
+  const sessionOf = (request: MockRequest) => {
     const session = sessions.get(request.cookies.SID ?? '')
-    return session !== undefined && COOKIES.every(name => request.cookies[name] === session[name])
+    return session && COOKIES.every(name => request.cookies[name] === session.cookies[name]) ? session : undefined
   }
+  const signedIn = (request: MockRequest) => sessionOf(request) !== undefined
 
   // Each cookie the request carries must be matched by its own hash, of a time within five minutes, for this origin.
   const authorized = (request: MockRequest) => {
@@ -299,7 +304,7 @@ export const createGoogleService = (options: GoogleOptions = {}) => {
     }
     const path = url.pathname.replace(/^\/drive\/v2internal/, '')
     if (path === '/about' && request.method === 'GET') {
-      return json(200, { user: { permissionId: 'perm-0123' }, ...(rootFolderId ? { rootFolderId: ROOT } : {}) }, headers)
+      return json(200, { user: { permissionId: sessionOf(request)?.account }, ...(rootFolderId ? { rootFolderId: ROOT } : {}) }, headers)
     }
     if (path === '/files' && request.method === 'GET') return list(url, headers)
     if (path === '/files' && request.method === 'POST') {
@@ -436,20 +441,33 @@ export const createGoogleService = (options: GoogleOptions = {}) => {
   })
 </script>`
 
-  /** A fresh session's Set-Cookie lines, the way the sign-in host sets them for every google.com host. */
+  /** A session's Set-Cookie lines, the way the sign-in host sets them: for every google.com host, and one for itself. */
+  const linesOf = (sid: string, session: Session, maxAge = 86_400) => {
+    const line = (name: string, value: string, more = '') => `${name}=${value}; Path=/; Secure; SameSite=None; Max-Age=${maxAge}${more}`
+    return [
+      line('SID', sid, '; Domain=.google.com; HttpOnly'),
+      ...COOKIES.map(name => line(name, session.cookies[name] ?? '', '; Domain=.google.com')),
+      line('LSID', sid, '; HttpOnly'),
+    ]
+  }
+
   const newSession = () => {
-    const session: Record<string, string> = Object.fromEntries(COOKIES.map(name => [name, randomBytes(12).toString('base64url')]))
+    const session = { account: state.account, cookies: Object.fromEntries(COOKIES.map(name => [name, randomBytes(12).toString('base64url')])) }
     const sid = randomBytes(16).toString('base64url')
     sessions.set(sid, session)
-    const line = (name: string, value: string, httpOnly: boolean) =>
-      `${name}=${value}; Domain=.google.com; Path=/; Secure; SameSite=None${httpOnly ? '; HttpOnly' : ''}; Max-Age=86400`
-    return [line('SID', sid, true), ...COOKIES.map(name => line(name, session[name] ?? '', false))]
+    return linesOf(sid, session)
   }
 
   const accounts = (request: MockRequest, url: URL): MockResponse => {
     if (url.pathname === '/ServiceLogin' && request.method === 'GET') {
-      return signedIn(request) ? answer(302, null, { location: url.searchParams.get('continue') ?? `${DRIVE}/drive/my-drive` }) : html(SIGN_IN_PAGE)
+      const back = { location: url.searchParams.get('continue') ?? `${DRIVE}/drive/my-drive` }
+      if (signedIn(request)) return answer(302, null, back)
+      // Its own cookie is enough for the sign-in host to sign the others in again, with nothing shown.
+      const { LSID = '' } = request.cookies
+      const session = sessions.get(LSID)
+      return session ? answer(302, null, back, linesOf(LSID, session)) : html(SIGN_IN_PAGE)
     }
+    if (url.pathname === '/Logout' && request.method === 'GET') return { ...html('Signed out'), cookies: linesOf('', { account: '', cookies: {} }, 0) }
     if (url.pathname === '/signin' && request.method === 'POST') return answer(204, null, {}, newSession())
     return error(404, 'notFound')
   }
@@ -496,6 +514,8 @@ export const createGoogleService = (options: GoogleOptions = {}) => {
     /** Revokes every session on the service's side; the cookies stay where they were. */
     signOut: () => sessions.clear(),
     newSession,
+    /** Whether a request carries a session this account knows. */
+    signedIn,
     /** Every file not in the trash by its path from the root, sorted, a path once per file of that title. */
     files: () => files().map(pathOf).sort(),
     /** The files in the trash by the path they were at, sorted. */

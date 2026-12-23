@@ -1,7 +1,9 @@
-import { css } from '@emotion/react'
-import { useEffect, useRef, useState } from 'react'
+import type { Pause, UploadsView } from '../../transfer/uploads'
 
-import { useApp, useLibrary, useSession, useUploads } from '../context'
+import { css } from '@emotion/react'
+import { useEffect, useRef, useState, useSyncExternalStore } from 'react'
+
+import { useApp, useLibrary, useSession } from '../context'
 import NewFolderDialog from '../files/new-folder-dialog'
 import { useOpenFolder } from '../files/use-open-folder'
 import Routes from '../routes'
@@ -75,8 +77,16 @@ const contentStyle = css`
 `
 
 const FINISHED: ReadonlySet<string> = new Set(['done', 'cancelled'])
+// The other pauses end by themselves.
+const NEEDS_PERSON: ReadonlySet<Pause> = new Set(['signed-out', 'storage', 'quota', 'object-cap'])
 
 type Line = { text: string, full?: true, action?: { label: string, run: () => Promise<unknown> } }
+
+/** One value of this tab's uploads. Reading all of them here would draw every page again at each step of their progress. */
+const useUploadsValue = <T extends number | Pause>(read: (view: UploadsView) => T): T => {
+  const { uploads } = useSession()
+  return useSyncExternalStore(uploads.subscribe, () => read(uploads.view()))
+}
 
 const Shell = () => {
   const app = useApp()
@@ -89,20 +99,24 @@ const Shell = () => {
       : problem === 'quota'
         ? { text: 'Storage is full. Free up space to save changes.', full: true }
         : problem !== null ? { text: 'Changes are waiting to be saved.' } : null
-  const { jobs } = useUploads()
+  const total = useUploadsValue(({ jobs }) => jobs.length)
+  // Cancelled ones leave the list as new ones come, which must still count as more.
+  const kept = useUploadsValue(({ jobs }) => jobs.filter(job => job.phase !== 'cancelled').length)
+  const unfinished = useUploadsValue(({ jobs }) => jobs.filter(job => !FINISHED.has(job.phase)).length)
+  const pause = useUploadsValue(view => view.pause)
   const folderId = useOpenFolder()
   const [drawer, setDrawer] = useState(false)
   const [newFolder, setNewFolder] = useState(false)
-  const [panel, setPanel] = useState(jobs.length > 0)
-  const seen = useRef(jobs.length)
+  const [panel, setPanel] = useState(total > 0)
+  const seen = useRef({ kept, pause })
 
   useEffect(() => {
-    if (jobs.length > seen.current) setPanel(true)
-    seen.current = jobs.length
-  }, [jobs.length])
+    if (kept > seen.current.kept || (pause !== seen.current.pause && NEEDS_PERSON.has(pause))) setPanel(true)
+    seen.current = { kept, pause }
+  }, [kept, pause])
 
   return (
-    <Feedback transfers={panel && jobs.length > 0 ? <TransfersPanel onHide={() => setPanel(false)} /> : null}>
+    <Feedback transfers={panel && total > 0 ? <TransfersPanel onHide={() => setPanel(false)} /> : null}>
       <div css={style}>
         <aside css={railStyle}>
           <Rail onNewFolder={() => setNewFolder(true)} />
@@ -112,7 +126,7 @@ const Shell = () => {
             onMenu={() => setDrawer(true)}
             onNewFolder={() => setNewFolder(true)}
             onUploads={() => setPanel(!panel)}
-            unfinished={jobs.length === 0 ? null : jobs.filter(job => !FINISHED.has(job.phase)).length}
+            unfinished={total === 0 ? null : unfinished}
           />
           {line === null ? null : (
             <div role="status" css={[problemStyle, line.full && fullStyle]}>

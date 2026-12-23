@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Google Photos check</title>
+    <style>
+      body { margin: 24px auto; padding: 0 16px; font: 15px/1.5 system-ui, sans-serif; max-width: 860px; }
+      button { font: inherit; margin: 0 8px 8px 0; padding: 8px 16px; }
+      pre { padding: 12px; border: 1px solid #999; white-space: pre-wrap; word-break: break-word; min-height: 200px; font-size: 13px; }
+      #frames iframe { width: 1px; height: 1px; position: fixed; left: -10px; top: 0; }
+    </style>
+  </head>
+  <body>
+    <h1>Google Photos check</h1>
+    <button id="sign-in">1 Sign in to Google</button>
+    <button id="run">2 Run the check</button>
+    <button id="copy">Copy</button>
+    <pre id="log"></pre>
+    <div id="frames"></div>
+    <script type="module" src="./photos.ts"></script>
+  </body>
+</html>

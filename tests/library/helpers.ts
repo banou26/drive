@@ -1,6 +1,6 @@
 import type { Draft } from '../../src/domain/ops'
 import type { Id, LibraryView } from '../../src/domain/types'
-import type { Channel, Library, LibraryOptions } from '../../src/library/library'
+import type { Channel, Library, LibraryOptions, Locks } from '../../src/library/library'
 import type { Platform } from '../../src/platform/port'
 import type { FakeServerOptions } from '../fake/server'
 
@@ -132,6 +132,25 @@ export const hub = () => {
       },
     }
   }
+}
+
+/** Web Locks, shared by every tab they are given to. */
+export const webLocks = (): Locks => {
+  const held = new Map<string, Promise<void>>()
+  const run: Locks['run'] = async (name, work) => {
+    while (held.has(name)) await held.get(name)
+    let end = () => {}
+    held.set(name, new Promise(resolve => {
+      end = resolve
+    }))
+    try {
+      return await work()
+    } finally {
+      held.delete(name)
+      end()
+    }
+  }
+  return { run, tryRun: async (name, work) => (held.has(name) ? null : run(name, work)) }
 }
 
 /** Resolves once `check` holds, looking again on every notification. */

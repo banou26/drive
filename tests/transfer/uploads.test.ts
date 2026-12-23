@@ -64,7 +64,7 @@ describe('the happy path', () => {
     setup.backends.set(FKN_BACKEND, {
       ...setup.put.backend,
       put: (data, options) => {
-        for (const loaded of [1, 2, 3, 4]) options?.onProgress?.(loaded)
+        for (const loaded of [1, 2, 3]) options?.onProgress?.(loaded)
         deliver()
         return new Promise(() => {})
       },
@@ -75,7 +75,7 @@ describe('the happy path', () => {
     expect(setup.timers.filter(timer => timer.live && timer.ms === 100)).toHaveLength(1)
     expect(reports).toEqual([])
     setup.fire(100)
-    expect(reports).toEqual([4])
+    expect(reports).toEqual([3])
   })
 })
 
@@ -147,6 +147,29 @@ describe('pauses', () => {
     uploads.resume()
     await until(uploads, () => phases(uploads)[0] === 'done')
     expect(setup.put.calls()).toBe(1)
+  })
+
+  test('a file with no room left stops every upload until resume(), whatever is added or freed since', async () => {
+    const setup = await rig()
+    const uploads = setup.start()
+    setup.setQuota({ usedBytes: 0, limitBytes: 0, remaining: 0 })
+    await uploads.add(picked([file('a.txt')]), null)
+    setup.setQuota(null)
+    await uploads.add(picked([file('b.txt')]), null)
+    expect(uploads.view().pause).toBe('quota')
+    expect(phases(uploads)).toEqual(['queued', 'queued'])
+  })
+
+  test('cancelled, it leaves the others to go on, and the next with no room left stops them again', async () => {
+    const setup = await rig()
+    const uploads = setup.start()
+    setup.setQuota({ usedBytes: 0, limitBytes: 0, remaining: sealedSize(1) + 4 * MIB })
+    await uploads.add(picked([file('large', 'large'), file('a'), file('large too', 'large too')]), null)
+    expect(phases(uploads)).toEqual(['queued', 'queued', 'queued'])
+    uploads.cancel(uploads.view().jobs[0]!.id)
+    expect(uploads.view().pause).toBe('quota')
+    await until(uploads, () => phases(uploads)[1] === 'done')
+    expect(phases(uploads)).toEqual(['cancelled', 'done', 'queued'])
   })
 })
 
@@ -329,6 +352,18 @@ describe('cancel', () => {
     expect(named(setup.library, 'd')).toEqual([])
   })
 
+  test('one that has made no file yet writes nothing to the library', async () => {
+    const setup = await rig()
+    setup.platform.hold('objects.put')
+    const committed: unknown[] = []
+    const uploads = setup.start({ library: { ...setup.library, commit: async drafts => void committed.push(drafts) } })
+    await uploads.add(picked(['a', 'b', 'c', 'd'].map(name => file(name))), null)
+    uploads.cancel(uploads.view().jobs[0]!.id)
+    uploads.cancelAll()
+    expect(phases(uploads)).toEqual(['cancelled', 'cancelled', 'cancelled', 'cancelled'])
+    expect(committed).toEqual([])
+  })
+
   test('an upload in flight is aborted, not failed', async () => {
     const setup = await rig()
     const release = setup.platform.hold('objects.put')
@@ -357,7 +392,7 @@ describe('cancel', () => {
       journal: {
         ...journal,
         put: async stored => {
-          if (stored.job.phase === 'stored') {
+          if (stored.some(({ job }) => job.phase === 'stored')) {
             arrived()
             await held
           }

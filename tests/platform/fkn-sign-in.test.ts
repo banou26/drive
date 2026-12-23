@@ -7,6 +7,7 @@ import type { SignInRequest } from '../../src/platform/port'
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vite-plus/test'
 
 import { GOOGLE_DRIVE } from '../../src/backends/site/google'
+import { GOOGLE_PHOTOS } from '../../src/backends/site/google-photos'
 import { ONEDRIVE } from '../../src/backends/site/onedrive'
 import { createSeen, createSiteSession } from '../../src/backends/site/session'
 
@@ -126,6 +127,7 @@ beforeEach(() => {
 
 afterEach(() => {
   vi.useRealTimers()
+  vi.unstubAllGlobals()
 })
 
 describe('before the library has loaded', () => {
@@ -324,6 +326,7 @@ describe('once the library has loaded', () => {
 
   test.for([
     { provider: GOOGLE_DRIVE, card: ['interaction', 'evaluation'] },
+    { provider: GOOGLE_PHOTOS, card: ['interaction', 'evaluation'] },
     { provider: ONEDRIVE, card: ['evaluation'] },
   ])('signing in to $provider.name shows one card, as the window opens, and the page attached after it shows none', async ({ provider, card }) => {
     const cards: string[][] = []
@@ -384,6 +387,31 @@ test('an attach hands attachFrame its iframe, domains, jar, blank page and onClo
   const onClose = () => {}
   await made.frames.attach({ iframe, domains: REQUEST.domains, jar: 'persistent', blank: 'https://files.example.test/', onClose })
   expect(lib.attachFrame.mock.calls[0]?.[0]).toEqual({ iframe, domains: REQUEST.domains, cookies: 'persistent', blank: { url: 'https://files.example.test/' }, onClose })
+})
+
+describe('signing the jar out', () => {
+  const hiddenFrame = () => {
+    const iframe = { style: {}, setAttribute: () => {}, remove: vi.fn() }
+    vi.stubGlobal('document', { createElement: () => iframe, body: { appendChild: () => {} } })
+    return iframe
+  }
+
+  test('clears FKN\'s own jar of every cookie of the sites asked for, through a frame that is gone after', async () => {
+    const iframe = hiddenFrame()
+    const clearCookies = vi.fn(async () => {})
+    lib.attachFrame.mockResolvedValue({ clearCookies })
+    await (await platform()).frames.signOut(GOOGLE_DRIVE.domains)
+    expect(lib.attachFrame.mock.calls).toEqual([[{ iframe, domains: GOOGLE_DRIVE.domains, cookies: 'persistent' }]])
+    expect(clearCookies.mock.calls).toEqual([[]])
+    expect(iframe.remove).toHaveBeenCalledTimes(1)
+  })
+
+  test('rejects as the platform does when the jar did not take it', async () => {
+    const iframe = hiddenFrame()
+    lib.attachFrame.mockResolvedValue({ clearCookies: () => Promise.reject(named('TimeoutError')) })
+    await expect((await platform()).frames.signOut(GOOGLE_DRIVE.domains)).rejects.toMatchObject({ code: 'unavailable' })
+    expect(iframe.remove).toHaveBeenCalledTimes(1)
+  })
 })
 
 test('a Social share hands social.share the url and the title, and no title when there is none', async () => {

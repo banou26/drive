@@ -133,7 +133,7 @@ export const createFolders = (parts: Parts, deps: {
       clearInterval(poll)
       await sync.close()
     }
-    const alone = locks ?? { tryRun: (_, each) => each() } satisfies Locks
+    const alone = locks ?? { tryRun: (_, each) => each() } satisfies Pick<Locks, 'tryRun'>
     const done = (async () => {
       while (!isStopped) {
         await alone.tryRun(`drive:folder:${library.libraryId()}:${id}`, keep).catch(() => null)

@@ -7,7 +7,7 @@ import { describe, expect, test } from 'vite-plus/test'
 import { FKN_BACKEND } from '../../src/domain/types'
 import { platformError } from '../../src/platform/port'
 import { purge } from '../../src/transfer/purge'
-import { ACCOUNT } from '../library/helpers'
+import { ACCOUNT, webLocks } from '../library/helpers'
 import { dav, pathsOf, replicaOn, storageWorld, textAt } from './storage-rig'
 
 const HOUR = 60 * 60_000
@@ -264,6 +264,7 @@ describe('failures', () => {
     const names: string[] = []
     const d = await w.device({
       locks: {
+        ...webLocks(),
         tryRun: async name => {
           names.push(name)
           return null

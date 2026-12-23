@@ -4,6 +4,9 @@ import type { PlatformErrorCode } from '../platform/port'
 
 export type Phase = 'queued' | 'uploading' | 'stored' | 'done' | 'failed' | 'cancelled' | 'needs-file'
 
+/** The item of another service a job's bytes are fetched from. */
+export type JobOrigin = { source: 'google-photos', key: string }
+
 /** One file on its way into the library. `nodeId` and `contentId` are fixed at add, so committing it twice is harmless. */
 export type UploadJob = {
   id: Id
@@ -21,13 +24,25 @@ export type UploadJob = {
   attempts: number
   error: PlatformErrorCode | null
   stored: Stored | null
-  /** Set when it ended without adding anything: the same bytes under the same name were already in its folder. */
+  /** Set when it ended without adding a file: the same one was there already. */
   duplicate?: true
+  /**
+   * Set on an import: its bytes are fetched when its turn comes, so it never needs a file from this device. Until then
+   * `size` is what the service lists and `mime` is empty.
+   */
+  origin?: JobOrigin
+  /** Minutes east of UTC where it was taken, for a file that does not say it. */
+  zone?: number
+  starred?: true
+  /** The album its file joins. */
+  album?: Id
 }
 
 export type JobEvent =
   | { type: 'start' }
   | { type: 'progress', loaded: number }
+  /** An import's bytes are here, with their real size and type. */
+  | { type: 'fetched', size: number, mime: string }
   | { type: 'stored', stored: Stored }
   | { type: 'committed' }
   | { type: 'linked', duplicate: boolean }
@@ -51,6 +66,8 @@ const next = (job: UploadJob, event: JobEvent): Partial<UploadJob> | null => {
       return phase === 'queued' ? { phase: 'uploading', loaded: 0 } : null
     case 'progress':
       return phase === 'uploading' ? { loaded: event.loaded } : null
+    case 'fetched':
+      return phase === 'uploading' ? { size: event.size, mime: event.mime, loaded: event.size / 2 } : null
     case 'stored':
       return phase === 'uploading' ? { phase: 'stored', stored: event.stored, loaded: job.size } : null
     case 'committed':
@@ -70,7 +87,7 @@ const next = (job: UploadJob, event: JobEvent): Partial<UploadJob> | null => {
     case 'retry':
       return phase === 'failed' ? { phase: 'queued', attempts: 0, error: null } : null
     case 'lost':
-      return phase === 'queued' || phase === 'uploading' ? { phase: 'needs-file', loaded: 0 } : null
+      return !job.origin && (phase === 'queued' || phase === 'uploading') ? { phase: 'needs-file', loaded: 0 } : null
     case 'found':
       return phase === 'needs-file' ? { phase: 'queued' } : null
     case 'adopt':
