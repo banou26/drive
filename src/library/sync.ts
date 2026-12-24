@@ -17,7 +17,7 @@ type LoadedSegment = { path: string, ops: readonly Op[] }
 type LoadedSegments = { loaded: LoadedSegment[], missing: string[] }
 
 const PASSES = 3
-const READERS = 16
+const READERS = 50
 const PARALLEL_SEGMENT_LIMIT = 12
 
 // A malformed file is treated as a newer one: this build cannot read it, and must not write over or around it.

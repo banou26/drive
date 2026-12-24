@@ -31,6 +31,35 @@ describe('compaction', () => {
     expect(later.view().nodes.size).toBe(8)
   })
 
+  test('a snapshot of the last two minutes is replaced after 100 segments, an older one after 12', async () => {
+    const { server, device, open, paths } = world()
+    const a = open(device().files)
+    const stored = async (prefix: string, count: number) => {
+      await commitFolders(a, prefix, count)
+      await a.sync()
+      return { snapshots: snaps(paths()), segments: logs(paths()).length }
+    }
+    await a.sync()
+    expect(await stored('a', 11)).toEqual({ snapshots: [], segments: 11 })
+    const { snapshots: first, segments } = await stored('b', 1)
+    expect([first.length, segments]).toEqual([1, 0])
+    expect(await stored('c', 99)).toEqual({ snapshots: first, segments: 99 })
+    const { snapshots: second } = await stored('d', 1)
+    expect(second).not.toEqual(first)
+    expect(await stored('e', 12)).toEqual({ snapshots: second, segments: 12 })
+    server.advance(120_000)
+    const { snapshots: third, segments: left } = await stored('f', 0)
+    expect([third.length, left]).toEqual([1, 0])
+    expect(third).not.toEqual(second)
+
+    // With a clock that is an hour behind, no snapshot looks recent.
+    const b = open(device().files, { now: () => server.time() - 3_600_000 })
+    await b.sync()
+    await commitFolders(b, 'g', 12)
+    await b.sync()
+    expect(logs(paths())).toEqual([])
+  })
+
   test.for(['a', 'b'] as const)('two devices compacting at once keep every op when %s lands last', async last => {
     const { device, open, look, paths } = world()
     const gateA = gate(device().files, 'write', path => path.startsWith(SNAP_PREFIX))

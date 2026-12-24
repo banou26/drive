@@ -8,7 +8,7 @@ import { createClock, msOf, newWriterId } from '../domain/clock'
 import { emptyRegisters } from '../domain/merge'
 import { entityKey, registerKey } from '../domain/ops'
 import { emptyView } from '../domain/view'
-import { maintain } from './compact'
+import { defaultCompactAfter, maintain } from './compact'
 import { createLog } from './log'
 import { absorb } from './state'
 import { syncOnce } from './sync'
@@ -54,14 +54,13 @@ export type LibraryOptions = {
   onListing?: (listing: Listing) => void
   /** Milliseconds between a commit and its flush, 250 by default. */
   flushDelay?: number
-  /** How many listed segments above the loaded covers trigger compaction, 12 by default. */
+  /** How many listed segments above the loaded covers trigger compaction, `defaultCompactAfter` by default. */
   compactAfter?: number
 }
 
 export const createLibrary = (options: LibraryOptions): Library => {
   const listeners = new Set<() => void>()
   const writer = options.writer ?? newWriterId()
-  const compactAfter = options.compactAfter ?? 12
   const state: LibraryState = {
     files: options.files,
     now: options.now ?? Date.now,
@@ -115,7 +114,8 @@ export const createLibrary = (options: LibraryOptions): Library => {
     if (!listing || closed) return
     log.kick()
     // A snapshot holds every op in memory, so one written with an unstored batch would publish an edit that may never be stored.
-    const maintenance = () => maintain(state, listing, log.pending() ? Infinity : compactAfter).catch(() => {})
+    const maintenance = () =>
+      maintain(state, listing, log.pending() ? Infinity : options.compactAfter ?? defaultCompactAfter(state, listing)).catch(() => {})
     if (options.locks) await options.locks.tryRun(`drive:maintain:${state.libraryId}`, maintenance)
     else await maintenance()
   }

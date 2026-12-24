@@ -54,6 +54,16 @@ const redundant = (state: LibraryState, listing: Listing): string[] => {
   return [...dominated.map(snapshot => snapshot.path), ...segments].slice(0, DELETE_LIMIT)
 }
 
+/**
+ * How many listed segments above the loaded covers trigger compaction. A snapshot is the whole library again, and a long job
+ * stores a segment for nearly every file: with a snapshot after each dozen, copying 10,000 files would send 2 GB of them.
+ */
+export const defaultCompactAfter = (state: LibraryState, listing: Listing): number => {
+  const isRecent = [...listing.values()]
+    .some(({ path, updatedAt }) => path.startsWith(SNAP_PREFIX) && Math.abs(state.now() - Date.parse(updatedAt)) < 120_000)
+  return isRecent ? 100 : 12
+}
+
 /** Compacts when enough listed segments sit above the loaded covers, then deletes what loaded snapshots made redundant. */
 export const maintain = async (state: LibraryState, listing: Listing, compactAfter: number) => {
   const uncovered = [...listing.keys()].filter(path => segmentOf(path) !== null && !coveredBy(state.loadedCovers, path))
