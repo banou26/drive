@@ -9,7 +9,7 @@ import { FKN_BACKEND } from '../../src/domain/types'
 import { platformError } from '../../src/platform/port'
 import { createPeople } from '../domain/folder-people'
 import { createFolderWorld } from './folder-sync-rig'
-import { drawing, turns } from './random'
+import { bySeed, drawing, turns } from './random'
 
 const HISTORIES = Number(process.env.HISTORIES ?? 25)
 const FIRST = Number(process.env.SEED ?? 1)
@@ -108,7 +108,7 @@ const history = async (seed: number): Promise<string[]> => {
 
 test(`${HISTORIES} random histories of two computers and a page`, async () => {
   const failed: string[] = []
-  for (let seed = FIRST; seed < FIRST + HISTORIES; seed++) {
+  await bySeed(HISTORIES, async seed => {
     let limit: ReturnType<typeof setTimeout> | undefined
     const stuck = new Promise<string[]>(resolve => {
       limit = setTimeout(() => resolve(['waits for something that never comes']), 60_000)
@@ -116,7 +116,7 @@ test(`${HISTORIES} random histories of two computers and a page`, async () => {
     const failures = await Promise.race([history(seed), stuck])
     clearTimeout(limit)
     if (failures.length > 0) failed.push(`seed ${seed}: ${failures.join('\n  ')}`)
-  }
+  }, FIRST)
   const all = failed.map(each => each.split('\n')[0]?.slice(0, 200)).join('\n')
   expect(failed.length, `${failed.length} failed:\n${all}\nthe shortest is\n${failed.toSorted((a, b) => a.length - b.length)[0]}`).toBe(0)
 }, 600_000)

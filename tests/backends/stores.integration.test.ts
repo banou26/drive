@@ -10,6 +10,7 @@ import { EMPTY_SHA256, signRequest } from '../../src/backends/raw/sigv4'
 import { createWebDavStore } from '../../src/backends/raw/webdav'
 import { readAll } from '../../src/crypto/bytes'
 import { createMemoryStore } from '../fake/raw'
+import { patterned, same } from '../pattern'
 import { rawContract } from './raw-contract'
 
 const required = (name: string) => {
@@ -92,12 +93,11 @@ describe('S3 on SeaweedFS, which honours If-None-Match on PutObject and Complete
 
   test('a copy above the single copy limit is made in parts', async () => {
     const store = createS3Store(config(), { copyLimit: 5 * MIB })
-    const bytes = Uint8Array.from({ length: 12 * MIB }, (_, index) => (index * 13) & 255)
+    const bytes = patterned(12 * MIB)
     await store.put('large.bin', new Blob([bytes]))
     await store.copy('large.bin', 'large-copy.bin', { createOnly: true })
     expect(await store.size('large-copy.bin')).toBe(12 * MIB)
-    const back = await readAll(store.read('large-copy.bin', 0, 12 * MIB))
-    expect(back.findIndex((byte, index) => byte !== bytes[index])).toBe(-1)
+    expect(same(await readAll(store.read('large-copy.bin', 0, 12 * MIB)), bytes)).toBe(true)
     await expect(store.copy('large.bin', 'large-copy.bin', { createOnly: true })).rejects.toMatchObject({ code: 'exists' })
   })
 })

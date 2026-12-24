@@ -128,6 +128,8 @@ export type SessionOptions = {
   seed?: string
   /** Milliseconds from the first ready sync to the first collection, 60 s by default. */
   collectDelay?: number
+  /** Milliseconds an edit waits to be stored together with others. */
+  flushDelay?: number
   /** How a download reaches the disk; the service worker route by default. */
   save?: Save
 }
@@ -205,6 +207,7 @@ export const createSession = (options: SessionOptions): Session => {
     now,
     channel: options.channel,
     locks: options.locks,
+    flushDelay: options.flushDelay,
     onListing: listing => {
       if (!started) crawlRef?.prefetch(listing)
     },

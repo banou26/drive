@@ -82,11 +82,14 @@ export const createFakeServer = ({ now = Date.now, state = emptyState(), persist
       return new Date(state.lastStamp).toISOString()
     },
     nextSeq: () => ++state.seq,
-    usedBytes: (name: string): number =>
-      [...account(name).files.values()].reduce((sum, file) => sum + file.data.length, 0)
-      + ownObjects(name)
-        .filter(object => object.synthetic?.counted !== false)
-        .reduce((sum, object) => sum + sealedSize(object.size), 0),
+    usedBytes: (name: string): number => {
+      let used = 0
+      for (const file of account(name).files.values()) used += file.data.length
+      for (const object of state.objects.values()) {
+        if (object.owner === name && object.synthetic?.counted !== false) used += sealedSize(object.size)
+      }
+      return used
+    },
     /** A ready object of `size` bytes computed on demand, `head` then `offset % 251`, so it costs no memory. Answers its url. */
     seedObject: async (options: { owner: string, size: number, key: string, head: Uint8Array, counted?: boolean }) => {
       const url = `${CDN}${crypto.randomUUID()}`

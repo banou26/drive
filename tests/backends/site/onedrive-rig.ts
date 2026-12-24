@@ -37,6 +37,8 @@ export const onedriveRig = async (options: {
     network: onedrive.handle,
     extension: jar === 'native',
     signedIn: () => fake.cookies('onedrive.live.com').ODSID !== undefined,
+    // Its page waits for tokens and copies by the clock.
+    pace: 50,
   })
   const signIn = async () => {
     await fake.visit(`${LOGIN_LIVE}/signin`, { method: 'POST' })

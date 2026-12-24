@@ -299,7 +299,7 @@ export const createFakePlatform = (server: FakeServer, options: FakeDeviceOption
           if (size > MAX_OBJECT_BYTES) throw fail('too-large', MESSAGES.objectTooLarge)
           const name = storing(account)
           const limits = server.state.limits
-          if (server.ownObjects(name).length >= limits.maxObjects) throw fail('object-cap', MESSAGES.objectCap)
+          if (server.state.objects.size >= limits.maxObjects && server.ownObjects(name).length >= limits.maxObjects) throw fail('object-cap', MESSAGES.objectCap)
           if (server.usedBytes(name) + sealedSize(size) > limits.quotaBytes) throw fail('quota', MESSAGES.objectQuota)
           const hour = server.account(name)
           if (server.time() - hour.hourStart >= 3_600_000) {

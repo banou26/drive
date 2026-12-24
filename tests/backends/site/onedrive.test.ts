@@ -12,6 +12,7 @@ import { createBridge } from '../../../src/backends/site/bridge'
 import { ONEDRIVE } from '../../../src/backends/site/onedrive'
 import { readAll } from '../../../src/crypto/bytes'
 import { LOGIN_LIVE, ONEDRIVE_ORIGIN, TOKEN_KEY } from '../../fake/onedrive-service'
+import { patterned, same } from '../../pattern'
 import { FOLDER, onedriveRig } from './onedrive-rig'
 import { mount, settle, until } from './rig'
 
@@ -19,9 +20,7 @@ const MIB = 1_048_576
 const PING = 2_000
 const IDLE = 5 * 60_000
 
-const patterned = (size: number, seed = 0) => Uint8Array.from({ length: size }, (_, index) => (index * 31 + seed + (index >> 16)) & 255)
 const text = async (stream: ReadableStream<Uint8Array>) => new TextDecoder().decode(await readAll(stream))
-const same = (a: Uint8Array | undefined, b: Uint8Array) => a?.byteLength === b.byteLength && a.every((byte, index) => byte === b[index])
 const hold = () => new Promise<never>(() => {})
 const requested = (rig: OnedriveRig, line: string) => rig.onedrive.state.log.filter(each => each.startsWith(line)).length
 const isChunk = (request: MockRequest) => request.method === 'PUT' && request.url.includes('/uploadSession') && /^bytes \d+-/.test(request.headers['content-range'] ?? '')

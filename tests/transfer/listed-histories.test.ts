@@ -14,7 +14,7 @@ import { FKN_BACKEND, isFile } from '../../src/domain/types'
 import { purgeTrash } from '../../src/transfer/purge'
 import { listedOn } from '../app/listed-rig'
 import { folder } from '../library/helpers'
-import { drawing, turns } from './random'
+import { bySeed, drawing, turns } from './random'
 import { dav, pathsOf, storageWorld, textAt } from './storage-rig'
 
 const HISTORIES = 30
@@ -258,7 +258,6 @@ const history = async (seed: number): Promise<string[]> => {
 }
 
 test(`nothing a person has on their own storage is lost in ${HISTORIES} random histories of three devices and other apps`, { timeout: 120_000 }, async () => {
-  const problems: string[] = []
-  for (let seed = 1; seed <= HISTORIES; seed++) problems.push(...await history(seed))
-  expect(problems).toEqual([])
+  const problems = await bySeed(HISTORIES, history)
+  expect(problems.flat()).toEqual([])
 })

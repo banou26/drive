@@ -9,16 +9,13 @@ import { afterEach, describe, expect, test, vi } from 'vite-plus/test'
 
 import { createBridge, UPLOAD_CHUNK } from '../../../src/backends/site/bridge'
 import { concat, readAll } from '../../../src/crypto/bytes'
+import { firstDifference, patterned } from '../../pattern'
 import { MEMORY_PROVIDER } from './memory-provider'
 import { bridgeRig, settle, until } from './rig'
 
 const MIB = 1_048_576
 const PING = 2_000
 const DEADLINE = 60_000
-
-const byteAt = (offset: number) => (offset * 31 + Math.floor(offset / 65_536)) & 255
-const patterned = (size: number) => Uint8Array.from({ length: size }, (_, index) => byteAt(index))
-const firstDifference = (bytes: Uint8Array, start = 0) => bytes.findIndex((byte, index) => byte !== byteAt(start + index))
 
 afterEach(() => {
   vi.restoreAllMocks()

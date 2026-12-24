@@ -15,7 +15,7 @@ import { shareFile, stopSharing } from '../../src/transfer/reshare'
 import { createUploads } from '../../src/transfer/uploads'
 import { fakeMedia } from '../media/fake'
 import { nobody, picked } from './helpers'
-import { drawing, turns } from './random'
+import { bySeed, drawing, turns } from './random'
 import { dav, storageWorld, textAt } from './storage-rig'
 
 const HISTORIES = 30
@@ -152,7 +152,6 @@ const history = async (seed: number): Promise<string[]> => {
 }
 
 test(`no file is lost in ${HISTORIES} random histories of three devices`, { timeout: 120_000 }, async () => {
-  const problems: string[] = []
-  for (let seed = 1; seed <= HISTORIES; seed++) problems.push(...await history(seed))
-  expect(problems).toEqual([])
+  const problems = await bySeed(HISTORIES, history)
+  expect(problems.flat()).toEqual([])
 })

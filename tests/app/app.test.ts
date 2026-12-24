@@ -4,7 +4,7 @@ import type { Session } from '../../src/app/session'
 import type { Draft } from '../../src/domain/ops'
 import type { Platform } from '../../src/platform/port'
 
-import { describe, expect, test, vi } from 'vite-plus/test'
+import { afterEach, describe, expect, test, vi } from 'vite-plus/test'
 
 import { createApp } from '../../src/app/app'
 import { fknCopy, linkedOf } from '../../src/domain/share-manifest'
@@ -72,6 +72,7 @@ const setup = (account: string | null = 'alice', server = createFakeServer()) =>
       }
     },
     collectDelay: 0,
+    flushDelay: 0,
     save: async () => {},
     media: fakeMedia(),
   })
@@ -83,6 +84,13 @@ const setup = (account: string | null = 'alice', server = createFakeServer()) =>
   }
   return { server, device, app, counts, collected, ready }
 }
+
+/** Lets the two seconds go by after which a device removes what is gone. */
+const skipAhead = () => vi.advanceTimersByTimeAsync(2_000)
+
+afterEach(() => {
+  vi.useRealTimers()
+})
 
 describe('the app', () => {
   test('starts signed out without an account and signs in', async () => {
@@ -147,6 +155,7 @@ describe('the app', () => {
   })
 
   test('what was restored on another device is not deleted for good, and the room is asked for once a deleted file is gone', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'], shouldAdvanceTime: true })
     const { app, server, counts, ready } = setup()
     const session = await ready()
     const { replica: { backendId, ...replica } } = await session.backends().get(FKN_BACKEND)!.put(new Blob(['one']))
@@ -164,7 +173,8 @@ describe('the app', () => {
     await session.purge(['restored', 'f1'])
     expect([...session.library.view().nodes.keys()]).toEqual(['restored'])
     expect(counts.quota).toBe(1)
-    await vi.waitFor(() => expect([counts.quota, server.objectUrls('alice')]).toEqual([2, []]), 4_000)
+    await skipAhead()
+    await vi.waitFor(() => expect([counts.quota, server.objectUrls('alice')]).toEqual([2, []]))
     app.close()
   })
 
@@ -211,6 +221,7 @@ describe('the app', () => {
   })
 
   test('so does one on a full account, once the copies of other deleted files have made room', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'], shouldAdvanceTime: true })
     const { app, server, session, old } = await twins('one '.repeat(10_000))
     const { replica: { backendId, ...replica } } = await session.backends().get(FKN_BACKEND)!.put(new Blob([new Uint8Array(50_000)]))
     await session.library.commit([...file('big'), { e: 'content', id: 'c-big', g: 'replica', k: backendId, v: replica }])
@@ -218,10 +229,11 @@ describe('the app', () => {
     await server.setQuotaLimit(server.usedBytes('alice') + 20_000)
     await session.actions.trash(['a', 'big'])
     await session.emptyTrash()
+    await skipAhead()
     await vi.waitFor(() => {
       expect(locatorIn(session)).not.toBe(old)
       expect(server.objectUrls('alice')).toEqual([locatorIn(session)])
-    }, 4_000)
+    })
     app.close()
   })
 
@@ -370,6 +382,7 @@ describe('the app', () => {
       presence: { hold: () => {}, alive: async () => false },
       jobs: () => createMemoryJobStore(),
       collectDelay: 0,
+      flushDelay: 0,
       save: async () => {},
       media: fakeMedia(),
     })
@@ -419,6 +432,7 @@ describe('the app', () => {
       presence: { hold: () => {}, alive: async () => false },
       jobs: () => createMemoryJobStore(),
       collectDelay: 0,
+      flushDelay: 0,
       save: async () => {},
       media: fakeMedia(),
     })
@@ -482,6 +496,7 @@ describe('the app', () => {
       presence: { hold: () => {}, alive: async () => false },
       jobs: () => createMemoryJobStore(),
       collectDelay: 0,
+      flushDelay: 0,
       save: async () => {},
       media: fakeMedia(),
     })
@@ -508,6 +523,7 @@ describe('the app', () => {
       presence: { hold: () => {}, alive: async () => false },
       jobs: () => createMemoryJobStore(),
       collectDelay: 0,
+      flushDelay: 0,
       save: async () => {},
       media: fakeMedia(),
     })
@@ -554,6 +570,7 @@ describe('the app', () => {
       presence: { hold: () => {}, alive: async () => false },
       jobs: () => createMemoryJobStore(),
       collectDelay: 0,
+      flushDelay: 0,
       save: async () => {},
       media: fakeMedia(),
     })

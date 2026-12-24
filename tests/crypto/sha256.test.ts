@@ -4,8 +4,8 @@ import { createHash } from 'node:crypto'
 import { describe, expect, test } from 'vite-plus/test'
 
 import { createSha256, hashFile } from '../../src/crypto/sha256'
+import { patterned } from '../pattern'
 
-const patterned = (length: number) => Uint8Array.from({ length }, (_, index) => (index * 31 + (index >> 8)) & 0xff)
 const reference = (bytes: Uint8Array) => createHash('sha256').update(bytes).digest('hex')
 
 describe('createSha256', () => {

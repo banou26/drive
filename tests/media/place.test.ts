@@ -81,7 +81,7 @@ const apply = async (bytes: Uint8Array<ArrayBuffer>, patches: readonly Patch[], 
 const cleaned = async (bytes: Uint8Array<ArrayBuffer>) => {
   const patches = await placePatches(readAt(bytes), bytes.length)
   expect(patches?.length).toBeGreaterThan(0)
-  const clean = await apply(bytes, patches!)
+  const clean = await apply(bytes, patches!, bytes.length > 100_000 ? 4_099 : 7)
   expect(clean.length).toBe(bytes.length)
   return clean
 }

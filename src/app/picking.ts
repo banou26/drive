@@ -30,9 +30,11 @@ export const createPicking = (options: {
   account: AccountInfo
   channel?: (libraryId: string) => Channel
   locks?: Locks
+  /** Milliseconds an edit waits to be stored together with others. */
+  flushDelay?: number
 }): Picking => {
-  const { platform, account } = options
-  const library = createLibrary({ files: platform.files, channel: options.channel, locks: options.locks })
+  const { platform, account, ...libraryOptions } = options
+  const library = createLibrary({ files: platform.files, ...libraryOptions })
   const backends = new Map([[FKN_BACKEND, createFknBackend(platform.objects)]])
   const parts = { library, backends: () => backends, now: Date.now }
   return {

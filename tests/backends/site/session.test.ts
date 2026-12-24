@@ -7,13 +7,12 @@ import { describe, expect, test } from 'vite-plus/test'
 
 import { createSeen } from '../../../src/backends/site/session'
 import { readAll } from '../../../src/crypto/bytes'
+import { patterned } from '../../pattern'
 import { settle, siteRig, until } from './rig'
 
 const MIB = 1_048_576
 const IDLE = 5 * 60_000
 const DEADLINE = 60_000
-
-const bytes = (size: number) => Uint8Array.from({ length: size }, (_, index) => (index * 13) & 255)
 
 /** Holds every PUT of a chunk until `release` is called. */
 const holdWrites = (rig: ReturnType<typeof siteRig>) => {
@@ -79,7 +78,7 @@ describe('the idle timer', () => {
     const rig = siteRig()
     await rig.store.put('a.txt', new Blob(['a']))
     const hold = holdWrites(rig)
-    const writing = rig.store.put('b.bin', new Blob([bytes(MIB)]))
+    const writing = rig.store.put('b.bin', new Blob([patterned(MIB)]))
     expect(await until(hold.reached)).toBe(true)
     rig.timers.fire(IDLE)
     await until(() => rig.fake.open() === 0, 20)
@@ -92,7 +91,7 @@ describe('the idle timer', () => {
 
   test('a read holds the page until it ends', async () => {
     const rig = siteRig()
-    await rig.store.put('c.bin', new Blob([bytes(3 * MIB)]))
+    await rig.store.put('c.bin', new Blob([patterned(3 * MIB)]))
     const reader = rig.store.read('c.bin', 0, 3 * MIB).getReader()
     await reader.read()
     expect(rig.timers.live().filter(timer => timer.ms === IDLE)).toEqual([])
@@ -108,7 +107,7 @@ describe('signing out', () => {
     rig.service.state.onWrite = count => {
       if (count === 2) rig.fake.signOut()
     }
-    await expect(rig.store.put('big.bin', new Blob([bytes(20 * MIB)]))).rejects.toMatchObject({ code: 'denied' })
+    await expect(rig.store.put('big.bin', new Blob([patterned(20 * MIB)]))).rejects.toMatchObject({ code: 'denied' })
     expect(rig.service.files()).toEqual(['Drive/first.txt'])
     expect(rig.session.status()).toBe('signed-out')
 
@@ -182,7 +181,7 @@ describe('a lost attachment', () => {
 
   test('a read still on the ended page fails without dropping the fresh page attached since', async () => {
     const rig = siteRig()
-    await rig.store.put('c.bin', new Blob([bytes(8 * MIB)]))
+    await rig.store.put('c.bin', new Blob([patterned(8 * MIB)]))
     const reader = rig.store.read('c.bin', 0, 8 * MIB).getReader()
     await reader.read()
     rig.fake.replace()

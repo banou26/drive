@@ -30,7 +30,7 @@ const setup = async () => {
   const w = storageWorld()
   const d: Device = await w.device()
   await tripTree(d)
-  const { library, makeLinks, close } = createPicking({ platform: d.platform, account: { name: 'alice' } as never })
+  const { library, makeLinks, close } = createPicking({ platform: d.platform, account: { name: 'alice' } as never, flushDelay: 0 })
   closers.push(close)
   await library.sync()
   const stop = new AbortController()

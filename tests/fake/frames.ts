@@ -70,7 +70,11 @@ export const createFakeFrames = (options: {
   extension?: boolean
   /** What a sign-in window's `has` answers; the jar's flag by default. */
   signedIn?: () => boolean
+  /** How many times as fast as here time goes by in the documents. */
+  pace?: number
 }) => {
+  const { pace = 1 } = options
+  const began = Date.now()
   const jar = { signedIn: true }
   const cookies: Cookie[] = []
   const storages = new Map<string, Map<string, string>>()
@@ -241,8 +245,11 @@ export const createFakeFrames = (options: {
       URLSearchParams,
       Headers,
       Response,
-      setTimeout,
+      setTimeout: (run: () => void, ms: number) => setTimeout(run, ms / pace),
       clearTimeout,
+      Date: class extends Date {
+        static override now = () => began + (Date.now() - began) * pace
+      },
       location: { href: url.href, origin: url.origin, host: url.host, hostname: url.hostname },
       document: {
         get cookie() {

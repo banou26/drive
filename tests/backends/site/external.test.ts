@@ -17,6 +17,7 @@ import { createFakeFrames } from '../../fake/frames'
 import { world } from '../../library/helpers'
 import { MEMORY_PROVIDER } from './memory-provider'
 import { createMemoryService, SERVICE_ORIGIN } from '../../fake/memory-service'
+import { patterned } from '../../pattern'
 import { mount, mounted } from './rig'
 
 const relay = { fetch: () => Promise.reject(new Error('unused')) }
@@ -50,9 +51,6 @@ const setup = (signedInBefore = true) => {
   })
   return { service, fake, sites, registry }
 }
-
-const byteAt = (offset: number) => (offset * 7) & 255
-const patterned = (size: number) => Uint8Array.from({ length: size }, (_, index) => byteAt(index))
 
 describe('a site backend from the registry', () => {
   test('encrypted, the service holds only objects/<storage id>-<hex> names, and a ranged read fetches only what it covers', async () => {

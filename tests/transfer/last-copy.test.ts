@@ -13,7 +13,7 @@ import { leaveCopy } from '../../src/transfer/policy'
 import { purge } from '../../src/transfer/purge'
 import { isKept } from '../../src/transfer/save'
 import { shareFile, stopSharing } from '../../src/transfer/reshare'
-import { drawing, turns } from './random'
+import { bySeed, drawing, turns } from './random'
 import { cutIn, dav, pathsOf, replicaOn, storageWorld } from './storage-rig'
 
 /** What a device stores that takes a copy off, as far as it knows of others that do the same. */
@@ -106,7 +106,7 @@ const RUNS = 100
 
 test(`no file is lost in ${RUNS} random orders of what takes copies off`, { timeout: 60_000 }, async () => {
   const lost: number[] = []
-  for (let seed = 1; seed <= RUNS; seed++) {
+  await bySeed(RUNS, async seed => {
     const { next, pick, slow } = drawing(seed)
     const w = storageWorld()
     const sit = () => w.device({ files: files => ({ ...files, list: slow(files.list), read: slow(files.read), write: slow(files.write) }) })
@@ -134,7 +134,7 @@ test(`no file is lost in ${RUNS} random orders of what takes copies off`, { time
       await device.pass()
     }
     if (await (await w.device()).read('a.txt').catch(() => null) !== 'one') lost.push(seed)
-  }
+  })
   expect(lost).toEqual([])
 })
 

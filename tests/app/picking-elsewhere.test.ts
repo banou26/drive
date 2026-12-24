@@ -39,7 +39,7 @@ const setup = async (before: (parts: Device['parts'] & { now: () => number }) =>
   await d.library.commit([{ e: 'file', id: 'p', g: 'parent', v: 'top' }])
   const parts = { ...d.parts, now: w.server.time }
   await before(parts)
-  const { library, makeLinks, close } = createPicking({ platform: d.platform, account: { name: 'alice' } as never })
+  const { library, makeLinks, close } = createPicking({ platform: d.platform, account: { name: 'alice' } as never, flushDelay: 0 })
   closers.push(close)
   await library.sync()
   const press = (item: Item) => makeLinks([item], { places: false, signal: new AbortController().signal, onProgress: () => {} })

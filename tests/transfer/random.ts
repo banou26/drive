@@ -2,6 +2,16 @@ export const turns = async (count: number) => {
   for (let turn = 0; turn < count; turn++) await new Promise(resolve => setImmediate(resolve))
 }
 
+/** Runs `run` for each of `count` seeds from `first` on, 25 side by side, since each mostly waits for its turns. */
+export const bySeed = async <T>(count: number, run: (seed: number) => Promise<T>, first = 1): Promise<T[]> => {
+  const answers: T[] = []
+  while (answers.length < count) {
+    const from = first + answers.length
+    answers.push(...await Promise.all(Array.from({ length: Math.min(25, count - answers.length) }, (_, index) => run(from + index))))
+  }
+  return answers
+}
+
 /** Numbers from 0 to 1 that only depend on `seed` (mulberry32), and what is drawn with them. */
 export const drawing = (seed: number) => {
   let state = seed

@@ -2,14 +2,12 @@
 // lost page made after all, and never send a whole file again when only the answer to its commit was lost.
 import { expect, test } from 'vite-plus/test'
 
+import { firstDifference, patterned } from '../../pattern'
 import { bridgeRig, settle, until } from './rig'
 
 const MIB = 1_048_576
 const PING = 2_000
 
-const byteAt = (offset: number) => (offset * 17 + Math.floor(offset / 4_096)) & 255
-const patterned = (size: number) => Uint8Array.from({ length: size }, (_, index) => byteAt(index))
-const firstDifference = (bytes: Uint8Array) => bytes.findIndex((byte, index) => byte !== byteAt(index))
 const asStream = (size: number) => ({ size, stream: new Blob([patterned(size)]).stream() })
 
 test('a write the lost page made lands after the resume asked, and the resend it refuses asks the offset once more', async () => {

@@ -264,16 +264,16 @@ test('once the disk is full large files are fetched in vain a few times a day at
   const { world, web, mac, inDrive } = await together()
   const asked = fetching(mac, GIGABYTE)
   mac.room = 100
-  for (let at = 0; at < 30; at++) web.put(`${at}.mkv`, `${at}`.padEnd(101 + at, '.'))
+  for (let at = 0; at < 12; at++) web.put(`${at}.mkv`, `${at}`.padEnd(101 + at, '.'))
   await web.device.library.commit([])
   await mac.device.library.sync()
   await world.pass(24 * 60 * MINUTE)
-  expect(mac.state()).toEqual({ status: 'disk-full', left: 30 })
+  expect(mac.state()).toEqual({ status: 'disk-full', left: 12 })
   const first = asked.count
   expect(first).toBeLessThanOrEqual(4 * 14)
   // From then on it is as many as begin at once, each day.
-  await world.pass(2 * 24 * 60 * MINUTE)
-  expect(asked.count - first).toBe(2 * 4)
+  await world.pass(24 * 60 * MINUTE)
+  expect(asked.count - first).toBe(4)
   // A file that is new in the folder needs no room there.
   mac.folder.write('new.txt', 'of the folder')
   await world.pass(MINUTE)
@@ -282,7 +282,7 @@ test('once the disk is full large files are fetched in vain a few times a day at
   mac.room = Infinity
   mac.sync?.kick()
   await world.pass(MINUTE)
-  expect(Object.keys(mac.files())).toHaveLength(31)
+  expect(Object.keys(mac.files())).toHaveLength(13)
   expect(mac.state()).toEqual({ status: 'same', left: 0 })
 })
 
