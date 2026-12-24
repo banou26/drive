@@ -639,7 +639,7 @@ test('a file that is deleted for good right after its copy was made in a folder 
   const gone = Promise.withResolvers<void>()
   const d = await w.device({ recheck: () => gone.promise })
   const folder = await d.storage.add(FOLDER)
-  const ids = ['f1', 'f2', 'f3', 'f4']
+  const ids = ['f1', 'f2', 'f3', 'f4', 'f5', 'f6']
   for (const id of ids) await d.addFile(id, `${id}.txt`, `text of ${id}`, [FKN_BACKEND])
   let puts = 0
   let deleted = ''
@@ -654,7 +654,7 @@ test('a file that is deleted for good right after its copy was made in a folder 
     if (deleted && !d.library.view().contents.has(`c-${deleted}`)) gone.resolve()
   })
   await d.pass()
-  expect([pathsOf(w.storeOf(folder)).length, (await w.look()).view().contents.size]).toEqual([3, 3])
+  expect([pathsOf(w.storeOf(folder)).length, (await w.look()).view().contents.size]).toEqual([5, 5])
 })
 
 test('a copy that comes back to a storage while the content is still on another one is removed there again', async () => {

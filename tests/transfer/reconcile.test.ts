@@ -46,7 +46,7 @@ describe('copies to the targets', () => {
     const w = storageWorld()
     const [d, away] = [await w.device(), await w.device()]
     const mirror = await d.storage.add(dav('Mirror', true, true))
-    for (const id of ['f1', 'f2', 'f3']) await d.addFile(id, `${id}.txt`, id, [FKN_BACKEND])
+    for (const id of ['f1', 'f2', 'f3', 'f4', 'f5', 'f6']) await d.addFile(id, `${id}.txt`, id, [FKN_BACKEND])
     let others: Promise<void> | null = null
     let puts = 0
     d.wraps.set(mirror, backend => ({ ...backend, put: async (...args) => {
@@ -55,8 +55,8 @@ describe('copies to the targets', () => {
       return backend.put(...args)
     } }))
     await d.pass()
-    expect(puts).toBe(2)
-    expect(pathsOf(w.storeOf(mirror))).toHaveLength(3)
+    expect(puts).toBe(4)
+    expect(pathsOf(w.storeOf(mirror))).toHaveLength(6)
   })
 
   // A folder on this device is another one on each computer, and a person can change a file on a server by hand.

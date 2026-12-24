@@ -524,7 +524,7 @@ describe('the copies of a file deleted for good', () => {
     const w = storageWorld()
     const d = await w.device()
     const box = await d.storage.add(dav('Box', false))
-    for (const id of ['f1', 'f2', 'f3', 'f4', 'f5', 'f6']) await d.addFile(id, `${id}.txt`, id, [FKN_BACKEND])
+    for (let index = 0; index < 12; index++) await d.addFile(`f${index}`, `${index}.txt`, `text ${index}`, [FKN_BACKEND])
     await d.addFile('gone', 'gone.txt', 'gone', [box])
     const mirror = await d.storage.add(dav('Mirror', true, true))
     let copies = 0
@@ -546,8 +546,8 @@ describe('the copies of a file deleted for good', () => {
     }))
     await d.pass()
     expect(pathsOf(w.storeOf(box))).toEqual([])
-    expect(copies).toBeGreaterThanOrEqual(6)
-    expect(before).toBeLessThan(6)
+    expect(copies).toBeGreaterThanOrEqual(12)
+    expect(before).toBeLessThan(12)
   })
 
   test('a storage that is removed from Drive keeps its files, and Drive keeps nothing about them', async () => {

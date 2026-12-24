@@ -47,6 +47,7 @@ const KICK_MS = 2_000
 const BACKOFF_MS = 5 * 60_000
 const MAX_BACKOFF_MS = 60 * 60_000
 const SKIP_MS = 60_000
+const COPIERS = 4
 const REMOVERS = 5
 const REMOVALS = 200
 const LOOK_MS = 1_000
@@ -179,7 +180,6 @@ export const createReconciler = (options: {
   schedule?: Schedule
   /** Waits for what another device has under way, by a timer by default. */
   wait?: (ms: number) => Promise<unknown>
-  parallel?: number
   health?: Health
   refreshQuota?: () => void
 }): Reconciler => {
@@ -391,7 +391,7 @@ export const createReconciler = (options: {
         const beside: Promise<unknown>[] = []
         const remove = () => void beside.push(...removals().map(attempt))
         remove()
-        await pool(copies(), options.parallel ?? 2, async task => {
+        await pool(copies(), COPIERS, async task => {
           const made = await attempt(task)
           if (made) beside.push(recheck(task, made).catch(() => {}))
           remove()
