@@ -151,7 +151,7 @@ const history = async (seed: number): Promise<string[]> => {
   return problems
 }
 
-test(`no file is lost in ${HISTORIES} random histories of three devices`, { timeout: 120_000 }, async () => {
+test(`no file is lost in ${HISTORIES} random histories of three devices`, async () => {
   const problems = await bySeed(HISTORIES, history)
   expect(problems.flat()).toEqual([])
 })

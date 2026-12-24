@@ -8,6 +8,7 @@ import { mergeFolder } from '../../src/domain/folder-merge'
 import { dirOf, dirsOf, nameOf } from '../../src/domain/folder-names'
 import { isFile } from '../../src/domain/types'
 import { newFile, newFolder } from '../../src/transfer/plan'
+import { timed } from '../timed'
 import { createWorld } from './folder-rig'
 
 type Computer = ReturnType<ReturnType<typeof createWorld>['computer']>
@@ -292,7 +293,7 @@ describe('folders', () => {
     ['files of one size, each with another name', 4000, (at: number) => [`reel/${at}.raw`, `reel/trip ${at}.raw`, `picture ${String(at).padStart(5, '0')}`]],
     ['files with nothing in them, in a renamed folder', 4000, (at: number) => [`code/${at % 50}/${at}/init.py`, `src/${at % 50}/${at}/init.py`, '']],
     ['folders, each with another name', 8000, (at: number) => [`music/${at}/song.mp3`, `music/album ${at}/song.mp3`, `song ${'x'.repeat(at)}`]],
-  ] satisfies [string, number, (at: number) => [string, string, string]][])('thousands of %s are found again at once, before they are hashed and after', ([, count, make]) => {
+  ] satisfies [string, number, (at: number) => [string, string, string]][])('thousands of %s are found again at once, before they are hashed and after', async ([, count, make]) => {
     const me = createWorld().member('mac00000')
     const [folders, rows, files] = [new Map<string, string>(), new Map<string, Row>(), new Map<string, Seen & { bytes: string }>()]
     const drafts: Draft[] = []
@@ -312,18 +313,16 @@ describe('folders', () => {
     }
     me.commit(drafts)
     for (const isHashed of [false, true]) {
-      const from = performance.now()
-      const { steps, toHash } = mergeFolder(me.view(), { files, dirs: new Set([...files.keys()].flatMap(dirsOf)), closed: new Set() }, { rows, dirs: folders }, {
+      const { answer: { steps, toHash }, ms } = await timed(() => mergeFolder(me.view(), { files, dirs: new Set([...files.keys()].flatMap(dirsOf)), closed: new Set() }, { rows, dirs: folders }, {
         hashOf: path => (isHashed ? `sha of ${files.get(path)?.bytes}` : undefined),
         isMoving: () => false,
         isDeleted: () => false,
         day: '2026-12-24',
-      })
-      const took = performance.now() - from
+      }))
       expect(isHashed ? new Set(kinds(steps)).size : toHash.length).toBe(isHashed ? 1 : count)
       expect(kinds(steps).every(kind => kind.startsWith('rename'))).toBe(true)
       // It takes a tenth of a second. With each compared with all others it takes ten, and the page stands still meanwhile.
-      expect(took).toBeLessThan(2_500)
+      expect(ms).toBeLessThan(2_500)
     }
   })
 

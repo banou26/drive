@@ -12,6 +12,7 @@ import { readExif, readTiff } from '../../src/media/exif'
 import { readHeifExif, readHeifSize } from '../../src/media/heif'
 import { readMovie } from '../../src/media/mp4'
 import { patching, placePatches } from '../../src/media/place'
+import { timed } from '../timed'
 import { asciiTag, be32, be64, box, rationalTag, shortTag, tiff } from './bytes'
 
 const ascii = (text: string) => Array.from(text, char => char.charCodeAt(0))
@@ -692,9 +693,9 @@ group('what Google Takeout writes beside a photo', () => {
     ['the start of a text, with a line broken in it', `${'\\"'.repeat(80_000)}\\\n`],
   ])('that is nothing but %s again and again is done at once', async ([, text]) => {
     const file = new TextEncoder().encode(`{"photoTakenTime":{${text}`)
-    const start = performance.now()
-    expect(await placePatches(readAt(file), file.length)).toEqual([])
-    expect(performance.now() - start).toBeLessThan(2_000)
+    const { answer, ms } = await timed(() => placePatches(readAt(file), file.length))
+    expect(answer).toEqual([])
+    expect(ms).toBeLessThan(2_000)
   })
 
   test.for([
@@ -752,9 +753,8 @@ group('any file', () => {
     ['elements that never end', '<a:gps '.repeat(8_000)],
   ])('XMP with %s takes no time', async ([, text]) => {
     const file = jpeg(xmpSegment(text!.slice(0, 65_000)))
-    const start = performance.now()
-    await placePatches(readAt(file), file.length)
-    expect(performance.now() - start).toBeLessThan(1_000)
+    const { ms } = await timed(() => placePatches(readAt(file), file.length))
+    expect(ms).toBeLessThan(1_000)
   })
 
   test.for([
@@ -765,9 +765,8 @@ group('any file', () => {
     ['a PNG whose pixels read like its texts', () => new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, ...be32(800_000), ...ascii('IDAT'), ...ascii('\x00\x03\x00\x00tEXt'.repeat(100_000)), ...zeros(200_000)])],
   ] as const)('%s takes no time and no failure', async ([, make]) => {
     const file = make()
-    const start = performance.now()
-    await placePatches(readAt(file), file.length)
-    expect(performance.now() - start).toBeLessThan(3_000)
+    const { ms } = await timed(() => placePatches(readAt(file), file.length))
+    expect(ms).toBeLessThan(3_000)
   })
 
   test('that a storage answers less of than there is cannot be told', async () => {
@@ -787,9 +786,9 @@ group('any file', () => {
       file = [...jpeg(exifSegment([...directory(500, 0x2e, start, file.length), ...file]))]
     }
     const bytes = new Uint8Array(file)
-    const start = performance.now()
-    expect(await placePatches(readAt(bytes), bytes.length)).toBe(null)
-    expect(performance.now() - start).toBeLessThan(4_000)
+    const { answer, ms } = await timed(() => placePatches(readAt(bytes), bytes.length))
+    expect(answer).toBe(null)
+    expect(ms).toBeLessThan(4_000)
   })
 
   test('with more XMP than is looked at cannot be told, rather than keep a place behind that', async () => {

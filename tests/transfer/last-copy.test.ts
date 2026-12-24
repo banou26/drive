@@ -104,7 +104,7 @@ describe('a file whose last two copies are taken off at once', () => {
 
 const RUNS = 100
 
-test(`no file is lost in ${RUNS} random orders of what takes copies off`, { timeout: 60_000 }, async () => {
+test(`no file is lost in ${RUNS} random orders of what takes copies off`, async () => {
   const lost: number[] = []
   await bySeed(RUNS, async seed => {
     const { next, pick, slow } = drawing(seed)

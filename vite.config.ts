@@ -377,6 +377,8 @@ export default defineConfig(() => {
       preact({ jsxImportSource: '@emotion/react' }),
     ]),
     test: {
+      pool: 'threads',
+      testTimeout: 60_000,
       projects: [
         {
           extends: true,
@@ -393,7 +395,6 @@ export default defineConfig(() => {
             name: 'integration',
             environment: 'node',
             include: ['tests/**/*.integration.test.ts'],
-            testTimeout: 60_000,
           },
         },
       ],

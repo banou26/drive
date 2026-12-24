@@ -5,6 +5,7 @@ import type { Group, Row, TileRow } from '../../../src/ui/photos/layout'
 import { describe, expect, test } from 'vite-plus/test'
 
 import { aspectOf, GAP, HEADER, itemAbove, layout, monthAt, rowOfItem, rowsIn, stops, targetHeight } from '../../../src/ui/photos/layout'
+import { timed } from '../../timed'
 
 const random = (seed: number) => () => {
   seed = (seed * 1_103_515_245 + 12_345) % 2_147_483_648
@@ -125,13 +126,12 @@ describe('layout', () => {
     expect(layout(groupsOf([5]), 0)).toMatchObject({ rows: [], height: 0, count: 5 })
   })
 
-  test('50,000 items lay out quickly, every row below the one before', () => {
+  test('50,000 items lay out quickly, every row below the one before', async () => {
     const groups = groupsOf(Array.from({ length: 1_000 }, (_, index) => 50 + (index % 7)), 3)
     const count = groups.reduce((sum, group) => sum + group.aspects.length, 0)
     expect(count).toBeGreaterThanOrEqual(50_000)
-    const started = performance.now()
-    const { rows } = layout(groups, 1280)
-    expect(performance.now() - started).toBeLessThan(1_000)
+    const { answer: { rows }, ms } = await timed(() => layout(groups, 1280))
+    expect(ms).toBeLessThan(1_000)
     for (let index = 1; index < rows.length; index++) expect((rows[index] as Row).top).toBeGreaterThan((rows[index - 1] as Row).top)
   })
 })

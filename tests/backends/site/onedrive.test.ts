@@ -86,7 +86,7 @@ describe('signing in and token refresh', () => {
     expect(rig.fake.counts.childIframes).toEqual([{ src: `${ONEDRIVE_ORIGIN}/`, removed: true }])
   })
 
-  test('a hidden refresh frame stuck on login.live.com marks the session signed out and rejects denied from the store', { timeout: 15_000 }, async () => {
+  test('a hidden refresh frame stuck on login.live.com marks the session signed out and rejects denied from the store', async () => {
     const rig = await onedriveRig()
     await rig.store.put('a.txt', new Blob(['abc']))
     rig.onedrive.expireTokens()
