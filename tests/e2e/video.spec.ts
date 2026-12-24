@@ -8,11 +8,12 @@ import { CLIP, libavWorkers, PLAYER } from './video-helpers'
 // Uploading a video loads libav to make its pictures, but never the player itself.
 const PLAYER_CHUNK = /^\/assets\/video-(?!frames-)[\w-]+\.js$/
 
+// Through a copy, since a canvas that a worker draws has no context here.
 const canvasPainted = (canvas: Locator) =>
   canvas.evaluate((element: HTMLCanvasElement) => {
-    if (!element.width || !element.height) return false
-    const data = element.getContext('2d')?.getImageData(0, 0, element.width, element.height).data
-    return data ? data.some(value => value !== 0) : false
+    const copy = new OffscreenCanvas(element.width, element.height).getContext('2d')
+    copy?.drawImage(element, 0, 0)
+    return copy?.getImageData(0, 0, element.width, element.height).data.some(value => value !== 0) ?? false
   }).catch(() => false)
 
 const ambientSwitch = async (player: Locator) => {
@@ -66,7 +67,7 @@ const waitPlay = async (scope: Locator | Page) => {
   return video
 }
 
-test('a video plays in the player, fetched only when the video opens, and a direct link autoplays it muted', async ({ page, context }) => {
+test('a video plays with its subtitles in the player, fetched only when it opens, and a direct link autoplays it muted', async ({ page, context }) => {
   const requested: string[] = []
   page.on('request', request => {
     const { pathname } = new URL(request.url())
@@ -78,11 +79,17 @@ test('a video plays in the player, fetched only when the video opens, and a dire
   expect(requested.filter(path => PLAYER_CHUNK.test(path))).toEqual([])
 
   await row(page, 'clip.mkv').dblclick()
-  const video = page.getByRole('dialog', { name: 'clip.mkv' }).locator('[data-player] video')
+  const player = page.getByRole('dialog', { name: 'clip.mkv' }).locator('[data-player]')
+  const video = player.locator('video')
   await expect.poll(() => video.evaluate((element: HTMLVideoElement) => element.currentTime), { timeout: 20_000 }).toBeGreaterThan(0.2)
   expect(await video.evaluate((element: HTMLVideoElement) => element.videoWidth)).toBe(64)
   expect(await video.evaluate((element: HTMLVideoElement) => element.error)).toBeNull()
   expect(requested).toEqual(expect.arrayContaining(['/player/libav-worker.js', expect.stringMatching(PLAYER_CHUNK)]))
+  await video.evaluate((element: HTMLVideoElement) => {
+    element.pause()
+    element.currentTime = 1
+  })
+  await expect.poll(() => canvasPainted(player.locator('.subtitles canvas')), { timeout: 10_000 }).toBe(true)
 
   // Any evaluate grants the page a user activation, so the direct link is opened and watched without one.
   await context.addInitScript(() => document.addEventListener('playing', event => {

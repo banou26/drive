@@ -4,7 +4,8 @@ import { readFileSync } from 'node:fs'
 
 import { expect, within } from './fixture'
 
-// H.264 in Matroska, 64x64, 2 s at 10 fps with no B-frames, which libav remuxes without a timestamp warning.
+// H.264 in Matroska, 64x64, 2 s at 10 fps with no B-frames, which libav remuxes without a timestamp warning. One line of
+// subtitles stands in all of it.
 export const CLIP = readFileSync(new URL('./media/clip.mkv', import.meta.url))
 
 /** The player's chunks, workers, wasm and fonts, and the frame decoder that shares libav with it. */
