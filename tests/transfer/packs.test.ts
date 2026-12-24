@@ -12,6 +12,8 @@ import { dav, pathsOf, storageWorld } from './storage-rig'
 
 type Device = Awaited<ReturnType<ReturnType<typeof storageWorld>['device']>>
 
+const MIB = 1_048_576
+
 const bytes = (...values: number[]) => Uint8Array.from(values)
 
 const setup = async (contents = ['c1', 'c2', 'c3']) => {
@@ -45,12 +47,19 @@ const setup = async (contents = ['c1', 'c2', 'c3']) => {
 }
 
 const counting = (d: Device, id = FKN_BACKEND) => {
-  const counts = { opens: 0, puts: 0, fail: 0 }
+  const counts = { opens: 0, reads: new Array<[start: number, end: number]>(), puts: 0, fail: 0 }
   d.wraps.set(id, (backend: Backend): Backend => ({
     ...backend,
-    open: (...args) => {
+    open: async (...args) => {
       counts.opens++
-      return backend.open(...args)
+      const source = await backend.open(...args)
+      return {
+        ...source,
+        read: (start, end) => {
+          counts.reads.push([start, end])
+          return source.read(start, end)
+        },
+      }
     },
     put: (...args) => {
       counts.puts++
@@ -206,6 +215,22 @@ describe('the pack reader', () => {
     return { ...rig, slices, counts: counting(rig.d) }
   }
 
+  test('a picture loads each MiB it lies in, once, and reads back exactly', async () => {
+    const rig = await setup()
+    const writer = rig.writer()
+    const pictures = [MIB - 1, 3, 2 * MIB].map(length => Uint8Array.from({ length }, (_, index) => index % 251))
+    for (const [index, picture] of pictures.entries()) writer.add(`c${index + 1}`, picture, '#000000')
+    await writer.flush()
+    const counts = counting(rig.d)
+    const reader = createPackReader({ parts: rig.d.parts })
+    const read = async (index: number) => Buffer.compare(await reader.read(rig.thumbsOf(`c${index + 1}`)!.grid), pictures[index]!)
+    expect(await read(1)).toBe(0)
+    expect(counts.reads).toEqual([[0, MIB], [MIB, 2 * MIB]])
+    expect([await read(0), await read(2)]).toEqual([0, 0])
+    expect(counts.reads.slice(2)).toEqual([[2 * MIB, 3 * MIB], [3 * MIB, 3 * MIB + 2]])
+    expect(counts.opens).toBe(1)
+  })
+
   test('a pack loads once for many slices, asked together or one after another', async () => {
     const rig = await setup()
     const writer = rig.writer()
@@ -218,27 +243,30 @@ describe('the pack reader', () => {
     const slices = ['c1', 'c2', 'c3'].map(id => rig.thumbsOf(id)!.grid)
     expect(await Promise.all(slices.map(slice => reader.read(slice)))).toEqual([bytes(1), bytes(2, 2), bytes(3, 3, 3)])
     expect(await reader.read(slices[1]!)).toEqual(bytes(2, 2))
-    expect(counts.opens).toBe(1)
+    expect(counts).toMatchObject({ opens: 1, reads: [[0, 6]] })
   })
 
-  test('it keeps the last max packs', async () => {
+  test('it keeps the last max pieces', async () => {
     const rig = await packed(3)
     const reader = createPackReader({ parts: rig.d.parts, max: 2 })
     for (const slice of rig.slices) await reader.read(slice)
-    expect(rig.counts.opens).toBe(3)
+    expect(rig.counts.reads).toHaveLength(3)
     await reader.read(rig.slices[2]!)
     await reader.read(rig.slices[1]!)
-    expect(rig.counts.opens).toBe(3)
+    expect(rig.counts.reads).toHaveLength(3)
     await reader.read(rig.slices[0]!)
-    expect(rig.counts.opens).toBe(4)
+    expect(rig.counts.reads).toHaveLength(4)
+    await reader.read(rig.slices[1]!)
+    expect(rig.counts.reads).toHaveLength(4)
   })
 
   test('a slice outside its pack rejects', async () => {
     const rig = await packed(1)
     const reader = createPackReader({ parts: rig.d.parts })
     const slice = rig.slices[0]!
-    const outside: PackSlice = { ...slice, offset: slice.offset + 1, length: slice.length }
-    await expect(reader.read(outside)).rejects.toMatchObject({ code: 'invalid' })
+    const outside: PackSlice[] = [{ ...slice, offset: 1 }, { ...slice, offset: 2 * MIB }]
+    for (const each of outside) await expect(reader.read(each)).rejects.toMatchObject({ code: 'invalid' })
+    expect(rig.counts.reads).toEqual([[0, 2]])
     await expect(reader.read({ pack: 'missing', offset: 0, length: 1 })).rejects.toMatchObject({ code: 'not-found' })
     expect(await reader.read(slice)).toEqual(bytes(0, 0))
   })
@@ -253,6 +281,21 @@ describe('the pack reader', () => {
     const reader = createPackReader({ parts: rig.d.parts })
     await expect(reader.read(rig.slices[0]!)).rejects.toMatchObject({ code: 'unavailable' })
     fail = false
+    expect(await reader.read(rig.slices[0]!)).toEqual(bytes(0, 0))
+  })
+
+  test('a pack that fails while it is read is opened again on the next read', async () => {
+    const rig = await packed(1)
+    let opens = 0
+    rig.d.wraps.set(FKN_BACKEND, backend => ({
+      ...backend,
+      open: async (...args) => {
+        const source = await backend.open(...args)
+        return ++opens > 1 ? source : { ...source, read: () => new ReadableStream({ start: controller => controller.error(new Error('gone')) }) }
+      },
+    }))
+    const reader = createPackReader({ parts: rig.d.parts })
+    await expect(reader.read(rig.slices[0]!)).rejects.toThrow('gone')
     expect(await reader.read(rig.slices[0]!)).toEqual(bytes(0, 0))
   })
 })

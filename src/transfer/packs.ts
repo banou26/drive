@@ -1,10 +1,12 @@
 import type { Health } from '../backends/open'
+import type { ByteSource } from '../backends/port'
 import type { Draft } from '../domain/ops'
 import type { Id, PackSlice } from '../domain/types'
 import type { Parts } from './purge'
 import type { Schedule } from './reconcile'
 
 import { openContent } from '../backends/open'
+import { concat, readAll } from '../crypto/bytes'
 import { FKN_BACKEND, PACK_MIME } from '../domain/types'
 import { platformError } from '../platform/port'
 import { placeOfPack, targetsOf } from './policy'
@@ -132,49 +134,68 @@ export const createPackWriter = (options: {
   }
 }
 
-/** Reads slices of packs, loading each pack whole once and keeping the last `max` of them. */
+/** The last `max` things asked for, each loaded once. One that failed is loaded again. */
+const createRecent = <T>(max: number) => {
+  const kept = new Map<string, Promise<T>>()
+  return {
+    get: (key: string, load: () => Promise<T>): Promise<T> => {
+      const loading = kept.get(key) ?? load()
+      kept.delete(key)
+      kept.set(key, loading)
+      loading.catch(() => {
+        if (kept.get(key) === loading) kept.delete(key)
+      })
+      for (const oldest of kept.keys()) {
+        if (kept.size <= max) break
+        kept.delete(oldest)
+      }
+      return loading
+    },
+    forget: (key: string) => void kept.delete(key),
+  }
+}
+
+/** Reads slices of packs, loading each MiB of a pack once, the least that a storage can open, and keeping the last `max` of them. */
 export const createPackReader = (options: { parts: Parts, health?: Health, max?: number }): PackReader => {
   const { parts } = options
-  const max = options.max ?? 12
-  const packs = new Map<Id, Promise<Uint8Array>>()
+  const max = options.max ?? 48
+  const opened = createRecent<ByteSource>(max)
+  const pieces = createRecent<Uint8Array>(max)
 
-  const load = async (id: Id) => {
+  const open = async (id: Id) => {
     const content = parts.library.view().contents.get(id)
     if (!content) throw platformError('not-found', 'This picture is gone.')
-    const source = await openContent(parts.backends(), content, undefined, options.health)
-    return new Uint8Array(await new Response(source.read(0, source.size)).arrayBuffer())
+    return openContent(parts.backends(), content, undefined, options.health)
   }
 
-  const packOf = (id: Id) => {
-    const cached = packs.get(id)
-    if (cached) {
-      packs.delete(id)
-      packs.set(id, cached)
-      return cached
+  const pieceOf = (pack: Id, start: number) => pieces.get(`${pack} ${start}`, async () => {
+    const source = await opened.get(pack, () => open(pack))
+    if (start >= source.size) return new Uint8Array()
+    try {
+      return await readAll(source.read(start, Math.min(source.size, start + MIB)))
+    } catch (error) {
+      // Opened again, it may be read from another copy.
+      opened.forget(pack)
+      throw error
     }
-    const loading = load(id)
-    packs.set(id, loading)
-    loading.catch(() => {
-      if (packs.get(id) === loading) packs.delete(id)
-    })
-    for (const oldest of packs.keys()) {
-      if (packs.size <= max) break
-      packs.delete(oldest)
-    }
-    return loading
-  }
+  })
 
   return {
-    read: async (slice, signal) => {
+    read: async ({ pack, offset, length }, signal) => {
       signal?.throwIfAborted()
-      const loading = packOf(slice.pack)
-      const bytes = await (signal
+      const first = offset - offset % MIB
+      const starts = Array.from({ length: Math.ceil((offset + length - first) / MIB) }, (_, index) => first + index * MIB)
+      const loading = Promise.all(starts.map(async start => {
+        const piece = await pieceOf(pack, start)
+        return piece.subarray(Math.max(0, offset - start), offset + length - start)
+      }))
+      const bytes = concat(await (signal
         ? Promise.race([loading, new Promise<never>((_, reject) => {
           signal.addEventListener('abort', () => reject(signal.reason), { once: true })
         })])
-        : loading)
-      if (slice.offset + slice.length > bytes.length) throw platformError('invalid', 'This picture lies outside its pack.')
-      return bytes.slice(slice.offset, slice.offset + slice.length)
+        : loading))
+      if (bytes.length !== length) throw platformError('invalid', 'This picture lies outside its pack.')
+      return bytes
     },
   }
 }
