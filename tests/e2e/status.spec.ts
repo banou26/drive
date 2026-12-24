@@ -60,7 +60,7 @@ test('the privacy page opens signed out', async ({ page }) => {
   await page.getByRole('link', { name: 'Privacy' }).click()
   await expect(page.getByRole('heading', { name: 'Privacy', level: 1 })).toBeVisible()
   await expect(page).toHaveTitle('Privacy - Drive')
-  await expect(page.getByRole('link', { name: 'admin@fkn.app' })).toHaveAttribute('href', 'mailto:admin@fkn.app')
+  await expect(page.getByRole('link', { name: 'admin@horionsoftware.com' })).toHaveAttribute('href', 'mailto:admin@horionsoftware.com')
 })
 
 test('?site=photos names the product Photos and keeps it across a reload of /', async ({ page }) => {

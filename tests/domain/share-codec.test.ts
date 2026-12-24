@@ -76,7 +76,7 @@ describe('share-codec', () => {
 
   test('the report mail carries the object address only, never the key', () => {
     const mailto = reportMailto(LOCATOR)
-    expect(mailto.startsWith('mailto:admin@fkn.app?')).toBe(true)
+    expect(mailto.startsWith('mailto:admin@horionsoftware.com?')).toBe(true)
     expect(mailto).toContain(encodeURIComponent(LOCATOR))
     expect(mailto).not.toContain(KEY)
   })

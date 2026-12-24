@@ -179,7 +179,7 @@ const PrivacyPage = () => {
         </p>
         <h2>Contact</h2>
         <p>
-          <a href="mailto:admin@fkn.app">admin@fkn.app</a>
+          <a href="mailto:admin@horionsoftware.com">admin@horionsoftware.com</a>
         </p>
       </main>
     </div>
