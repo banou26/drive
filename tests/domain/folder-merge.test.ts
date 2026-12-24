@@ -434,6 +434,22 @@ describe('folders', () => {
   })
 })
 
+test.for([
+  ['a folder', web => void web.put('Trip/old/c.txt', 'c'), { 'Trip/a.txt': 'a', 'Trip/old/b.txt': 'b', 'Trip/old/c.txt': 'c' }],
+  ['a new file', web => void web.put('Trip/old', 'c'), { 'Trip/a.txt': 'a', 'Trip/old/b.txt': 'b', 'Trip/old (2)': 'c' }],
+  ['a file that moves', web => web.rename('Trip/a.txt', 'old'), { 'Trip/old/b.txt': 'b', 'Trip/old (2)': 'a' }],
+] satisfies [string, (web: ReturnType<typeof start>['web']) => void, Record<string, string>][])('two folders of Drive can be one on the disk, and what both have at one place takes turns there: a folder and %s', ([, change, files]) => {
+  const { world, web, mac, after } = start({ 'Trip/a.txt': 'a' })
+  const phone = world.web('phone000')
+  phone.put('trip/old/b.txt', 'b')
+  change(web)
+  // As after a person has renamed the folder away and made one of its name in other letters.
+  mac.agreed.dirs.set('trip', phone.idAt('trip'))
+  mac.plan()
+  expect(mac.plan().steps.filter(step => step.do === 'mkdir' || step.do === 'write' || step.do === 'move').flatMap(step => ('to' in step ? step.to : step.path).toLowerCase()).filter(path => path === 'trip/old')).toHaveLength(1)
+  expect(after().disk).toEqual(files)
+})
+
 describe('names', () => {
   test('files of one name have a number on the disk, and keep it', () => {
     const world = createWorld()

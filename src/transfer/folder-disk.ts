@@ -236,7 +236,9 @@ export const createFolderDisk = (root: FileSystemDirectoryHandle, id = '', now: 
       if (!file) return null
       if (!isAskedAbout(to)) return await moveTo(await handleAt(path), to, null, signal) ? seen : null
       const written = await writeAt(to, null, file.stream(), signal)
-      if (written) await remove(path, seen)
+      // A person who has removed the new one by now keeps the old one, which may be nowhere else.
+      if (!written || !await isAsSeen(to, written)) return null
+      await remove(path, seen)
       return written
     },
     remove,

@@ -89,9 +89,12 @@ export const mergeFolder = (view: LibraryView, now: FolderNow, agreed: Agreed, {
   }
   // One that is gone keeps its place until it is clear what became of it.
   const taken = new Set([...onDisk.keys(), ...[...rows.keys()].map(spelling)])
-  /** Whether nothing is at `path`, and no file where a folder has to be for it. */
-  const isFree = (path: string) =>
-    !taken.has(spelling(path)) && !isClosed(path) && dirsOf(path).every(dir => !files.has(onDisk.get(spelling(dir)) ?? ''))
+  /** Takes `path` for one step, unless something is there, or a file where a folder has to be for it. Two folders of Drive can be one on the disk. */
+  const claims = (path: string) => {
+    const isFree = !taken.has(spelling(path)) && !isClosed(path) && dirsOf(path).every(dir => !files.has(onDisk.get(spelling(dir)) ?? ''))
+    if (isFree) taken.add(spelling(path))
+    return isFree
+  }
   let wanted: Set<string> | null = null
   /** Whether a name in `dir` is no new one: something has it there, or a file of Drive is about to. */
   const isTakenIn = (dir: string) => (name: string) => {
@@ -232,7 +235,7 @@ export const mergeFolder = (view: LibraryView, now: FolderNow, agreed: Agreed, {
       } else if (there !== undefined && copy && isContent(there, copy, row.content)) {
         steps.push({ do: 'drop', row })
         copies.add(there)
-      } else if (to !== path && isFree(to)) {
+      } else if (to !== path && claims(to)) {
         steps.push({ do: 'move', row, to })
       } else if (to !== path) {
         waiting.push({ row, to })
@@ -293,9 +296,9 @@ export const mergeFolder = (view: LibraryView, now: FolderNow, agreed: Agreed, {
       const isPlain = twin && !twin.starred && twin.sharedAt === null
       if (isPlain && each.id < row.node && !left.has(row.path)) steps.push({ do: 'join', row: { ...row, node: each.id, content: fileOf(each.id)?.contentId ?? '' }, leaves: row.node })
       left.add(row.path)
-    } else if (isFree(each.path) && !isSettled(each.path)) {
+    } else {
       const content = fileOf(each.id)?.contentId ?? ''
-      if (view.contents.has(content)) steps.push({ do: 'write', path: each.path, node: each.id, content, seen: null })
+      if (view.contents.has(content) && !isSettled(each.path) && claims(each.path)) steps.push({ do: 'write', path: each.path, node: each.id, content, seen: null })
     }
   }
 
@@ -306,7 +309,7 @@ export const mergeFolder = (view: LibraryView, now: FolderNow, agreed: Agreed, {
     if (there !== undefined && dirs.has(there) && !agreed.dirs.has(there)) {
       steps.push({ do: 'noteDir', path: there, node })
       noted.add(there)
-    } else if (isFree(path)) {
+    } else if (claims(path)) {
       steps.push({ do: 'mkdir', path, node })
     }
   }

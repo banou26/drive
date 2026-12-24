@@ -188,7 +188,7 @@ test('an empty file that another program has opened as soon as it was made is wr
   expect(texts(on)).toEqual({ 'new.py': 'print' })
 })
 
-const MOMENTS = Array.from({ length: 12 }, (_, after) => after)
+const MOMENTS = Array.from({ length: 16 }, (_, after) => after)
 /** What a person saves has a new time, and what comes from a backup the one it had. */
 const SAVED = [{ bytes: 'saved' }, { bytes: 'saved long ago', modified: 1 }]
 const save = (on: Disk, path: string, file: typeof SAVED[number]) => (file.modified === undefined ? on.write(path, file.bytes) : on.place(path, { ...file, modified: file.modified }))
@@ -239,6 +239,21 @@ test.for(['new.txt', 'new.py'].flatMap(to => MOMENTS.map(after => [to, after] as
     // What is agreed on is never the person's.
     if (moved && texts(on)[to] === file.bytes) expect((await disk.look()).files.get(to)).not.toEqual(moved)
   }
+})
+
+test('a script that moves is there twice for a moment, and stays at its old place when a person removes the new one meanwhile', async () => {
+  const kept = await Promise.all(MOMENTS.map(async after => {
+    const { on, disk, then } = folder({ 'notes.txt': 'notes' })
+    let wasTwice = false
+    then(after, () => {
+      wasTwice = on.files.has('notes.txt') && on.files.get('new.py')?.bytes === 'notes'
+      if (wasTwice) on.remove('new.py')
+    })
+    await disk.move('notes.txt', NOTES, 'new.py').catch(() => null)
+    return wasTwice ? texts(on) : null
+  }))
+  // Right before the old one goes Drive looks at that one, and at nothing else.
+  expect(kept.filter(each => each !== null)).toEqual([{ 'notes.txt': 'notes' }, { 'notes.txt': 'notes' }, { 'notes.txt': 'notes' }, {}, {}])
 })
 
 test('a file is removed only while it is the one that was seen', async () => {

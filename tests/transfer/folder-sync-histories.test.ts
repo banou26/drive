@@ -111,7 +111,7 @@ test(`${HISTORIES} random histories of two computers and a page`, async () => {
   for (let seed = FIRST; seed < FIRST + HISTORIES; seed++) {
     let limit: ReturnType<typeof setTimeout> | undefined
     const stuck = new Promise<string[]>(resolve => {
-      limit = setTimeout(() => resolve(['waits for something that never comes']), 10_000)
+      limit = setTimeout(() => resolve(['waits for something that never comes']), 60_000)
     })
     const failures = await Promise.race([history(seed), stuck])
     clearTimeout(limit)

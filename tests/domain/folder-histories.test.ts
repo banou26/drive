@@ -69,7 +69,11 @@ const history = async (seed: number): Promise<string[]> => {
       const states = computers.map(each => `${each.name} has ${[...each.dirs(), ...each.disk().keys()].join(', ')}, agreed on ${JSON.stringify([...each.agreed.dirs])} and ${JSON.stringify([...each.agreed.rows.values()])}`)
       return ['never comes to an end', ...log.slice(-4), ...states, ...folders]
     }
-    still = computers.map(each => engine(each)).every(did => did === 0) ? still + 1 : 0
+    still = computers.map(each => {
+      const did = engine(each)
+      people.noteChanges()
+      return did
+    }).every(did => did === 0) ? still + 1 : 0
   }
   await web.sync()
   const failures = people.failures(web.view())

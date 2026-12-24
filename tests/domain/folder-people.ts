@@ -38,6 +38,8 @@ export const createPeople = ({ web, computers, textOf, isAnyoneElse = true, next
   const again = new Set<string>()
   /** Those in whose place a person put an older one. */
   const under = new Set<string>()
+  /** Those that somebody replaced elsewhere. Who brings one back may not have heard of that, and nor may the computer. */
+  const elsewhere = new Set<string>()
   /** The files of Drive in which a person wrote over or removed a version while there was another one that had it too. */
   const given = new Set<string>()
   /** When each version was made. */
@@ -75,7 +77,8 @@ export const createPeople = ({ web, computers, textOf, isAnyoneElse = true, next
         const copy = row && textOf(row.content) === text ? `${row.node} ${text}` : ''
         const isOut = each === path || each.startsWith(`${path}/`)
         if (isOut) out.add(text)
-        else if (!given.has(copy)) stay.add(text)
+        // Whoever removes what Drive puts aside wants it no more, though it can be at its old place still.
+        else if (!given.has(copy) && !path.includes('(conflict ')) stay.add(text)
         if (isOut && copy !== '') given.add(copy)
       }
       for (const text of out) {
@@ -109,7 +112,7 @@ export const createPeople = ({ web, computers, textOf, isAnyoneElse = true, next
         // One that Drive does not have yet is gone, as nobody but this person ever had it.
         if (old && !isAgreed(old.bytes) && !seenIn(folder).some(([, each]) => each.bytes === old.bytes)) alive.delete(old.bytes)
         // One that is agreed on still was not away, or only moves.
-        if (isAgreed(file.bytes)) return
+        if (isAgreed(file.bytes) || elsewhere.has(file.bytes)) return
         alive.add(file.bytes)
         again.add(file.bytes)
         replaced.delete(file.bytes)
@@ -185,11 +188,15 @@ export const createPeople = ({ web, computers, textOf, isAnyoneElse = true, next
       const id = what === 'edit' ? pick(live) : pick([...live, ...dirs.keys()])
       const path = files.get(id) ?? dirs.get(id) ?? ''
       if (what === 'edit') {
+        await web.sync()
+        const at = placesIn(web.view(), new Map()).files.get(id)
+        if (at === undefined) return
         alive.delete(inFile(id))
         replaced.add(inFile(id))
+        elsewhere.add(inFile(id))
         const text = bytes()
-        noteTime(text, web.edit(path, text))
-        log.push(`web edits ${path} ${text}`)
+        noteTime(text, web.edit(at, text))
+        log.push(`web edits ${at} ${text}`)
       } else if (what === 'trash') {
         for (const each of subtreeOf(web.view(), [web.idAt(path)])) alive.delete(inFile(each))
         web.trash(path)
