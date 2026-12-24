@@ -105,7 +105,7 @@ test('stopping a folder link: the link opens nothing, the Shared section drops i
   await toFiles(page)
   const link = await shareFolder(page, context, 'Trip')
   const old = await linkObjects(page)
-  expect(old).toHaveLength(3)
+  expect(old).toHaveLength(4)
   await linkDialog(page).getByRole('button', { name: 'Stop sharing' }).click()
   await expect(linkDialog(page).getByRole('button', { name: 'Create link' })).toBeVisible({ timeout: 20_000 })
   await page.keyboard.press('Escape')

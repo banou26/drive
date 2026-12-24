@@ -3,7 +3,7 @@
 import { expect, fake, newFolder, row, rowMenu, shell, test } from '../e2e/fixture'
 import { png } from '../e2e/make-media'
 import {
-  addS3, bucket, createBucket, field, fillS3, go, nextPass, opensImage, opensText, paths, runTag, save, storageMenu, storageRow, stored, text, uploaded,
+  addS3, bucket, createBucket, field, fillS3, go, nextPass, opensImage, opensText, paths, runTag, save, storageMenu, storageRow, stored, text, uploaded, withThumbnail,
 } from './rig'
 
 test.beforeAll(createBucket)
@@ -28,7 +28,7 @@ test('an encrypted S3 storage made the default takes an upload, and the file ope
 
   await go(page, 'Files')
   await uploaded(page, 'red.png', png(4, 3, [200, 0, 0]))
-  await expect.poll(() => paths(bucket(prefix)), { timeout: 15_000 }).toEqual([expect.stringMatching(/^objects\/[0-9a-f-]{36}-[0-9a-f]{32}$/)])
+  await expect.poll(() => paths(bucket(prefix)), { timeout: 15_000 }).toEqual(withThumbnail(/^objects\/[0-9a-f-]{36}-[0-9a-f]{32}$/))
   expect(await fake(page, 'objectUrls')).toEqual([])
   await opensImage(page, 'red.png')
 })

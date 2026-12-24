@@ -11,6 +11,13 @@ const LINK = /^http:\/\/127\.0\.0\.1:\d+\/s\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4
 
 const IMAGE = png(8, 6, [10, 120, 200])
 
+/** Where the stored objects are, those `link` opens first. A picture has its thumbnail beside it, which a link never opens. */
+const objects = async (page: Page, link: string) => {
+  const uuid = LINK.exec(link)?.[1] ?? 'no uuid'
+  const urls = await fake(page, 'objectUrls')
+  return { linked: urls.filter(url => url.includes(uuid)), others: urls.filter(url => !url.includes(uuid)) }
+}
+
 const shareDialog = (page: Page) => page.getByRole('dialog', { name: 'Share' })
 
 /** Uploads `name` and creates its link from the row menu, leaving the Share dialog open. Answers the link. */
@@ -68,12 +75,12 @@ test('the share page never starts the app, so no library is created', async ({ p
 test('stopping a share stores the file again, and the old link opens nothing', async ({ page, context }) => {
   await shell(page)
   const link = await shared(page, context, 'sky.png', IMAGE)
-  const before = await fake(page, 'objectUrls')
-  expect(before).toHaveLength(1)
+  const { linked, others: [thumbnail] } = await objects(page, link)
+  expect(linked).toHaveLength(1)
   await shareDialog(page).getByRole('button', { name: 'Stop sharing' }).click()
   await expect(shareDialog(page).getByRole('button', { name: 'Create link' })).toBeVisible({ timeout: 15_000 })
-  await expect.poll(() => fake(page, 'objectUrls')).toHaveLength(1)
-  expect(await fake(page, 'objectUrls')).not.toEqual(before)
+  await expect.poll(() => objects(page, link)).toEqual({ linked: [], others: expect.arrayContaining([thumbnail]) })
+  expect(await fake(page, 'objectUrls')).toHaveLength(2)
   await page.keyboard.press('Escape')
 
   const other = await context.newPage()
@@ -90,16 +97,17 @@ test('stopping a share stores the file again, and the old link opens nothing', a
 test('deleting a shared file for good closes its link, though another file has the same bytes', async ({ page, context }) => {
   await shell(page)
   const link = await shared(page, context, 'sky.png', IMAGE)
-  const [before] = await fake(page, 'objectUrls')
+  const before = await objects(page, link)
+  expect(before.linked).toHaveLength(1)
   await page.keyboard.press('Escape')
   await upload(page, [diskFile('same.png', IMAGE)])
   await expect(uploadRow(page, 'same.png')).toContainText('Done')
-  expect(await fake(page, 'objectUrls')).toEqual([before])
+  expect(await objects(page, link)).toEqual(before)
   await rowMenu(page, 'sky.png', 'Move to trash')
   await page.getByRole('navigation', { name: 'Sections' }).getByRole('link', { name: 'Trash' }).click()
   await page.getByRole('button', { name: 'Empty trash' }).click()
   await page.getByRole('dialog', { name: 'Empty trash' }).getByRole('button', { name: 'Empty trash' }).click()
-  await expect.poll(() => fake(page, 'objectUrls'), { timeout: 15_000 }).not.toContain(before)
+  await expect.poll(async () => (await objects(page, link)).linked, { timeout: 15_000 }).toEqual([])
 
   const other = await context.newPage()
   await boot(other, link)

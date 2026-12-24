@@ -4,7 +4,7 @@ import type { Page } from '@playwright/test'
 
 import { expect, grid, rename, row, rowMenu, shell, test, within } from '../e2e/fixture'
 import { png } from '../e2e/make-media'
-import { dav, davFolder, field, go, opensImage, paths, runTag, save, storageMenu, storageRow, stored, text, uploaded } from './rig'
+import { dav, davFolder, field, go, opensImage, paths, runTag, save, storageMenu, storageRow, stored, text, uploaded, withThumbnail } from './rig'
 
 const addDialog = async (page: Page, kind: string, name: string) => {
   await page.getByRole('button', { name: 'Add storage' }).click()
@@ -31,7 +31,7 @@ test('a WebDAV storage with a password takes an upload as the default, and the f
 
   await go(page, 'Files')
   await uploaded(page, 'green.png', png(5, 3, [0, 200, 0]))
-  await expect.poll(() => paths(davFolder(), 'objects'), { timeout: 15_000 }).toEqual([expect.stringMatching(/^objects\/[0-9a-f-]{36}-[0-9a-f]{32}$/)])
+  await expect.poll(() => paths(davFolder(), 'objects'), { timeout: 15_000 }).toEqual(withThumbnail(/^objects\/[0-9a-f-]{36}-[0-9a-f]{32}$/))
   await opensImage(page, 'green.png')
 })
 
@@ -104,7 +104,7 @@ test('a folder on this device takes an upload as the default, and is still ready
 
   await go(page, 'Files')
   await uploaded(page, 'blue.png', png(6, 3, [0, 0, 200]))
-  await expect.poll(() => pickedObjects(page), { timeout: 15_000 }).toEqual([expect.stringMatching(/^[0-9a-f-]{36}-[0-9a-f]{32}$/)])
+  await expect.poll(() => pickedObjects(page), { timeout: 15_000 }).toEqual(withThumbnail(/^[0-9a-f-]{36}-[0-9a-f]{32}$/))
 
   await stored(page)
   await shell(page)

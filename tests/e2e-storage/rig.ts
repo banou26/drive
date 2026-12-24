@@ -53,6 +53,9 @@ export const text = async (store: RawStore, path: string) => {
   return size === null ? null : new TextDecoder().decode(await readAll(store.read(path, 0, size)))
 }
 
+/** The names of an encrypted picture and of its thumbnail, which do not tell which is which. */
+export const withThumbnail = (name: RegExp) => [expect.stringMatching(name), expect.stringMatching(name)]
+
 export const runTag = () => crypto.randomUUID().slice(0, 8)
 
 /** Follows a rail link inside the app, through the drawer on a narrow screen. */
