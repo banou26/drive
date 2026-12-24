@@ -2,7 +2,7 @@ import type { StorageStatus } from '../../app/storage'
 import type { BackendEntry } from '../../domain/types'
 
 import { css } from '@emotion/react'
-import { useEffect, useState } from 'react'
+import { useEffect, useState, useSyncExternalStore } from 'react'
 
 import { useLibrary, useSession } from '../context'
 import { usageOf } from '../files/listing'
@@ -10,6 +10,7 @@ import Button from '../shared/button'
 import ConfirmDialog from '../shared/confirm-dialog'
 import { formatSize } from '../shared/format'
 import AllowedApps from './allowed-apps'
+import FolderRow from './folder-row'
 import StorageDialog from './storage-dialog'
 import StorageRow from './storage-row'
 
@@ -102,6 +103,7 @@ const StoragePage = () => {
   const { view } = useLibrary()
   const usage = usageOf(view)
   const { statuses, refresh } = useStatuses(view.backends)
+  const folders = useSyncExternalStore(session.folders.subscribe, session.folders.view)
   const [confirm, setConfirm] = useState(false)
   const [editing, setEditing] = useState<BackendEntry | 'new' | null>(null)
   const added = [...view.backends.values()].sort((a, b) => a.name.localeCompare(b.name) || a.id.localeCompare(b.id))
@@ -121,6 +123,7 @@ const StoragePage = () => {
         {added.map(entry => (
           <StorageRow key={entry.id} entry={entry} status={statuses.get(entry.id) ?? 'ready'} onEdit={setEditing} onStatus={refresh} />
         ))}
+        {folders.map(folder => <FolderRow key={folder.id} folder={folder} />)}
       </ul>
       <AllowedApps />
       <dl css={listStyle}>

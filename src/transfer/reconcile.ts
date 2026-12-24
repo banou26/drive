@@ -14,7 +14,7 @@ import { FKN_BACKEND } from '../domain/types'
 import { pool } from '../library/sync'
 import { errorCode, platformError } from '../platform/port'
 import {
-  hasCopy, isGone, isNamed, isPassed, isPassing, isTaken, leaveCopy, leavingContents, leavingCopies, liveContents, markGone, misplacedCopies, missingCopies,
+  hasCopy, isGone, isLeavingCopy, isNamed, isPassed, isPassing, isTaken, leaveCopy, leavingCopies, liveContents, markGone, misplacedCopies, missingCopies,
   pass, passedContents, placeFor, placeOf, targetsOf, withHeld,
 } from './policy'
 import { withdraw } from './purge'
@@ -279,7 +279,7 @@ export const createReconciler = (options: {
       const view = library.view()
       const content = view.contents.get(contentId)
       // Another device may have ended this copy or moved it since the round began, and its name may be that of a new file.
-      if (!ready() || isOut() || !leavingContents(view).has(contentId) || !hasCopy(content, replica)) return
+      if (!ready() || isOut() || !isLeavingCopy(view, { contentId, replica }) || !hasCopy(content, replica)) return
       try {
         if (!isTaken(view, replica) && !isGone(content, replica)) await parts.backends().get(backendId)?.remove(replica, content?.sha256)
         removed.push({ contentId, replica })

@@ -78,7 +78,8 @@ const PrivacyPage = () => {
         </p>
         <p>
           Your theme choice is kept in this browser, and so is a random value that Drive uses in the names of some files
-          on storage you add. The list of your files is held in memory only and is not written to disk.
+          on storage you add. The list of your files is held in memory only and is not written to disk, unless you sync a
+          folder both ways.
         </p>
         <h2>On the network</h2>
         <p>
@@ -102,6 +103,12 @@ const PrivacyPage = () => {
         <p>
           A folder on this device is reached through your browser's file access. The browser keeps the handle to it, and
           other devices choose a folder of their own.
+        </p>
+        <p>
+          If you sync a folder both ways, every file in it that your browser shows to Drive is added to your Drive, except
+          hidden and temporary ones, and every file of your Drive is written into it unencrypted. To tell what changed, this browser keeps a list of the
+          files and folders in it, with their names, sizes and dates, until you remove the folder in Drive. Until then a
+          hidden folder in it, .fkn-drive, holds a random id and the files that are being written.
         </p>
         <h2>Storage in another service</h2>
         <p>

@@ -225,9 +225,26 @@ export const leavingContents = (view: LibraryView): ReadonlySet<Id> => {
   return left
 }
 
-/** Every copy of them, those another device made before it heard of the deletion too. */
+const openeds = new WeakMap<LibraryView, ReadonlySet<Id>>()
+
+/** Those of them that a live link opens, whose file has gone on with a newer version. */
+const openedContents = (view: LibraryView): ReadonlySet<Id> => {
+  const cached = openeds.get(view)
+  if (cached) return cached
+  const [links, firsts] = [exposure(view), new Set([...referencedContents(view)].map(firstOf))]
+  const opened = new Set([...leavingContents(view)].filter(id => links.has(id) && firsts.has(firstOf(id))))
+  openeds.set(view, opened)
+  return opened
+}
+
+/** Whether a copy of a content that is leaving goes now: the one on FKN stays for as long as a link opens it. */
+export const isLeavingCopy = (view: LibraryView, { contentId, replica }: LeavingCopy): boolean =>
+  leavingContents(view).has(contentId) && (replica.backendId !== FKN_BACKEND || !openedContents(view).has(contentId))
+
+/** Every copy that goes, those another device made before it heard of the deletion too. */
 export const leavingCopies = (view: LibraryView): LeavingCopy[] =>
   [...leavingContents(view)].flatMap(contentId => (view.contents.get(contentId)?.replicas ?? []).map(replica => ({ contentId, replica })))
+    .filter(copy => isLeavingCopy(view, copy))
 
 const places = new WeakMap<LibraryView, Map<string, boolean>>()
 

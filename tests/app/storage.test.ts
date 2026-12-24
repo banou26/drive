@@ -53,6 +53,14 @@ describe('remove', () => {
     await expect(d.storage.remove(id)).rejects.toThrow('default storage')
   })
 
+  test('has nothing left to do for one that is gone already', async () => {
+    const { d } = await setup()
+    const id = await d.storage.add(dav('Box', true))
+    await d.storage.remove(id)
+    await d.storage.remove(id)
+    expect(d.library.view().backends.has(id)).toBe(false)
+  })
+
   test('refuses while live contents have their only copy there, and says how many', async () => {
     const { d } = await setup()
     const id = await d.storage.add(dav('Box', true))
@@ -183,7 +191,6 @@ describe('remove', () => {
     expect(pathsOf(w.storeOf(id))).toEqual(before)
     expect(before).toHaveLength(2)
     expect(await d.read('a.txt')).toBe('one')
-    await expect(d.storage.remove(id)).rejects.toThrow('That storage is gone.')
   })
 })
 

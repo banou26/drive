@@ -103,7 +103,7 @@ export const placeOfJob = (view: LibraryView, job: UploadJob): Place => {
   return { path: [...folders, job.name].join('/'), tag: tagOf(job.id) }
 }
 
-const folderOf = (view: LibraryView, job: UploadJob) =>
+const folderOf = (view: LibraryView, job: Pick<UploadJob, 'parentId'>) =>
   (job.parentId !== null && liveFolder(view, job.parentId) ? job.parentId : null)
 
 type NewFile = { id: Id, contentId: Id, name: string, parentId: Id | null, modifiedAt: number, addedAt: number }
@@ -142,7 +142,7 @@ export const mayRepeat = (view: LibraryView, size: number): boolean =>
  * uses it, even that of this job. `duplicate` when an untrashed file of the same name in the job's folder already
  * references it, so the upload adds nothing.
  */
-export const repeatOf = (view: LibraryView, job: UploadJob, sha256: string): { contentId: Id, duplicate: boolean } | null => {
+export const repeatOf = (view: LibraryView, job: Pick<UploadJob, 'name' | 'size' | 'parentId'>, sha256: string): { contentId: Id, duplicate: boolean } | null => {
   // A copy in a folder on one device cannot be read from another, so it alone does not stand in for an upload.
   const reachable = (replica: Replica) => replica.backendId === FKN_BACKEND || view.backends.get(replica.backendId)?.kind !== 'local'
   const same = [...view.contents.values()]

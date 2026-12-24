@@ -1,11 +1,12 @@
 import type { Channel, Locks } from './library'
 
-export const browserChannel = (libraryId: string): Channel => {
-  const channel = new BroadcastChannel(`drive:ops:${libraryId}`)
+/** Between the pages of this origin that open a channel of this name. What they post is not checked. */
+export const pageChannel = <T>(name: string) => {
+  const channel = new BroadcastChannel(name)
   return {
-    post: ops => channel.postMessage(ops),
-    listen: receive => {
-      const onMessage = (event: MessageEvent<unknown>) => receive(event.data)
+    post: (message: T) => channel.postMessage(message),
+    listen: (receive: (message: T) => void) => {
+      const onMessage = (event: MessageEvent<T>) => receive(event.data)
       channel.addEventListener('message', onMessage)
       return () => {
         channel.removeEventListener('message', onMessage)
@@ -13,6 +14,11 @@ export const browserChannel = (libraryId: string): Channel => {
       }
     },
   }
+}
+
+export const browserChannel = (libraryId: string): Channel => {
+  const { post, listen } = pageChannel<unknown>(`drive:ops:${libraryId}`)
+  return { post, listen }
 }
 
 const SYNC_MS = 30_000

@@ -1,13 +1,14 @@
 // A storage row says what the storage is and the one thing about it a person may need to act on, in a fixed order:
 // a service this build lacks, a sign-in, a folder to choose here, access to allow, a failure, copies still being made,
 // then up to date.
+import type { FolderStatus } from '../../../src/app/folders'
 import type { StorageStatus } from '../../../src/app/storage'
 import type { BackendEntry, StorageSettings } from '../../../src/domain/types'
 import type { BackendProgress } from '../../../src/transfer/reconcile'
 
 import { describe, expect, test } from 'vite-plus/test'
 
-import { describeStorage, signInLine, testLine } from '../../../src/ui/storage/describe'
+import { amountsLine, describeFolder, describeStorage, signInLine, testLine } from '../../../src/ui/storage/describe'
 
 const s3: BackendEntry = {
   id: 's3', kind: 's3', name: 'Bucket', endpoint: 'https://s3.example.com', region: 'us-east-1', bucket: 'box',
@@ -93,4 +94,30 @@ test('a sign-in that did not go through says why in one line, and one that did s
     'Sign-in is not available in this browser.',
     'Sign-in failed. Try again.',
   ])
+})
+
+describe('a folder that is kept like Drive', () => {
+  test.for<[FolderStatus, number, string | null, string[]]>([
+    ['same', 0, 'Up to date', []],
+    ['working', 0, 'Syncing', []],
+    ['working', 1, '1 file left', []],
+    ['working', 312, '312 files left', []],
+    ['full', 2, 'Drive is full. 2 files left', []],
+    ['disk-full', 1, 'This disk is full. 1 file left', ['Try again']],
+    ['away', 0, 'Drive cannot be reached.', []],
+    ['denied', 0, null, ['Allow access']],
+    ['gone', 0, 'This folder cannot be found.', ['Choose folder']],
+    ['other', 0, 'This is not the folder from before.', ['Choose folder', 'Use this one']],
+  ])('that is %s with %i left', ([status, left, state, actions]) => {
+    expect(describeFolder({ status, left })).toEqual({ state, actions })
+  })
+
+  test('asks about what each side gets, and nothing when neither lacks any', () => {
+    const none = { count: 0, size: 0 }
+    const [here, there] = [{ count: 312, size: 4_100_000_000 }, { count: 1, size: 2_000 }]
+    expect(amountsLine({ toDrive: here, toFolder: none })).toBe('Add 312 files (4.1 GB) from this folder to Drive?')
+    expect(amountsLine({ toDrive: none, toFolder: there })).toBe('Add 1 file (2 KB) from Drive to this folder?')
+    expect(amountsLine({ toDrive: here, toFolder: there })).toBe('Add 312 files (4.1 GB) from this folder to Drive, and 1 file (2 KB) from Drive to this folder?')
+    expect(amountsLine({ toDrive: none, toFolder: none })).toBeNull()
+  })
 })

@@ -4,13 +4,13 @@ import Button from './button'
 import Dialog, { dialogActions, dialogError } from './dialog'
 import { messageOf } from './message'
 
-type Props = { title: string, sentence: string, confirm: string, onConfirm: () => Promise<unknown>, onClose: () => void }
+type Props = { title: string, sentence: string, confirm: string, kind?: 'danger' | 'primary', onConfirm: () => Promise<unknown>, onClose: () => void }
 
 /**
- * One sentence before something that cannot be undone. It closes once `onConfirm` resolves, and shows what that rejects
- * with. Until then it stays, since closing it would stop nothing.
+ * One sentence before something that cannot be undone, or of which a person should know how much it is. It closes once
+ * `onConfirm` resolves, and shows what that rejects with. Until then it stays, since closing it would stop nothing.
  */
-const ConfirmDialog = ({ title, sentence, confirm, onConfirm, onClose }: Props) => {
+const ConfirmDialog = ({ title, sentence, confirm, kind = 'danger', onConfirm, onClose }: Props) => {
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
 
@@ -35,7 +35,7 @@ const ConfirmDialog = ({ title, sentence, confirm, onConfirm, onClose }: Props) 
       {error ? <p role="alert" css={dialogError}>{error}</p> : null}
       <div css={dialogActions}>
         <Button disabled={busy} onClick={close}>Cancel</Button>
-        <Button kind="danger" disabled={busy} onClick={() => void run()}>{confirm}</Button>
+        <Button kind={kind} disabled={busy} onClick={() => void run()}>{confirm}</Button>
       </div>
     </Dialog>
   )

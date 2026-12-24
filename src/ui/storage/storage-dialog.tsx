@@ -5,14 +5,17 @@ import { showDirectoryPicker } from '@banou/ponyfill'
 import { css } from '@emotion/react'
 import { useLayoutEffect, useRef, useState } from 'react'
 
+import { canMoveFiles } from '../../app/folders'
 import { useSession } from '../context'
 import Button from '../shared/button'
 import Checkbox from '../shared/checkbox'
+import ConfirmDialog from '../shared/confirm-dialog'
 import Dialog, { dialogActions, dialogError } from '../shared/dialog'
 import { messageOf } from '../shared/message'
-import { testLine } from './describe'
+import { amountsLine, testLine } from './describe'
 import { fieldsStyle, noteStyle, ProblemLine, SelectField, TextField } from './fields'
 import { checkForm, emptyForm, formOf } from './form'
+import { cancelled } from './storage-row'
 
 const frameStyle = css`
   &[open] {
@@ -30,13 +33,15 @@ const frameStyle = css`
 `
 
 const footerStyle = css`
+  display: grid;
   flex: none;
+  gap: 8px;
   margin: 0 -20px -20px;
   padding: 12px 20px 20px;
   border-top: 1px solid var(--border);
 
-  & > p { margin: 8px 0 0; }
-  & > div { margin-top: 12px; }
+  & > p { margin: 0; }
+  & > div { margin-top: 4px; }
 `
 
 const folderStyle = css`
@@ -69,8 +74,6 @@ const SIGN_INS: Array<{ value: SignIn, label: string }> = [
 
 export const canPickFolder = () => typeof (globalThis as { showDirectoryPicker?: unknown }).showDirectoryPicker === 'function'
 
-const cancelled = (error: unknown) => error instanceof DOMException && error.name === 'AbortError'
-
 type Props = { entry: BackendEntry | null, onClose: () => void }
 
 /**
@@ -84,6 +87,8 @@ const StorageDialog = ({ entry, onClose }: Props) => {
   const [problem, setProblem] = useState<Problem | null>(null)
   const [line, setLine] = useState<{ text: string, ok: boolean } | null>(null)
   const [busy, setBusy] = useState(false)
+  const [isSynced, setIsSynced] = useState(false)
+  const [question, setQuestion] = useState<{ sentence: string, onConfirm: () => Promise<void> } | null>(null)
   const fields = useRef<HTMLDivElement>(null)
   useLayoutEffect(() => {
     if (!problem) return
@@ -130,11 +135,30 @@ const StorageDialog = ({ entry, onClose }: Props) => {
     return result.ok ? checked.config : null
   }
 
+  // A folder that is kept like Drive is no storage: Drive forgets one that was, and its files stay where they are.
+  const canSync = form.kind === 'local' && !form.encrypted && canMoveFiles()
+
   const save = async () => {
     const config = await tested()
     if (!config) return
     setBusy(true)
     try {
+      if (canSync && isSynced) {
+        const handle = folder ?? (entry && await session.storage.folder(entry.id))
+        if (!handle) {
+          setProblem({ field: 'folder', message: 'Choose a folder.' })
+          return setBusy(false)
+        }
+        const onConfirm = async () => {
+          if (entry) await session.storage.remove(entry.id)
+          await session.folders.add(handle, config.name)
+          onClose()
+        }
+        const sentence = amountsLine(await session.folders.preview(handle, entry?.id))
+        if (!sentence) return await onConfirm()
+        setQuestion({ sentence, onConfirm })
+        return setBusy(false)
+      }
       if (entry) await session.storage.update(entry.id, config)
       const id = entry?.id ?? await session.storage.add(config)
       if (folder) await session.storage.linkFolder(id, folder)
@@ -172,6 +196,7 @@ const StorageDialog = ({ entry, onClose }: Props) => {
   }
   const site = form.kind === 'site'
 
+  if (question) return <ConfirmDialog title="Sync both ways" confirm="Add" kind="primary" {...question} onClose={() => setQuestion(null)} />
   return (
     <Dialog css={frameStyle} title={entry ? 'Edit storage' : 'Add storage'} onClose={onClose}>
       <form
@@ -224,6 +249,7 @@ const StorageDialog = ({ entry, onClose }: Props) => {
         <div css={footerStyle}>
           <Checkbox label="Encrypt files" checked={form.encrypted} disabled={entry !== null} onChange={encrypted => set({ encrypted })} />
           {form.encrypted ? null : <p css={noteStyle} aria-live="polite">File contents, names and folders will be readable on this storage.</p>}
+          {canSync ? <Checkbox label="Sync both ways" checked={isSynced} onChange={setIsSynced} /> : null}
           {line ? <p role="status" css={line.ok ? noteStyle : dialogError}>{line.text}</p> : null}
           <div css={dialogActions}>
             {site ? null : <Button disabled={busy} onClick={() => void tested()}>Test</Button>}

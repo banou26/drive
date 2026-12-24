@@ -1,0 +1,150 @@
+// A folder on this device that is kept like Drive, in a real browser: its private file system stands in for the disk, whose
+// handles do the same but for asking a person first.
+import type { BrowserContext, Page } from '@playwright/test'
+
+import { go, storageMenu, storageRow } from '../e2e-storage/rig'
+import { diskFile, expect, row, rowMenu, shell, test, upload, uploadRow, within } from './fixture'
+
+/** What a person's own programs do in the folder: a text for each path, `null` to remove it. */
+const change = (page: Page, files: Record<string, string | null>) =>
+  within(page.evaluate(async changes => {
+    const root = await (await navigator.storage.getDirectory()).getDirectoryHandle('disk', { create: true })
+    for (const [path, text] of Object.entries(changes)) {
+      let dir = root
+      const names = path.split('/')
+      const name = names.pop() ?? ''
+      for (const each of names) dir = await dir.getDirectoryHandle(each, { create: true })
+      if (text === null) {
+        await dir.removeEntry(name)
+        continue
+      }
+      const writable = await (await dir.getFileHandle(name, { create: true })).createWritable()
+      await writable.write(text)
+      await writable.close()
+    }
+  }, files), 'a change in the folder')
+
+/** The folder as a person sees it: the text of each file by its path. */
+const disk = (page: Page) =>
+  within(page.evaluate(async () => {
+    type Entries = { entries: () => AsyncIterable<[string, FileSystemDirectoryHandle | FileSystemFileHandle]> }
+    const found: Record<string, string> = {}
+    const walk = async (dir: FileSystemDirectoryHandle, at: string) => {
+      for await (const [name, handle] of (dir as unknown as Entries).entries()) {
+        if (name.startsWith('.')) continue
+        if (handle.kind === 'directory') await walk(handle, `${at}${name}/`)
+        else found[`${at}${name}`] = await (await handle.getFile()).text().catch(() => '')
+      }
+    }
+    await walk(await (await navigator.storage.getDirectory()).getDirectoryHandle('disk', { create: true }), '')
+    return Object.fromEntries(Object.entries(found).sort(([a], [b]) => (a < b ? -1 : 1)))
+  }), 'a look at the folder')
+
+const pickDisk = (context: BrowserContext) => context.addInitScript(() => {
+  Object.assign(window, { showDirectoryPicker: async () => (await navigator.storage.getDirectory()).getDirectoryHandle('disk', { create: true }) })
+})
+
+/** How much this browser keeps about folders, in every library. */
+const keptInBrowser = (page: Page) =>
+  within(page.evaluate(async () => {
+    const settled = <T>(request: IDBRequest<T>) => new Promise<T>((resolve, reject) => {
+      request.onsuccess = () => resolve(request.result)
+      request.onerror = () => reject(request.error)
+    })
+    const kept = { folders: 0, agreed: 0 }
+    for (const { name } of await indexedDB.databases()) {
+      if (!name?.startsWith('drive:')) continue
+      const db = await settled(indexedDB.open(name))
+      for (const store of ['folders', 'agreed'] as const) kept[store] += await settled(db.transaction(store).objectStore(store).count())
+      db.close()
+    }
+    return kept
+  }), 'a look at what the browser keeps')
+
+const folderRow = (page: Page) => storageRow(page, 'My files')
+
+/** Adds the folder in Storage, up to the question about what is in it. */
+const addFolder = async (page: Page) => {
+  await go(page, 'Storage')
+  await page.getByRole('button', { name: 'Add storage' }).click()
+  const dialog = page.getByRole('dialog')
+  await dialog.getByLabel('Kind').selectOption({ label: 'Folder on this device' })
+  await dialog.getByLabel('Name', { exact: true }).fill('My files')
+  await dialog.getByRole('button', { name: 'Choose folder' }).click()
+  await expect(dialog.getByLabel('Sync both ways')).toHaveCount(0)
+  await dialog.getByLabel('Encrypt files').uncheck()
+  await dialog.getByLabel('Sync both ways').check()
+  await dialog.getByRole('button', { name: 'Save' }).click()
+  return page.getByRole('dialog', { name: 'Sync both ways' })
+}
+
+test('a folder and Drive get each other\'s files, and each change after that, also one made while Drive was closed', async ({ context, page }) => {
+  await pickDisk(context)
+  await shell(page)
+  await change(page, { 'notes.txt': 'of the folder', 'trip/old/plan.txt': 'deep' })
+  await upload(page, [diskFile('drive.txt', 'of Drive')])
+  await expect(uploadRow(page, 'drive.txt')).toContainText('Done')
+
+  const question = await addFolder(page)
+  await expect(question).toContainText('Add 2 files (17 B) from this folder to Drive, and 1 file (8 B) from Drive to this folder?')
+  await question.getByRole('button', { name: 'Add' }).click()
+  await expect(folderRow(page)).toContainText('Folder on this device · Syncs both ways')
+  await expect(folderRow(page)).toContainText('Up to date', { timeout: 20_000 })
+  expect(await disk(page)).toEqual({ 'drive.txt': 'of Drive', 'notes.txt': 'of the folder', 'trip/old/plan.txt': 'deep' })
+
+  await go(page, 'Files')
+  await expect(row(page, 'trip')).toBeVisible()
+  await rowMenu(page, 'drive.txt', 'Move to trash')
+  await expect.poll(() => disk(page), { timeout: 20_000 }).toEqual({ 'notes.txt': 'of the folder', 'trip/old/plan.txt': 'deep' })
+  await change(page, { 'new.txt': 'new', 'notes.txt': 'changed in the folder' })
+  await expect(row(page, 'new.txt')).toBeVisible({ timeout: 40_000 })
+
+  // The folder is known again after a reload, with what was agreed: a file that is gone by then was deleted, not missed.
+  await page.goto('/privacy')
+  await change(page, { 'new.txt': null })
+  await shell(page)
+  await expect(row(page, 'new.txt')).toHaveCount(0, { timeout: 20_000 })
+  await go(page, 'Storage')
+  await expect(folderRow(page)).toContainText('Up to date', { timeout: 20_000 })
+  expect(await disk(page)).toEqual({ 'notes.txt': 'changed in the folder', 'trip/old/plan.txt': 'deep' })
+})
+
+test('one of two tabs keeps the folder, the other shows how it stands and goes on once the first is closed', async ({ context, page }) => {
+  await pickDisk(context)
+  await shell(page)
+  await change(page, { 'a.txt': 'one' })
+  await (await addFolder(page)).getByRole('button', { name: 'Add' }).click()
+  await expect(folderRow(page)).toContainText('Up to date', { timeout: 20_000 })
+  const other = await context.newPage()
+  await shell(other)
+  await go(other, 'Storage')
+  await expect(folderRow(other)).toContainText('Up to date', { timeout: 20_000 })
+  await page.close()
+  await change(other, { 'b.txt': 'two' })
+  await go(other, 'Files')
+  await expect(row(other, 'b.txt')).toBeVisible({ timeout: 40_000 })
+})
+
+test('a folder that is emptied at once is asked about, and one that is removed stays as it is', async ({ context, page }) => {
+  await pickDisk(context)
+  await shell(page)
+  const files = { 'a.txt': 'one', 'b.txt': 'two', 'c.txt': 'three', 'd.txt': 'four' }
+  await change(page, files)
+  await (await addFolder(page)).getByRole('button', { name: 'Add' }).click()
+  await expect(folderRow(page)).toContainText('Up to date', { timeout: 20_000 })
+  await change(page, Object.fromEntries(Object.keys(files).map(path => [path, null])))
+  await expect(folderRow(page)).toContainText('This is not the folder from before.', { timeout: 40_000 })
+  await folderRow(page).getByRole('button', { name: 'Use this one' }).click()
+  await expect.poll(() => disk(page), { timeout: 20_000 }).toEqual(files)
+  await expect(folderRow(page)).toContainText('Up to date', { timeout: 20_000 })
+
+  await storageMenu(page, 'My files', 'Remove')
+  const confirm = page.getByRole('dialog', { name: 'Remove folder' })
+  await expect(confirm).toContainText('This folder will no longer be synced. All files stay, here and in Drive.')
+  await confirm.getByRole('button', { name: 'Remove' }).click()
+  await expect(folderRow(page)).toHaveCount(0)
+  expect(await disk(page)).toEqual(files)
+  expect(await keptInBrowser(page)).toEqual({ folders: 0, agreed: 0 })
+  await go(page, 'Files')
+  for (const name of Object.keys(files)) await expect(row(page, name)).toBeVisible()
+})

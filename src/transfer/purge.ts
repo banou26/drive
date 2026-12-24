@@ -4,9 +4,9 @@ import type { Content, FileNode, Id, LibraryView } from '../domain/types'
 import type { Library } from '../library/library'
 
 import { packsInUse } from '../domain/photos'
-import { fknCopy, isLinked, linkName, originalOf } from '../domain/share-manifest'
+import { fknCopy, isChange, isLinked, linkedOf, linkName, originalOf } from '../domain/share-manifest'
 import { expiredTrash, isTrashed, subtreeOf } from '../domain/tree'
-import { FKN_BACKEND, isFile } from '../domain/types'
+import { FKN_BACKEND, isFile, TRASH_RETENTION_MS } from '../domain/types'
 import { platformError } from '../platform/port'
 import { isAdded, isLeaving, isPassing, leave, leaveCopy, pass, referencedContents } from './policy'
 
@@ -17,11 +17,12 @@ export type Parts = { library: Library, backends: () => ReadonlyMap<string, Back
  * The link of a deleted file as one that is ending, so that `finishEnding` takes the copy it opened out of its reach: a
  * file of the same bytes that stays goes on using that copy.
  */
-const endedLink = ({ id: target, name, contentId, sharedAt }: FileNode, manifest: { locator: string, key: string }): Draft[] => {
+const endedLink = (file: FileNode, manifest: { locator: string, key: string }): Draft[] => {
+  const { id: target, name, sharedAt } = file
   const id = crypto.randomUUID()
   return [
     { e: 'share', id, g: 'info', v: {
-      kind: 'folder', target, name: linkName(name), madeAt: sharedAt ?? 0, count: 1, manifest, pack: null, exposed: [[contentId, manifest.locator]],
+      kind: 'folder', target, name: linkName(name), madeAt: sharedAt ?? 0, count: 1, manifest, pack: null, exposed: [[linkedOf(file), manifest.locator]],
     } },
     { e: 'share', id, g: 'ending', v: true },
   ]
@@ -31,9 +32,14 @@ const endedLink = ({ id: target, name, contentId, sharedAt }: FileNode, manifest
  * Deletes the nodes of `ids` and everything under them for good, and marks every content and every pack of small
  * pictures that nothing needs after that as leaving. The reconciler removes the copies of those, on this device or on
  * another, and ends each with its last copy. One without a copy ends here.
+ *
+ * Of two computers that change a file at once one comes first, without knowing of the other. That one makes a file of its
+ * own from its version once it is back, so such a version waits as long as a file in the trash does.
  */
-export const purge = async ({ library }: Parts, ids: readonly Id[]): Promise<void> => {
+export const purge = async ({ library, now = Date.now }: Parts, ids: readonly Id[]): Promise<void> => {
   const view = library.view()
+  const used = referencedContents(view)
+  const isAwaited = ({ id }: Content) => isChange(id) && !used.has(id) && now() - (library.madeAt(id) ?? 0) < TRASH_RETENTION_MS
   const subtree = new Set(subtreeOf(view, ids))
   const after = { ...view, nodes: new Map([...view.nodes].filter(([id]) => !subtree.has(id))) }
   const files = referencedContents(after)
@@ -44,12 +50,12 @@ export const purge = async ({ library }: Parts, ids: readonly Id[]): Promise<voi
   })
   for (const id of subtree) {
     const node = view.nodes.get(id)
-    if (!node || !isFile(node) || node.sharedAt === null || node.linkCopy || !files.has(node.contentId)) continue
-    const copy = fknCopy(view, node.contentId)
+    if (!node || !isFile(node) || node.sharedAt === null || !files.has(linkedOf(node))) continue
+    const copy = fknCopy(view, linkedOf(node))
     if (copy) drafts.push(...endedLink(node, copy))
   }
   for (const content of view.contents.values()) {
-    if (files.has(content.id) || packs.has(content.id) || originalOf(content.id) !== null) continue
+    if (files.has(content.id) || packs.has(content.id) || originalOf(content.id) !== null || isAwaited(content)) continue
     const stored = content.replicas.some(({ backendId }) => isAdded(view, backendId))
     if (!stored) drafts.push({ e: 'content', id: content.id, g: 'dead', v: true })
     else if (!isLeaving(content)) drafts.push(leave(content.id))

@@ -64,6 +64,8 @@ export type StorageCommands = {
    * (see the session's `signIn`). Rejects for a storage that is gone or that this build does not serve.
    */
   signIn: (id: Id) => Promise<SignInOutcome>
+  /** The folder that a local storage has on this device. */
+  folder: (id: Id) => Promise<FileSystemDirectoryHandle | null>
   linkFolder: (id: Id, handle: FileSystemDirectoryHandle) => Promise<void>
   /** Asks the person for access to the folder. Needs a user gesture. */
   allow: (id: Id) => Promise<boolean>
@@ -77,6 +79,8 @@ export const createStorage = (parts: Parts, deps: {
   relay: Platform['relay']
   handles: LocalHandles
   sites?: SiteDeps
+  /** Whether a folder is, holds or lies in one that is kept like Drive: copies there would come back as new files. */
+  isKept?: (handle: FileSystemDirectoryHandle) => Promise<boolean>
   /** The session of a site backend on this tab. */
   site?: (id: Id) => SiteSession | null
   /** Called when a folder becomes usable, so the copies it wants can be made. */
@@ -138,7 +142,7 @@ export const createStorage = (parts: Parts, deps: {
       if (library.status() !== 'ready') return refuse('Storage cannot be reached.')
       const view = library.view()
       const entry = view.backends.get(id)
-      if (!entry) return refuse('That storage is gone.')
+      if (!entry) return
       if (view.storage.primary === id) return refuse('The default storage cannot be removed.')
       const sole = neededIn(view)
       if (sole.length > 0) return keep(sole)
@@ -173,6 +177,7 @@ export const createStorage = (parts: Parts, deps: {
     },
     test: async (entry, folder) => {
       if (!folder) return testBackend(entry, deps)
+      if (await deps.isKept?.(folder)) return { ok: false, reason: 'blocked' }
       const handles = createMemoryLocalHandles()
       await handles.set(entry.id, folder)
       return testBackend(entry, { ...deps, handles })
@@ -202,7 +207,9 @@ export const createStorage = (parts: Parts, deps: {
       if (!deps.sites || entry?.kind !== 'site' || !provider || !session) return refuse('This storage cannot be signed in to here.')
       return session.signIn()
     },
+    folder: deps.handles.get,
     linkFolder: async (id, handle) => {
+      if (await deps.isKept?.(handle)) return refuse('Drive uses this folder already.')
       await deps.handles.set(id, handle)
       deps.changed?.()
     },

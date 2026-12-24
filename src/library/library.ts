@@ -4,9 +4,9 @@ import type { FileEntry, Platform, PlatformErrorCode } from '../platform/port'
 import type { LibraryState, LibraryStatus } from './state'
 import type { Listing } from './sync'
 
-import { createClock, newWriterId } from '../domain/clock'
+import { createClock, msOf, newWriterId } from '../domain/clock'
 import { emptyRegisters } from '../domain/merge'
-import { registerKey } from '../domain/ops'
+import { entityKey, registerKey } from '../domain/ops'
 import { emptyView } from '../domain/view'
 import { maintain } from './compact'
 import { createLog } from './log'
@@ -30,6 +30,10 @@ export type Library = {
   libraryId: () => string | null
   /** Stamps and applies the drafts at once, and resolves when they, and all committed before them, are stored in the account. */
   commit: (drafts: readonly Draft[]) => Promise<void>
+  /** Whether a file, a folder or a content with this id was deleted for good. One that was never seen is not. */
+  isDeleted: (id: string) => boolean
+  /** When a content was made, by the clock of the device that did, `null` for one that is not known here. */
+  madeAt: (contentId: string) => number | null
   /** Whether committed ops are still waiting to be stored. */
   pending: () => boolean
   /** The code of the last rejection of the batch still waiting to be stored, `null` once it is stored. */
@@ -146,6 +150,11 @@ export const createLibrary = (options: LibraryOptions): Library => {
       if (!ops.every(isOp)) return Promise.reject(new Error('A draft does not form a valid op.'))
       absorb(state, ops)
       return log.push(ops)
+    },
+    isDeleted: id => (['file', 'folder', 'content'] as const).some(e => state.registers.dead.has(entityKey({ e, id }))),
+    madeAt: id => {
+      const made = state.registers.live.get(registerKey({ e: 'content', id, g: 'blob' }))
+      return made ? msOf(made.s) : null
     },
     pending: log.pending,
     problem: log.problem,

@@ -8,6 +8,7 @@ import type { MediaTools } from '../media/tools'
 import type { AccountInfo, Platform, Quota } from '../platform/port'
 import type { Progress } from '../transfer/collection-share'
 import type { DownloadParts, Save } from '../transfer/download'
+import type { FolderStore } from '../transfer/folder-store'
 import type { JobStore } from '../transfer/journal'
 import type { Reconciler } from '../transfer/reconcile'
 import type { Presence, Uploads } from '../transfer/uploads'
@@ -16,6 +17,7 @@ import type { Actions } from './actions'
 import type { Albums } from './albums'
 import type { AppCommands } from './apps'
 import type { CrawlStore } from './crawl'
+import type { FolderChannel, FolderCommands } from './folders'
 import type { ListedCommands } from './listed'
 import type { ProviderCommands } from './providers'
 import type { StorageCommands } from './storage'
@@ -30,6 +32,8 @@ import { createBackfill } from '../transfer/backfill'
 import { collect } from '../transfer/collect'
 import { createShare, endShare, resumeEnding } from '../transfer/collection-share'
 import { downloadFile, downloadSelection, openFile } from '../transfer/download'
+import { createFactFinder } from '../transfer/facts'
+import { createFolderStore } from '../transfer/folder-store'
 import { createPackReader, createPackWriter } from '../transfer/packs'
 import { purgeTrash, sweepTrash } from '../transfer/purge'
 import { createReconciler } from '../transfer/reconcile'
@@ -40,8 +44,10 @@ import { createActions } from './actions'
 import { createAlbums } from './albums'
 import { createApps } from './apps'
 import { createCrawl } from './crawl'
+import { createFolders } from './folders'
 import { createListed } from './listed'
 import { createProviders } from './providers'
+import { serial } from './serial'
 import { createStorage } from './storage'
 
 export type QuotaStore = { subscribe: (listener: () => void) => () => void, get: () => Quota | null, refresh: () => Promise<void> }
@@ -55,6 +61,8 @@ export type Session = {
   uploads: Uploads
   reconciler: Reconciler
   storage: StorageCommands
+  /** The folders on this device that are kept like Drive. */
+  folders: FolderCommands
   providers: ProviderCommands
   crawl: CrawlStore
   /** What a person does with the files that Drive only lists. */
@@ -106,6 +114,10 @@ export type SessionOptions = {
   frames?: VideoFrames
   /** The local folders chosen on this device, in memory by default. */
   handles?: (libraryId: string) => LocalHandles
+  /** The folders that are kept like Drive on this device, in the device database by default. */
+  folders?: (libraryId: string) => FolderStore
+  /** Between the tabs that have the same library open. */
+  folderChannel?: (libraryId: string) => FolderChannel
   /** A NEW iframe, already in the document, on every call, for a site storage to attach its service's page to. Without it such a storage cannot be reached. */
   mount?: () => HTMLIFrameElement
   /** Where a site storage remembers that this device signed in to it, in memory by default. */
@@ -165,6 +177,15 @@ const deferredJournal = (get: () => Promise<JobStore>): JobStore => ({
   remove: async id => (await get()).remove(id),
 })
 
+/** Says nothing until the library is known, and then all of it. */
+const lateChannel = (get: () => Promise<FolderChannel>): FolderChannel => ({
+  post: message => void get().then(channel => channel.post(message)).catch(() => {}),
+  listen: receive => {
+    const stopping = get().then(channel => channel.listen(receive))
+    return () => void stopping.then(stop => stop())
+  },
+})
+
 const deferredHandles = (get: () => Promise<LocalHandles>): LocalHandles => ({
   get: async id => (await get()).get(id),
   set: async (id, handle) => (await get()).set(id, handle),
@@ -173,17 +194,8 @@ const deferredHandles = (get: () => Promise<LocalHandles>): LocalHandles => ({
   request: async id => (await get()).request(id),
 })
 
-/** Runs link changes one after another: a link made while another is ending could name a copy about to be replaced. */
-const serial = () => {
-  let last: Promise<unknown> = Promise.resolve()
-  return <T>(run: () => Promise<T>): Promise<T> => {
-    const next = last.then(run, run)
-    last = next.catch(() => {})
-    return next
-  }
-}
-
 export const createSession = (options: SessionOptions): Session => {
+  // A link made while another is ending could name a copy about to be replaced.
   const oneAtATime = serial()
   const { platform, now } = options
   let crawlRef: CrawlStore | null = null
@@ -234,9 +246,26 @@ export const createSession = (options: SessionOptions): Session => {
       finishLinks()
     },
   })
+  const pictures = createFactFinder({ media: options.media, packs, videos, deviceZone: () => 0 })
+  const folders = createFolders(parts, {
+    store: whenKnown(library, options.folders ?? createFolderStore),
+    handles,
+    media: options.media,
+    health,
+    quota: quota.get,
+    refreshQuota: refresh,
+    onBrought: (contentId, file) => {
+      const { media, thumbs } = library.view().contents.get(contentId) ?? {}
+      if (media && !thumbs) pictures.thumbnail(contentId, file, media.kind)
+    },
+    locks: options.locks,
+    channel: options.folderChannel && lateChannel(whenKnown(library, options.folderChannel)),
+    now,
+  })
   const storage = createStorage(parts, {
     relay: platform.relay,
     handles,
+    isKept: folders.overlaps,
     sites,
     site: registry.site,
     changed: reconciler.kick,
@@ -292,6 +321,7 @@ export const createSession = (options: SessionOptions): Session => {
     uploads,
     reconciler,
     storage,
+    folders,
     providers,
     crawl,
     listed,
@@ -319,6 +349,8 @@ export const createSession = (options: SessionOptions): Session => {
       stop()
       stopUploads()
       uploads.close()
+      folders.close()
+      pictures.close()
       backfill.close()
       videos?.close()
       packs.close()

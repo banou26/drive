@@ -1,5 +1,8 @@
-/** The object stores of `drive:<libraryId>`: unfinished uploads, and the folder handles of local backends. */
-export const DEVICE_STORES = ['jobs', 'handles'] as const
+/**
+ * The object stores of `drive:<libraryId>`: unfinished uploads, the folder handles of local backends, the folders that are
+ * kept like Drive, and what each of those and Drive last agreed on.
+ */
+export const DEVICE_STORES = ['jobs', 'handles', 'folders', 'agreed'] as const
 
 export const request = <T>(req: IDBRequest<T>): Promise<T> =>
   new Promise((resolve, reject) => {

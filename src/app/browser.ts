@@ -5,7 +5,7 @@ import type { VideoFrames } from '../transfer/video-thumbs'
 import type { App } from './app'
 
 import { createIdbLocalHandles } from '../backends/local-handles'
-import { browserChannel, browserLocks, keepSynced } from '../library/browser'
+import { browserChannel, browserLocks, keepSynced, pageChannel } from '../library/browser'
 import { createMediaWorker } from '../media/client'
 import { browserPresence } from '../transfer/browser'
 import { createIdbJobStore } from '../transfer/journal'
@@ -72,6 +72,7 @@ export const startApp = (platform: Platform, providers: ReadonlyMap<string, Site
     presence: browserPresence(),
     jobs: createIdbJobStore,
     handles: createIdbLocalHandles,
+    folderChannel: 'BroadcastChannel' in globalThis ? libraryId => pageChannel(`drive:folders:${libraryId}`) : undefined,
     media: createMediaWorker(),
     frames,
     mount,

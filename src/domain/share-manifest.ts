@@ -55,6 +55,9 @@ export const firstOf = (contentId: Id): Id => contentId.split(/_(?:link|v)_/)[0]
  */
 export const changedId = (contentId: Id, tag: string): Id => `${firstOf(contentId)}${OF_CHANGE}${tag}`
 
+/** Whether the content came after the first one of its file. */
+export const isChange = (contentId: Id): boolean => contentId.includes(OF_CHANGE)
+
 /** The content the link of a file opens. */
 export const linkedOf = (file: FileNode): Id => file.linkCopy ?? file.contentId
 

@@ -1,9 +1,11 @@
+import type { FolderCommands, FolderState, FolderStatus } from '../../app/folders'
 import type { StorageStatus, TestResult } from '../../app/storage'
 import type { BackendEntry, StorageSettings } from '../../domain/types'
 import type { SignInOutcome } from '../../platform/port'
 import type { BackendProgress } from '../../transfer/reconcile'
 
 import { FKN_BACKEND } from '../../domain/types'
+import { formatSize } from '../shared/format'
 
 export type RowAction = 'Choose folder' | 'Allow access' | 'Sign in' | 'Sign in again'
 
@@ -74,4 +76,35 @@ export const describeStorage = (
   // A copy counts once it is added here, before the library stored it, so a pass still running is not yet up to date.
   const state = placed < progress.wanted ? `${placed} of ${progress.wanted} files` : working ? 'Saving' : 'Up to date'
   return { ...lines, state, action: null }
+}
+
+export type FolderAction = 'Allow access' | 'Choose folder' | 'Use this one' | 'Try again'
+
+export const FOLDER_DETAILS = `${KINDS.local} · Syncs both ways`
+
+const files = (count: number) => `${count} ${count === 1 ? 'file' : 'files'}`
+
+const FOLDER_LINES: Record<Exclude<FolderStatus, 'working' | 'full' | 'disk-full'>, { state: string | null, actions: FolderAction[] }> = {
+  same: { state: 'Up to date', actions: [] },
+  denied: { state: null, actions: ['Allow access'] },
+  gone: { state: 'This folder cannot be found.', actions: ['Choose folder'] },
+  other: { state: 'This is not the folder from before.', actions: ['Choose folder', 'Use this one'] },
+  away: { state: 'Drive cannot be reached.', actions: [] },
+}
+
+/** How a folder that is kept like Drive stands, and what a person can do about it. */
+export const describeFolder = ({ status, left }: FolderState): { state: string | null, actions: FolderAction[] } => {
+  if (status === 'working') return { state: left > 0 ? `${files(left)} left` : 'Syncing', actions: [] }
+  if (status === 'full') return { state: `Drive is full. ${files(left)} left`, actions: [] }
+  if (status === 'disk-full') return { state: `This disk is full. ${files(left)} left`, actions: ['Try again'] }
+  return FOLDER_LINES[status]
+}
+
+/** What a person is asked before a folder and Drive get each other's files, `null` when neither lacks any. */
+export const amountsLine = ({ toDrive, toFolder }: Awaited<ReturnType<FolderCommands['preview']>>): string | null => {
+  const parts = [
+    ...(toDrive.count > 0 ? [`${files(toDrive.count)} (${formatSize(toDrive.size)}) from this folder to Drive`] : []),
+    ...(toFolder.count > 0 ? [`${files(toFolder.count)} (${formatSize(toFolder.size)}) from Drive to this folder`] : []),
+  ]
+  return parts.length > 0 ? `Add ${parts.join(', and ')}?` : null
 }

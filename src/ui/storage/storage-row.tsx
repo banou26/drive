@@ -62,7 +62,8 @@ export const lineStyle = css`
   font-variant-numeric: tabular-nums;
 `
 
-const cancelled = (error: unknown) => error instanceof DOMException && error.name === 'AbortError'
+/** Whether a person closed the window for choosing a folder. */
+export const cancelled = (error: unknown) => error instanceof DOMException && error.name === 'AbortError'
 
 type Confirm = 'remove' | 'evacuate'
 

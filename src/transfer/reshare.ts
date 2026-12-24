@@ -115,7 +115,8 @@ export const isDue = (view: LibraryView, [contentId, locator]: Share['exposed'][
  * Takes the FKN copy of a content out of the reach of the links that ended. Since a key cannot be taken back, the copy is
  * stored again under a fresh key of its own, leaving the content's key for every other copy; when FKN is not a target and
  * another copy stays, the FKN copy goes instead. The link of the file `fileId` ends in the same commit, which leaves the
- * old copy to the removals, and that is removed once it is stored. A link's own copy is removed first, and then its content.
+ * old copy to the removals, and that is removed once it is stored. What only the link needs is removed first: a copy of its
+ * own with its content, and the one of a version that its file has no more.
  */
 export const rekey = async (parts: Parts, contentId: Id, fileId?: Id): Promise<void> => {
   const { library, backends } = parts
@@ -125,9 +126,10 @@ export const rekey = async (parts: Parts, contentId: Id, fileId?: Id): Promise<v
   const old = content?.replicas.find(replica => replica.backendId === FKN_BACKEND)
   if (!content || !backend || !old) throw platformError('not-found', 'This file has no shared copy.')
   const also: Draft[] = fileId === undefined ? [] : [{ e: 'file', id: fileId, g: 'share', v: null }]
-  if (originalOf(contentId) !== null) {
+  if (originalOf(contentId) !== null || leavingContents(view).has(contentId)) {
     await backend.remove(old)
-    return library.commit([{ e: 'content', id: contentId, g: 'dead', v: true }, ...also])
+    const isLast = content.replicas.length === 1
+    return library.commit([isLast ? { e: 'content', id: contentId, g: 'dead', v: true } : { e: 'content', id: contentId, g: 'replica', k: FKN_BACKEND, v: null }, ...also])
   }
   const lasting = content.omitted?.includes(FKN_BACKEND)
   if (isWantedOn(view, content, FKN_BACKEND) || await withdraw(parts, FKN_BACKEND, [contentId], { lasting, also, ending: fileId }) === 0) {

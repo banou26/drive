@@ -4,6 +4,7 @@ import type { Draft } from '../../src/domain/ops'
 import { describe, expect, test } from 'vite-plus/test'
 
 import { createFknBackend } from '../../src/backends/fkn'
+import { changedId } from '../../src/domain/share-manifest'
 import { FKN_BACKEND, PACK_MIME, TRASH_RETENTION_MS } from '../../src/domain/types'
 import { isLeaving, leavingContents } from '../../src/transfer/policy'
 import { purge, sweepTrash } from '../../src/transfer/purge'
@@ -64,6 +65,19 @@ describe('purge', () => {
     expect(parts.library.view().nodes.has('inside')).toBe(false)
     expect([...parts.library.view().contents.values()].filter(isLeaving)).toEqual([])
     expect(await textOf(parts.library, parts.backends(), 'out.txt')).toBe('both')
+  })
+
+  test('a version that another one came before waits for its computer as long as a file in the trash, unless its file is deleted', async () => {
+    const parts = await setup()
+    const [awaited, current] = [changedId('c1', 'aaaaaaaa'), changedId('c1', 'bbbbbbbb')]
+    await parts.library.commit([...await parts.stored(awaited, 'one'), ...await parts.stored(current, 'two'), ...parts.node('f1', 'a.txt', null, current)])
+    await purge(parts, [])
+    expect(leavingContents(parts.library.view()).size).toBe(0)
+    await purge(parts, ['f1'])
+    expect([...leavingContents(parts.library.view())]).toEqual([current])
+    await parts.server.advance(TRASH_RETENTION_MS)
+    await purge({ ...parts, now: parts.server.time }, [])
+    expect([...leavingContents(parts.library.view())]).toEqual([awaited, current])
   })
 
   test('a purge of nothing commits nothing', async () => {

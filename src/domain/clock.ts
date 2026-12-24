@@ -13,6 +13,9 @@ export type Clock = {
 const format = (ms: number, counter: number, writer: string): Stamp =>
   `${String(ms).padStart(15, '0')}${counter.toString(36).padStart(4, '0')}${writer}`
 
+/** The time that a stamp was made at, by the clock of its writer. */
+export const msOf = (stamp: Stamp): number => Number(stamp.slice(0, 15))
+
 /** Stamps are `<ms as 15 digits><counter as 4 base36 digits><writer>`, so string order is (ms, counter, writer) order. */
 export const createClock = (writer: string): Clock => {
   let ms = 0
@@ -32,7 +35,7 @@ export const createClock = (writer: string): Clock => {
       return format(ms, counter, writer)
     },
     observe: stamp => {
-      const seenMs = Number(stamp.slice(0, 15))
+      const seenMs = msOf(stamp)
       const seenCounter = parseInt(stamp.slice(15, 19), 36)
       if (seenMs > ms || (seenMs === ms && seenCounter > counter)) {
         ms = seenMs
