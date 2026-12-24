@@ -10,10 +10,6 @@ import { addSite, connected, control, digest, fits, serviceState, signIn, SITE }
 
 const MIB = 1_048_576
 
-test.beforeEach(async ({ page }) => {
-  await control(page, 'reset')
-})
-
 const sha = (bytes: Buffer) => createHash('sha256').update(bytes).digest('hex')
 
 test('a storage added in the dialog asks for a sign-in, and the window it opens signs it in', async ({ page }) => {

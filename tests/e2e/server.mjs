@@ -37,11 +37,17 @@ const fileFor = pathname => {
   return existsSync(path) && statSync(path).isFile() ? path : null
 }
 
-const site = createSiteService()
+// One for each browser context, which the fixture names in a cookie, so that journeys can run side by side.
+const sites = new Map()
+const siteOf = req => {
+  const name = /(?:^|;\s*)site=([\w-]+)/.exec(req.headers.cookie ?? '')?.[1]
+  if (!sites.has(name)) sites.set(name, createSiteService())
+  return sites.get(name)
+}
 
 createServer(async (req, res) => {
   const url = new URL(req.url ?? '/', 'http://localhost')
-  if (await site(req, res, url)) return
+  if (await siteOf(req)(req, res, url)) return
   const pathname = url.pathname
   const file = fileFor(pathname) ?? join(root, 'index.html')
   for (const rule of rules) {

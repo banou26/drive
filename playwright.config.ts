@@ -37,7 +37,7 @@ export const detectChromePath = (): string | undefined => {
 export default defineConfig({
   testDir: './tests/e2e',
   testMatch: '**/*.spec.ts',
-  workers: 1,
+  workers: process.env.CI ? 4 : 2,
   timeout: 60_000,
   expect: { timeout: 10_000 },
   reporter: 'line',

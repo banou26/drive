@@ -2,6 +2,7 @@
 import type { ConsoleMessage, Page } from '@playwright/test'
 import type { SeedPhotos } from '../fake/browser'
 
+import { randomUUID } from 'node:crypto'
 import { mkdtempSync, utimesSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -37,8 +38,10 @@ const serviceRefusal = (message: ConsoleMessage) => {
 
 export const test = base.extend<Options & Fixtures>({
   nativePicker: [false, { option: true }],
-  problems: [async ({ context, nativePicker }, use) => {
+  problems: [async ({ baseURL, context, nativePicker }, use) => {
     const problems: string[] = []
+    // The fake service under /__site/ that the e2e server keeps for this context alone.
+    await context.addCookies([{ name: 'site', value: randomUUID(), url: `${baseURL}/__site/` }])
     await context.exposeBinding('__reportViolation', (_source, line: string) => {
       problems.push(`policy: ${line}`)
     })

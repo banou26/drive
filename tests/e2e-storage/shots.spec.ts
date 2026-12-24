@@ -3,7 +3,7 @@
 import type { Page } from '@playwright/test'
 
 import { expect, shell, test, within } from '../e2e/fixture'
-import { addSite, control, signIn, SITE } from '../e2e/site-helpers'
+import { addSite, signIn, SITE } from '../e2e/site-helpers'
 import { createBucket, field, fillS3, go, seaweed, runTag, save, storageRow, uploaded } from './rig'
 
 const OUT = process.env.DRIVE_SHOTS ?? ''
@@ -72,7 +72,6 @@ for (const theme of ['light', 'dark'] as const) {
 
     test(`site storage screens in ${theme} at ${width}`, async ({ page }) => {
       const tag = `${theme}-${width}`
-      await control(page, 'reset')
       await page.setViewportSize({ width, height })
       await page.emulateMedia({ colorScheme: theme })
       await shell(page)

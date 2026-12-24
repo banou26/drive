@@ -4,7 +4,7 @@ import type { Page } from '@playwright/test'
 
 import { go } from '../e2e-storage/rig'
 import { barAction, expect, fake, grid, newFolder, rename, row, rowMenu, shell, test } from './fixture'
-import { addSite, control, digest, serviceState, SITE, signIn } from './site-helpers'
+import { addSite, digest, serviceState, SITE, signIn } from './site-helpers'
 
 const seed = async (page: Page, files: Record<string, string>) => {
   for (const [path, body] of Object.entries(files)) {
@@ -17,7 +17,6 @@ const onService = async (page: Page) => (await serviceState(page)).files
 const notice = (page: Page, text: string) => page.getByRole('status').filter({ hasText: text })
 
 const listed = async (page: Page, files: Record<string, string>) => {
-  await control(page, 'reset')
   await shell(page)
   await seed(page, files)
   await addSite(page)

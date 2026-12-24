@@ -29,10 +29,6 @@ const closeMenus = async (page: Page) => {
   await expect(page.getByRole('menu')).toHaveCount(0)
 }
 
-test.beforeEach(async ({ page }) => {
-  await control(page, 'reset')
-})
-
 test('shows uploaded and separately crawled files in grid view and manages replicas from the Providers menu', async ({ page }) => {
   await shell(page)
   await seedSite(page, 'external.txt', 'external text')

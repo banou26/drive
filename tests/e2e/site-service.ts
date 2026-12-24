@@ -24,7 +24,7 @@ const SIGN_IN = html('Sign in', `<button id="sign-in" type="button">Sign in</but
 const FORWARDED = ['range', 'content-range', 'content-type']
 
 export const createSiteService = () => {
-  let service = createMemoryService()
+  const service = createMemoryService()
   const sessions = new Set<string>()
   let release = () => {}
 
@@ -66,11 +66,6 @@ export const createSiteService = () => {
     'POST /forget': () => service.forget(),
     'POST /hold': hold,
     'POST /release': free,
-    'POST /reset': () => {
-      free()
-      service = createMemoryService()
-      sessions.clear()
-    },
   }
 
   const api = async (req: IncomingMessage, res: ServerResponse, path: string) => {
