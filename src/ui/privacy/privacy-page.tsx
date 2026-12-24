@@ -74,7 +74,8 @@ const PrivacyPage = () => {
         <p>
           Uploads that are waiting or running are listed in this browser's storage so they survive a reload: the file's
           name, size and target folder, and in browsers that support it a handle to the file on disk. An entry is removed
-          when its upload finishes or is cancelled.
+          when its upload finishes or is cancelled. A large file for a WebDAV server is written to this browser's storage on
+          your disk first, as the server gets it, and removed once it is sent.
         </p>
         <p>
           Your theme choice is kept in this browser, and so is a random value that Drive uses in the names of some files

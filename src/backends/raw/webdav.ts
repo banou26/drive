@@ -5,6 +5,7 @@ import { rawError } from '../raw'
 import { brief, collect, drain, emptyStream, failure, lazyStream, MAX_BUFFERED, rangeOf, send } from './http'
 import { isStillAt } from './move'
 import { probe } from './probe'
+import { throughDisk } from './spool'
 import { xmlAll, xmlText } from './xml'
 
 const PROPS = '<?xml version="1.0" encoding="utf-8"?><d:propfind xmlns:d="DAV:"><d:prop><d:resourcetype/>'
@@ -19,7 +20,10 @@ const authorization = (auth: WebDavAuth): Record<string, string> => {
 
 const decodePath = (path: string) => path.split('/').map(segment => decodeURIComponent(segment)).join('/')
 
-/** One WebDAV collection, every request made by this browser. A stream put is held in memory, up to `MAX_BUFFERED`. */
+/** A longer stream goes through the disk where it can, since several are sent at a time. */
+const IN_MEMORY = 32 * 1_048_576
+
+/** One WebDAV collection, every request made by this browser. No browser sends every server a stream, so one is gathered first. */
 export const createWebDavStore = (config: WebDavConfig): RawStore => {
   const auth = authorization(config.auth)
   const base = decodePath(new URL(config.url).pathname)
@@ -93,19 +97,22 @@ export const createWebDavStore = (config: WebDavConfig): RawStore => {
     put: async (path, data, options = {}) => {
       const { createOnly, signal, onProgress } = options
       if (createOnly && (await size(path)) !== null) throw rawError('exists', `${path} already exists`)
-      const body = data instanceof Blob ? data : await collect(data, MAX_BUFFERED, signal)
       const headers: Record<string, string> = createOnly ? { 'if-none-match': '*' } : {}
-      await makeParents(path)
-      let response = await call('PUT', urlOf(path), { headers, body, signal })
-      if (response.status === 409) {
-        drain(response)
-        made.clear()
+      const upload = async (body: BodyInit) => {
         await makeParents(path)
-        response = await call('PUT', urlOf(path), { headers, body, signal })
+        let response = await call('PUT', urlOf(path), { headers, body, signal })
+        if (response.status === 409) {
+          drain(response)
+          made.clear()
+          await makeParents(path)
+          response = await call('PUT', urlOf(path), { headers, body, signal })
+        }
+        drain(response)
+        if (response.status === 412) throw rawError('exists', `${path} already exists`)
+        if (!response.ok) throw failure(response, 'PUT')
       }
-      drain(response)
-      if (response.status === 412) throw rawError('exists', `${path} already exists`)
-      if (!response.ok) throw failure(response, 'PUT')
+      if (data instanceof Blob) await upload(data)
+      else if (data.size <= IN_MEMORY || !await throughDisk(data, upload, signal)) await upload(await collect(data, MAX_BUFFERED, signal))
       onProgress?.(data.size)
     },
     read: (path, start, end, signal) => {

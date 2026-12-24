@@ -3,7 +3,7 @@ import type { RawError } from '../raw'
 import { concat, createQueue } from '../../crypto/bytes'
 import { rawError } from '../raw'
 
-/** The most a store holds in memory for one object: a WebDAV stream put, or a read from a host that ignores Range. */
+/** The most a store holds in memory for one object: a WebDAV stream put that cannot go through the disk, or a read from a host that ignores Range. */
 export const MAX_BUFFERED = 256 * 1_048_576
 
 export type Data = Blob | { size: number, stream: ReadableStream<Uint8Array> }

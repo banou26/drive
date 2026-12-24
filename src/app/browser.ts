@@ -5,6 +5,7 @@ import type { VideoFrames } from '../transfer/video-thumbs'
 import type { App } from './app'
 
 import { createIdbLocalHandles } from '../backends/local-handles'
+import { clearSpool } from '../backends/raw/spool'
 import { browserChannel, browserLocks, keepSynced, pageChannel } from '../library/browser'
 import { createMediaWorker } from '../media/client'
 import { browserPresence } from '../transfer/browser'
@@ -81,6 +82,7 @@ export const startApp = (platform: Platform, providers: ReadonlyMap<string, Site
     providers,
   })
   keepSynced(app.sync)
+  void clearSpool()
   window.addEventListener('beforeunload', event => {
     if (app.state().session?.busy()) event.preventDefault()
   })

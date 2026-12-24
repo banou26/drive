@@ -2,8 +2,11 @@
 // adds CORS, the folder through a picker that answers a real directory handle from the origin's private file system.
 import type { Page } from '@playwright/test'
 
+import { createHash, randomBytes } from 'node:crypto'
+
 import { expect, grid, rename, row, rowMenu, shell, test, within } from '../e2e/fixture'
 import { png } from '../e2e/make-media'
+import { digest } from '../e2e/site-helpers'
 import { dav, davFolder, field, go, opensImage, paths, runTag, save, storageMenu, storageRow, stored, text, uploaded, withThumbnail } from './rig'
 
 const addDialog = async (page: Page, kind: string, name: string) => {
@@ -33,6 +36,30 @@ test('a WebDAV storage with a password takes an upload as the default, and the f
   await uploaded(page, 'green.png', png(5, 3, [0, 200, 0]))
   await expect.poll(() => paths(davFolder(), 'objects'), { timeout: 15_000 }).toEqual(withThumbnail(/^objects\/[0-9a-f-]{36}-[0-9a-f]{32}$/))
   await opensImage(page, 'green.png')
+})
+
+/** How many files wait on the disk to be sent. */
+const onDisk = (page: Page) =>
+  within(page.evaluate(async () => {
+    const folder = await (await navigator.storage.getDirectory()).getDirectoryHandle('drive-spool')
+    return (await Array.fromAsync((folder as unknown as { keys: () => AsyncIterable<string> }).keys())).length
+  }), 'the files on the disk')
+
+test('a film goes to a WebDAV storage through the disk, and is whole when it is read back', async ({ page }) => {
+  await shell(page)
+  await addDav(page)
+  await storageMenu(page, 'Dav', 'Make default')
+  const waiting: number[] = []
+  await page.route(`${dav().url}**`, async route => {
+    if (route.request().method() === 'PUT') waiting.push(await onDisk(page))
+    await route.continue()
+  })
+
+  await go(page, 'Files')
+  const film = randomBytes(33 * 1_048_576)
+  await uploaded(page, 'film.mkv', film)
+  expect([waiting, await onDisk(page)]).toEqual([[1], 0])
+  expect(await digest(page, 'film.mkv')).toBe(createHash('sha256').update(film).digest('hex'))
 })
 
 test('files that were on a WebDAV server before are renamed, copied, moved and deleted for good there', async ({ page }) => {

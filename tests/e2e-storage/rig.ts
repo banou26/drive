@@ -120,7 +120,7 @@ const opened = async (page: Page, name: string) => {
   return viewer
 }
 
-/** Opens the text `name` in the viewer. A journey that counts what is stored takes texts: a picture gets a small one 5 s later. */
+/** Opens the text `name` in the viewer. A journey that counts what is stored takes texts: a picture gets a small one beside it. */
 export const opensText = async (page: Page, name: string, said: string) => {
   await expect((await opened(page, name)).locator('pre')).toHaveText(said, { timeout: 15_000 })
   await page.keyboard.press('Escape')
