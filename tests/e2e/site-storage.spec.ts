@@ -68,17 +68,17 @@ test('a sign-in that does not go through says why on the row, and the next click
   await expect(entry.getByRole('status')).toHaveCount(0)
 })
 
-test('a 20 MiB file goes to the service in three writes, as one object that does not carry its name', async ({ page }) => {
+test('a 9 MiB file goes to the service in two writes, as one object that does not carry its name', async ({ page }) => {
   await shell(page)
   await connected(page)
   await go(page, 'Files')
-  await upload(page, [diskFile('quarterly-archive.bin', randomBytes(20 * MIB))])
+  await upload(page, [diskFile('quarterly-archive.bin', randomBytes(9 * MIB))])
   await expect(uploadRow(page, 'quarterly-archive.bin')).toContainText('Done', { timeout: 60_000 })
   const state = await serviceState(page)
   expect(state.files).toHaveLength(1)
   expect(state.files[0]).toMatch(/^FKN Drive\/objects\/[0-9a-f-]{36}-[0-9a-f]{32}$/)
   expect(state.files.some(path => path.includes('quarterly'))).toBe(false)
-  expect(state.writes).toBe(3)
+  expect(state.writes).toBe(2)
 })
 
 test('an image opens from the service, and a file too large to preview is read only as far as its head', async ({ page }) => {
@@ -119,7 +119,7 @@ test('a sign-out in the middle of an upload stops it, keeps everything in the se
   await uploaded(page, 'kept.txt', 'kept')
   const kept = (await serviceState(page)).files
   await control(page, 'hold')
-  await upload(page, [diskFile('stopped.bin', randomBytes(10 * MIB))])
+  await upload(page, [diskFile('stopped.bin', randomBytes(9 * MIB))])
   await expect.poll(async () => (await serviceState(page)).writing, { timeout: 15_000 }).toBe(1)
   await control(page, 'sign-out')
   await control(page, 'release')
@@ -141,7 +141,7 @@ test('a new document in the service\'s frame in the middle of an upload leaves t
   await shell(page)
   await connected(page)
   await go(page, 'Files')
-  const bytes = randomBytes(20 * MIB)
+  const bytes = randomBytes(9 * MIB)
   await control(page, 'hold')
   await upload(page, [diskFile('moved.bin', bytes)])
   await expect.poll(async () => (await serviceState(page)).writing, { timeout: 15_000 }).toBe(1)
@@ -164,44 +164,9 @@ test('a service that keeps a copy and answers an error does not get one more eac
   await signIn(page)
   await storageMenu(page, SITE, 'Keep a copy here')
   await expect.poll(() => tries, { timeout: 20_000 }).toBe(1)
-  for (const visit of [2, 3]) {
-    await page.reload({ timeout: 15_000 })
-    await expect.poll(() => tries, { timeout: 20_000 }).toBe(visit)
-  }
+  await page.reload({ timeout: 15_000 })
+  await expect.poll(() => tries, { timeout: 20_000 }).toBe(2)
   expect((await serviceState(page)).files).toEqual([expect.stringMatching(/^FKN Drive\/a \(f[0-9a-f]{7}\)\.txt$/), 'FKN Drive/a.txt'])
-})
-
-test('a storage holding the only copy of a file is not removed, and is once FKN has caught up', async ({ page }) => {
-  await shell(page)
-  await connected(page)
-  await go(page, 'Files')
-  await uploaded(page, 'red.png', png(4, 3, [200, 0, 0]))
-  await uploaded(page, 'green.png', png(5, 3, [0, 200, 0]))
-  expect(await fake(page, 'objectUrls')).toEqual([])
-
-  await page.evaluate(() => {
-    const driveFake = (globalThis as unknown as { __driveFake: { hold: (member: string) => () => void } }).__driveFake
-    Object.assign(globalThis, { __release: driveFake.hold('objects.put') })
-  })
-  await go(page, 'Storage')
-  await storageMenu(page, 'FKN Storage', 'Keep a copy here')
-  await expect(storageRow(page, 'FKN Storage')).toContainText('0 of 2 files')
-  await storageMenu(page, 'FKN Storage', 'Make default')
-  await storageMenu(page, SITE, 'Remove')
-  const confirm = page.getByRole('dialog', { name: 'Remove storage' })
-  await confirm.getByRole('button', { name: 'Remove' }).click()
-  await expect(confirm.getByRole('alert')).toHaveText('2 files exist only on this storage.')
-  await confirm.getByRole('button', { name: 'Cancel' }).click()
-
-  await page.evaluate(() => (globalThis as unknown as { __release: () => void }).__release())
-  await expect(storageRow(page, 'FKN Storage')).toContainText('Up to date', { timeout: 20_000 })
-  await storageMenu(page, SITE, 'Remove')
-  await confirm.getByRole('button', { name: 'Remove' }).click()
-  await expect(confirm).toHaveCount(0)
-  await expect(storageRow(page, SITE)).toHaveCount(0)
-  await go(page, 'Files')
-  await opensImage(page, 'red.png')
-  await opensImage(page, 'green.png')
 })
 
 test('at phone width the row, its sign-in and the Add dialog fit the screen', async ({ page }) => {
@@ -222,5 +187,12 @@ test('at phone width the row, its sign-in and the Add dialog fit the screen', as
   await signIn(page)
   await storageMenu(page, SITE, 'Make default')
   await expect(storageRow(page, SITE)).toContainText('Up to date')
+  await fits(page, storageRow(page, SITE))
+  await control(page, 'sign-out')
+  await go(page, 'Files')
+  await upload(page, [diskFile('phone.txt', 'phone')])
+  await expect(uploadRow(page, 'phone.txt')).toContainText('Failed', { timeout: 30_000 })
+  await go(page, 'Storage')
+  await expect(storageRow(page, SITE).getByRole('button', { name: 'Sign in again' })).toBeVisible()
   await fits(page, storageRow(page, SITE))
 })

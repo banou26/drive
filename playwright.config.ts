@@ -40,7 +40,8 @@ export default defineConfig({
   workers: process.env.CI ? 4 : 2,
   timeout: 60_000,
   expect: { timeout: 10_000 },
-  reporter: 'line',
+  // With the time each took.
+  reporter: process.env.CI ? 'list' : 'line',
   outputDir: 'test-results',
   use: {
     baseURL: `http://127.0.0.1:${PORT}`,

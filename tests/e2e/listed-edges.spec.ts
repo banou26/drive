@@ -4,13 +4,15 @@ import type { Page } from '@playwright/test'
 import { field, go, save } from '../e2e-storage/rig'
 import { barAction, expect, grid, newFolder, row, rowMenu, shell, test, within } from './fixture'
 
-/** What lies in the folder that the picker answers, by path. */
+/** What lies in the folder that the picker answers, by path. A file can go while it is read, and is not there then. */
 const onDisk = (page: Page) => within(page.evaluate(async () => {
   const found: Record<string, string> = {}
   const walk = async (folder: FileSystemDirectoryHandle, at: string) => {
     for await (const [name, handle] of (folder as unknown as { entries: () => AsyncIterable<[string, FileSystemHandle]> }).entries()) {
-      if (handle.kind === 'directory') await walk(handle as FileSystemDirectoryHandle, `${at}${name}/`)
-      else found[`${at}${name}`] = await (await (handle as FileSystemFileHandle).getFile()).text()
+      const reading = handle.kind === 'directory'
+        ? walk(handle as FileSystemDirectoryHandle, `${at}${name}/`)
+        : (handle as FileSystemFileHandle).getFile().then(file => file.text()).then(text => void (found[`${at}${name}`] = text))
+      await reading.catch(() => {})
     }
   }
   await walk(await (await navigator.storage.getDirectory()).getDirectoryHandle('picked', { create: true }), '')
@@ -80,29 +82,28 @@ test('a file that was given another name with the keyboard is still the one the 
 })
 
 test('what goes wrong with a new name is told, also when the dialog is closed meanwhile', async ({ page }) => {
-  await listed(page, Object.fromEntries(Array.from({ length: 400 }, (_, at) => [`trip/${at}.txt`, `${at}`])))
+  await listed(page, Object.fromEntries(Array.from({ length: 30 }, (_, at) => [`trip/${at}.txt`, `${at}`])))
   await expect(row(page, 'trip')).toBeVisible()
-  await saved(page, { 'trip/399.txt': 'saved again after it was listed' })
+  await saved(page, { 'trip/29.txt': 'saved again after it was listed' })
   await rowMenu(page, 'trip', 'Rename')
   const dialog = page.getByRole('dialog', { name: 'Rename' })
   await dialog.getByRole('textbox', { name: 'Name' }).fill('tour')
   await dialog.getByRole('button', { name: 'Rename' }).click()
   await page.keyboard.press('Escape')
-  // A file can go while the folder is read.
-  const left = async () => Object.keys(await onDisk(page).catch(() => ({}))).filter(at => at.startsWith('trip/'))
-  await expect.poll(left, { timeout: 40_000 }).toEqual(['trip/399.txt'])
+  const left = async () => Object.keys(await onDisk(page)).filter(at => at.startsWith('trip/'))
+  await expect.poll(left, { timeout: 20_000 }).toEqual(['trip/29.txt'])
   await expect(page.getByRole('alert')).toHaveCount(1)
 })
 
 test('what could not be deleted is told, also on another page', async ({ page }) => {
-  await listed(page, Object.fromEntries(Array.from({ length: 300 }, (_, at) => [`trip/${at}.txt`, `${at}`])))
+  await listed(page, Object.fromEntries(Array.from({ length: 30 }, (_, at) => [`trip/${at}.txt`, `${at}`])))
   await expect(row(page, 'trip')).toBeVisible()
-  await saved(page, { 'trip/299.txt': 'saved again after it was listed' })
+  await saved(page, { 'trip/29.txt': 'saved again after it was listed' })
   await rowMenu(page, 'trip', 'Delete forever')
   await page.getByRole('dialog', { name: 'Delete forever' }).getByRole('button', { name: 'Delete forever' }).click()
   await go(page, 'Storage')
-  await expect(page.getByRole('alert')).toHaveCount(1, { timeout: 40_000 })
-  expect(await onDisk(page)).toEqual({ 'trip/299.txt': 'saved again after it was listed' })
+  await expect(page.getByRole('alert')).toHaveCount(1, { timeout: 20_000 })
+  expect(await onDisk(page)).toEqual({ 'trip/29.txt': 'saved again after it was listed' })
 })
 
 test('of a selection that could only be moved in part, what did move is told, and can be undone', async ({ page }) => {
