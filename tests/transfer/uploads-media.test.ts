@@ -7,7 +7,7 @@ import type { PackWriter } from '../../src/transfer/packs'
 import { createHash } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 
-import { describe, expect, test } from 'vite-plus/test'
+import { describe, expect, test, vi } from 'vite-plus/test'
 
 import { createFknBackend } from '../../src/backends/fkn'
 import { FKN_BACKEND, isFile } from '../../src/domain/types'
@@ -301,6 +301,16 @@ describe('pictures', () => {
     expect(thumbs?.tint).toBe('#102030')
     expect(await createPackReader({ parts: { library: setup.library, backends: () => setup.backends } }).read(thumbs!.grid)).toEqual(PICTURE)
     expect(contentOf(setup, 'notes.txt')?.thumbs).toBeUndefined()
+  })
+
+  test('the pictures of several photos are stored together, as soon as the last upload is done', async () => {
+    const setup = await rig()
+    const uploads = setup.start({ media: fakeMedia(), packs: packWriter(setup).packs })
+    await uploads.add(picked([photo('a.png'), photo('b.png', png(640, 480, 33)), photo('c.png', png(640, 480, 34)), text('notes.txt', 'hello')]), null)
+    await done(uploads)
+    const packsOf = () => ['a.png', 'b.png', 'c.png'].map(name => contentOf(setup, name)?.thumbs?.grid.pack)
+    await vi.waitFor(() => expect(packsOf()).toEqual(Array(3).fill(expect.any(String))))
+    expect(new Set(packsOf()).size).toBe(1)
   })
 
   test('a video gets its poster and previews after its commit, read from the picked file', async () => {

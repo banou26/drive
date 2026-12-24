@@ -15,6 +15,8 @@ export type FactFinder = {
   known: (id: Id) => Promise<Facts>
   forget: (id: Id) => void
   thumbnail: (contentId: Id, source: Blob, kind: Media['kind']) => void
+  /** Stores the pictures of photos asked for until now once they are made, rather than wait for others to store with them. */
+  store: () => void
   close: () => void
 }
 
@@ -52,6 +54,9 @@ export const createFactFinder = (options: { media: MediaTools, packs?: PackWrite
         const made = closed ? null : await media.thumb(source).catch(() => null)
         if (made && !closed) packs.add(contentId, made.bytes, made.tint)
       })
+    },
+    store: () => {
+      thumbing = thumbing.then(() => packs?.flush())
     },
     close: () => {
       closed = true

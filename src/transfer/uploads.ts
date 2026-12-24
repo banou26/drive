@@ -56,6 +56,7 @@ export const createUploads = (options: UploadsOptions): Uploads => {
   }
 
   const find = (id: Id) => jobs.find(job => job.id === id)
+  const isBusy = () => jobs.some(job => ACTIVE.has(job.phase))
 
   const save = (job: UploadJob): Promise<void> =>
     (job.phase === 'done' || job.phase === 'cancelled'
@@ -108,6 +109,7 @@ export const createUploads = (options: UploadsOptions): Uploads => {
     void options.refreshQuota().catch(() => {})
     const source = sources.get(job.id)
     if (known.media && source) facts.thumbnail(job.contentId, source, known.media.kind)
+    if (!isBusy()) facts.store()
   }
 
   const uploaded = async (id: Id, stored: Stored) => {
@@ -300,7 +302,7 @@ export const createUploads = (options: UploadsOptions): Uploads => {
       jobs = kept
       publish()
     },
-    busy: () => jobs.some(job => ACTIVE.has(job.phase)),
+    busy: isBusy,
     recover,
     close: () => {
       closed = true
