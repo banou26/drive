@@ -77,6 +77,15 @@ check(carriers.join() === 'heif/libheif.js', `the HEIF decoder is in ${carriers.
 check(!/\bhttps?:\/\/[^\s'"`)]*heif/i.test(text), 'a built file loads the HEIF decoder from another host')
 check(read('licenses/libheif.txt').includes('GNU LESSER GENERAL PUBLIC LICENSE'), 'licenses/libheif.txt is missing')
 
+// One package from the app, one from a worker and one that is copied, then the fonts, whose names end in a hash.
+const licenses = read('licenses/all.txt')
+for (const name of ['preact', 'lfa-ponyfill', 'libheif-js']) check(licenses.includes(`\n${name} `), `licenses/all.txt does not name ${name}`)
+for (const { name } of files) {
+  const font = /^(.+)-[\w-]{8}(\.(?:woff2?|otf|ttf))$/.exec(name)
+  if (font) check(licenses.includes(`${font[1]}${font[2]}`), `licenses/all.txt does not name the font ${name}`)
+}
+check(!/^\S+ \d\S*, A?GPL/m.test(licenses), 'a package under the GPL is shipped')
+
 // A Node builtin the bundler could not supply is replaced by an empty stub, and what imports it breaks when it runs.
 for (const entry of files.filter(each => each.name.endsWith('.js'))) {
   const path = join(entry.parentPath, entry.name)

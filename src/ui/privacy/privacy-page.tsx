@@ -185,6 +185,10 @@ const PrivacyPage = () => {
           file of its group is deleted. A link to a folder or an album has small pictures of its own, which are removed
           when you stop sharing it.
         </p>
+        <h2>Licences</h2>
+        <p>
+          <a href="/licenses/all.txt" target="_blank" rel="noopener">Software and fonts that Drive includes</a>
+        </p>
         <h2>Contact</h2>
         <p>
           <a href="mailto:admin@horionsoftware.com">admin@horionsoftware.com</a>

@@ -10,6 +10,8 @@ import preact from '@preact/preset-vite'
 import { nodePolyfills } from 'vite-plugin-node-polyfills'
 import { build, defineConfig, lazyPlugins } from 'vite-plus'
 
+import { licensesOf } from './scripts/licenses.mjs'
+
 type Reply = { setHeader: (name: string, value: string) => void, end: (body: string | Buffer) => void }
 
 type Pattern = { group?: string[], regex?: string, message: string }
@@ -103,6 +105,19 @@ const TYPES: Record<string, string> = { wasm: 'application/wasm', js: 'text/java
 
 const vendorFile = (name: string) => readFile(resolve('node_modules', VENDOR_ASSETS[name] ?? ''))
 
+/** The paths of all that the app and its workers are bundled from. A worker's bundle is made before the app's. */
+const bundled = new Set<string>()
+
+const bundledFrom = (): Plugin => ({
+  name: 'drive-bundled-from',
+  apply: 'build',
+  generateBundle: (_, bundle) => {
+    for (const output of Object.values(bundle)) {
+      for (const path of output.type === 'chunk' ? output.moduleIds : output.originalFileNames) bundled.add(path)
+    }
+  },
+})
+
 /** Files copied as they are from packages: libav's worker and wasm under `/player/`, libheif under `/heif/`, and their licences. */
 const vendorAssets = (): Plugin => ({
   name: 'drive-vendor-assets',
@@ -119,6 +134,8 @@ const vendorAssets = (): Plugin => ({
   },
   generateBundle: async function () {
     for (const name of Object.keys(VENDOR_ASSETS)) this.emitFile({ type: 'asset', fileName: name, source: await vendorFile(name) })
+    const copied = Object.values(VENDOR_ASSETS).map(path => `node_modules/${path}`)
+    this.emitFile({ type: 'asset', fileName: 'licenses/all.txt', source: licensesOf([...bundled, ...copied]) })
   },
 })
 
@@ -345,6 +362,8 @@ export default defineConfig(() => {
         { find: /^react-dom\/client$/, replacement: 'preact/compat/client' },
         { find: /^react-dom$/, replacement: 'preact/compat' },
         { find: /^react$/, replacement: 'preact/compat' },
+        // Under the GPL, and every browser has by now what jassub takes it for.
+        { find: /^rvfc-polyfill$/, replacement: resolve('scripts/nothing.mjs') },
       ],
     },
     optimizeDeps: {
@@ -355,6 +374,7 @@ export default defineConfig(() => {
       target: 'esnext',
       outDir: 'build',
     },
+    worker: { plugins: () => [bundledFrom()] },
     plugins: lazyPlugins(() => [
       // These shims are for the browser. In the test runner they would stand in for Node's own process and hide its env.
       ...(process.env.VITEST ? [] : [
@@ -373,6 +393,7 @@ export default defineConfig(() => {
       noStubbedBuiltins(),
       brokerFrame(mock),
       serviceWorker(mock),
+      bundledFrom(),
       vendorAssets(),
       preact({ jsxImportSource: '@emotion/react' }),
     ]),
