@@ -182,6 +182,12 @@ export const createFolderSync = (options: {
     setTimer()
   }
 
+  /** After something was done: only the next look tells whether that was all. */
+  const lookAgain = () => {
+    isSettled = false
+    ask(SOON_MS)
+  }
+
   /** Leaves something alone for a while, which is twice as long each time. */
   const hold = (key: string, { first = FIRST_RETRY_MS, most = LAST_RETRY_MS, isFull = false, isClosed = false, size = 0 } = {}) => {
     const before = failures.get(key)
@@ -298,7 +304,7 @@ export const createFolderSync = (options: {
       for (const path of placesOf(step)) touched.set(path, begun)
       running.delete(step)
       // What waited for these can go on now.
-      if (queue.length === 0 && running.size === 0) ask(SOON_MS)
+      if (queue.length === 0 && running.size === 0) lookAgain()
       pump()
     }))
   }
@@ -327,7 +333,7 @@ export const createFolderSync = (options: {
         held++
       }).finally(() => {
         hashing.delete(path)
-        if (unclear.length === 0 && hashing.size === 0) ask(SOON_MS)
+        if (unclear.length === 0 && hashing.size === 0) lookAgain()
         learn()
       }))
     }
@@ -454,7 +460,7 @@ export const createFolderSync = (options: {
     }
     skipped = skippedIn(plans, [...shut].flatMap(([dir, isShut]) => (isShut ? [dir] : [])))
     if (!isSettled) ask(APART_MS)
-    if (noting.length + telling.length > 0) ask(SOON_MS)
+    if (noting.length + telling.length > 0) lookAgain()
     await settle(noting.map(step => ({ step, made: {} })))
     if (telling.length === 0) return
     const view = library.view()

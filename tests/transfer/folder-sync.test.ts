@@ -43,6 +43,16 @@ test('a folder with files and a Drive with others come to hold both', async () =
   expect(mac.brought.sort()).toEqual(['a.txt', 'b.txt'])
 })
 
+test.for([
+  ['files that both have already', { 'a.txt': 'the same' }, { 'a.txt': 'the same' }],
+  ['two files of one name', { 'a.txt': 'of the folder' }, { 'a.txt': 'of Drive' }],
+  ['folders of the disk', { 'trip/old/a.txt': 'deep', 'trip/b.txt': 'one' }, {}],
+  ['folders of Drive', {}, { 'trip/old/a.txt': 'deep', 'trip/b.txt': 'one' }],
+] as const)('with %s nobody hears that all is done before it is', async ([, files, inDrive]) => {
+  const { mac } = await together(files, inDrive)
+  expect(mac.states.map(({ status }) => status).filter((status, index, all) => status !== all[index - 1])).toEqual(['working', 'same'])
+})
+
 test('a folder renamed on the disk beside others stays the same one in Drive, with all in it, also what was changed there, so its link and star stay', async () => {
   const names = ['Trip', 'Trip/Old', 'Trip/a.txt', 'Trip/b.txt', 'Trip/Old/c.txt']
   const { world, web, mac } = await together({ 'notes.txt': 'notes', 'Trip/a.txt': 'one', 'Trip/b.txt': 'two', 'Trip/Old/c.txt': 'number six' })
