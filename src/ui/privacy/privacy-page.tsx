@@ -66,21 +66,23 @@ const PrivacyPage = () => {
           cannot read a file's content, name, folder or type.
         </p>
         <p>
-          Names, folders and each file's key are kept in a library that is encrypted under your account key and stored as
-          small files in your account. Their paths hold a random id made for each browser session that changed something,
-          and a counter. FKN can see how many of these files exist, how large they are and when they were written.
+          Names, folders, albums, each file's key and hash, and a photo's date, camera and place are kept in a library
+          that is encrypted under your account key and stored as small files in your account. Their paths hold a random
+          id made for each browser session that changed something, and a counter. FKN can see how many of these files
+          exist, how large they are and when they were written.
         </p>
         <h2>On this device</h2>
         <p>
-          Uploads that are waiting or running are listed in this browser's storage so they survive a reload: the file's
-          name, size and target folder, and in browsers that support it a handle to the file on disk. An entry is removed
-          when its upload finishes or is cancelled. A large file for a WebDAV server is written to this browser's storage on
-          your disk first, as the server gets it, and removed once it is sent.
+          Uploads that have not finished are listed in this browser's storage so they survive a reload. An entry holds
+          the file's name, size, type, date and target folder, and in browsers that support it a handle to the file on
+          disk. Until the file is saved in your library it can also hold the file's key. An entry is removed when its
+          upload finishes or is cancelled. A large file for a WebDAV server is written to this browser's storage on your
+          disk first, as the server gets it, and removed once it is sent.
         </p>
         <p>
-          Your theme choice is kept in this browser, and so is a random value that Drive uses in the names of some files
-          on storage you add. The list of your files is held in memory only and is not written to disk, unless you sync a
-          folder both ways.
+          Your choice of theme, of list or grid, and of ambient mode for videos is kept in this browser, and so is a
+          random value that Drive uses in the names of some files on storage you add. The list of your files is held in
+          memory only and is not written to disk, unless you sync a folder both ways.
         </p>
         <h2>On the network</h2>
         <p>
@@ -96,10 +98,14 @@ const PrivacyPage = () => {
         </p>
         <p>
           Your browser talks to that storage directly, so it sees your IP address. If an S3 host does not allow a read from
-          the browser, the read is made through the FKN relay as a link that opens one file for a few minutes. On S3
-          storage with encryption off, a file read this way passes through the FKN relay unencrypted. WebDAV storage is
-          never read through the relay. Your S3 secret key and your WebDAV passwords and tokens are never sent through
-          the relay.
+          the browser, the read is made through the FKN relay with a link that opens one file for 10 to 15 minutes, and
+          the relay keeps the answer in its cache for up to an hour. A file that is not encrypted passes through the FKN
+          relay unencrypted. WebDAV storage is never read through the relay. Your S3 secret key and your WebDAV passwords
+          and tokens are never sent through the relay.
+        </p>
+        <p>
+          Drive lists the files already on a storage you add, in Google Drive and OneDrive also those outside the folder it
+          uses. That list is kept encrypted in your FKN account until you remove the storage.
         </p>
         <p>
           A folder on this device is reached through your browser's file access. The browser keeps the handle to it, and
@@ -131,7 +137,8 @@ const PrivacyPage = () => {
           That service is reached through FKN's servers, so it sees an FKN address and not yours. What you upload and
           download there counts toward a daily volume: a free FKN account moves 5 GB a day at full speed and is slowed after
           that until the next day (UTC). Files there are encrypted in your browser unless you turn encryption off for that
-          storage. With encryption off, they pass through FKN's servers readable.
+          storage. With encryption off, the service can read them. FKN cannot: its servers only pass on a connection that
+          is encrypted between your browser and the service.
         </p>
         <p>
           What Drive stored in Google Drive or OneDrive is deleted there for good and does not go to that service's trash
