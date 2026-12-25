@@ -19,12 +19,12 @@ afterEach(() => {
 })
 
 /** One computer with a folder that is the same as Drive by now, and a person at Drive's page. */
-const together = async (files: Record<string, string> = {}, inDrive: Record<string, string> = {}) => {
+const together = async (files: Record<string, string> = {}, inDrive: Record<string, string> = {}, isWindows = false) => {
   const world = createFolderWorld()
   const web = await world.page()
   for (const [path, text] of Object.entries(inDrive)) web.put(path, text)
   await web.device.library.commit([])
-  const mac = await world.computer('mac', { files })
+  const mac = await world.computer('mac', { files, isWindows })
   mac.start()
   await world.pass(MINUTE)
   await web.sync()
@@ -165,6 +165,42 @@ test('files of a type that Chrome asks a person about before it moves one come, 
   expect(mac.files()).toEqual(inDrive())
   expect([fetched.count, hash.mock.calls.length]).toEqual([1, 0])
   expect(mac.state()).toEqual({ status: 'same', left: 0 })
+})
+
+test.for([
+  ['on a Mac', false, false],
+  ['on Windows', true, false],
+  ['on Windows while a program has it open', true, true],
+] as const)('a script that was changed on both sides is there twice in the end, and never more often: %s', async ([, isWindows, isHeld]) => {
+  const { world, web, mac, inDrive } = await together({ 'a.py': 'one' }, {}, isWindows)
+  mac.folder.write('a.py', 'of the folder')
+  web.edit('a.py', 'of Drive')
+  await web.device.library.commit([])
+  await mac.device.library.sync()
+  if (isHeld) {
+    mac.folder.held.set('a.py', true)
+    await world.pass(30 * MINUTE)
+    expect(Object.keys(mac.files())).toEqual(['a.py'])
+    mac.folder.held.clear()
+  }
+  await world.pass(30 * MINUTE)
+  await web.sync()
+  const both = { [`a (conflict ${new Date(world.server.time()).toLocaleDateString('sv')}).py`]: 'of the folder', 'a.py': 'of Drive' }
+  expect(mac.files()).toEqual(both)
+  expect(inDrive()).toEqual(both)
+})
+
+test('a program that rewrites each new file at once does not make Drive set the same one aside again and again', async () => {
+  const { world, web, mac } = await together({ 'a.py': 'one' })
+  const put = mac.folder.files.set.bind(mac.folder.files)
+  mac.folder.files.set = (path, file) => put(path, path.includes('(conflict ') && file.bytes === 'of the folder' ? { bytes: 'rewritten', modified: file.modified } : file)
+  mac.folder.write('a.py', 'of the folder')
+  web.edit('a.py', 'of Drive')
+  await web.device.library.commit([])
+  await mac.device.library.sync()
+  await world.pass(30 * MINUTE)
+  expect(mac.files()).toMatchObject({ 'a.py': 'of the folder' })
+  expect(Object.keys(mac.files()).length).toBeLessThan(15)
 })
 
 test.for(['comes', 'has another name'])('a tab lets go of the folder while Chrome still asks about a file that %s, of a type that it did not ask about before', async what => {

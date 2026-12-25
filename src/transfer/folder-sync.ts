@@ -72,7 +72,8 @@ const isBringing = (step: Step): step is Extract<Step, { do: 'take' | 'replace' 
 const RATE = 'rate'
 const DISK = 'disk'
 
-const keyOf = (step: Step) => JSON.stringify([step.do, placesOf(step), 'seen' in step ? step.seen : null, 'content' in step ? step.content : null])
+/** What a step is known by once it has failed. A `part` gets another new name each time, which is why that is left out. */
+const keyOf = (step: Step) => JSON.stringify([step.do, step.do === 'part' ? step.path : placesOf(step), 'seen' in step ? step.seen : null, 'content' in step ? step.content : null])
 const keyOfHash = (path: string, seen: Seen | null | undefined) => JSON.stringify(['hash', path, seen])
 
 const isInOrAbove = (a: string, b: string) => a === b || a.startsWith(`${b}/`) || b.startsWith(`${a}/`)

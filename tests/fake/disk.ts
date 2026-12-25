@@ -59,6 +59,8 @@ export const createDisk = ({ now = Date.now, knowsCase = true, files: first = {}
     closed: new Set<string>(),
     /** Folders that may be listed but not entered. A browser shows them as empty. */
     shut: new Set<string>(),
+    /** Files that a program has open on Windows, and whether others may read them meanwhile. Nobody else replaces, moves or removes one. */
+    held: new Map<string, boolean>(),
   }
 }
 

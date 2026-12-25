@@ -146,11 +146,12 @@ export const createFolderDisk = (root: FileSystemDirectoryHandle, id = '', now: 
       writable = await file.createWritable()
       await bytes.pipeThrough(counting).pipeTo(writable, { signal, preventClose: true })
       if (!await isAsSeen(path, isGone ? null : made ?? seen)) return null
-      const closing = now()
       await writable.close()
+      // Only now, as on Windows the browser marks the file as one from the web in the end, which gives it that time.
+      const closed = now()
       // Another one can be there by now, also with an older time, as from a backup.
       const written = seenIn(await file.getFile())
-      return written.size === size && written.modified <= closing ? written : null
+      return written.size === size && written.modified <= closed ? written : null
     } finally {
       await Promise.allSettled([writable?.abort(), bytes.cancel()])
     }
@@ -238,7 +239,13 @@ export const createFolderDisk = (root: FileSystemDirectoryHandle, id = '', now: 
       const written = await writeAt(to, null, file.stream(), signal)
       // A person who has removed the new one by now keeps the old one, which may be nowhere else.
       if (!written || !await isAsSeen(to, written)) return null
-      await remove(path, seen)
+      try {
+        await remove(path, seen)
+      } catch (error) {
+        // A program has the old one open, so the new one goes again: every try would leave one more.
+        await remove(to, written)
+        throw error
+      }
       return written
     },
     remove,

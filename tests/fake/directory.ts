@@ -44,17 +44,18 @@ type Watching = {
   room?: () => number
   /** A folder of Android has `move` too, but a file there cannot get another address. */
   isFixed?: boolean
+  isWindows?: boolean
 }
 
 /**
  * `disk` as a page gets it from the File System Access API, as measured in Chrome 158: a handle is a path, what is written is
  * in `<name>.crswap` beside it until it is closed, with the time of the last write, and nobody can remove either meanwhile.
  * `move` goes over what is there and keeps the time, and only an empty folder can be removed. Only what is written over
- * keeps its rights.
+ * keeps its rights. On Windows each file is marked as one from the web once it is written or moved, which gives it that time.
  * `cutIn` runs before each look and each write, where other programs come in between.
  */
-export const open = (disk: Disk, { cutIn = () => {}, permission = () => 'granted', now = Date.now, refuses = () => false, room = () => Infinity, isFixed = false }: Watching = {}): FileSystemDirectoryHandle => {
-  const { files, dirs, closed, shut, unreadable } = disk
+export const open = (disk: Disk, { cutIn = () => {}, permission = () => 'granted', now = Date.now, refuses = () => false, room = () => Infinity, isFixed = false, isWindows = false }: Watching = {}): FileSystemDirectoryHandle => {
+  const { files, dirs, closed, shut, unreadable, held } = disk
   const paths = new WeakMap<object, string>()
   const locked = new Set<string>()
 
@@ -73,7 +74,7 @@ export const open = (disk: Disk, { cutIn = () => {}, permission = () => 'granted
         if (unreadable.has(path)) throw error('NotReadableError')
         return guarded(new File([file.raw ?? file.bytes], nameOf(path), { lastModified: file.modified }), async () => {
           await cutIn()
-          if (files.get(path) !== file) throw error('NotReadableError')
+          if (files.get(path) !== file || held.get(path) === false) throw error('NotReadableError')
         }, file.size)
       },
       createWritable: async () => {
@@ -101,7 +102,8 @@ export const open = (disk: Disk, { cutIn = () => {}, permission = () => 'granted
             const isThere = done()
             if (raw.size > room()) throw error('QuotaExceededError')
             if (!isThere) throw error('NotFoundError')
-            files.set(place, { bytes, modified: written.modified, raw, isProgram: files.get(place)?.isProgram })
+            if (held.has(place)) throw error('InvalidStateError')
+            files.set(place, { bytes, modified: isWindows ? now() : written.modified, raw, isProgram: files.get(place)?.isProgram })
           },
           abort: () => void done(),
         })
@@ -119,8 +121,9 @@ export const open = (disk: Disk, { cutIn = () => {}, permission = () => 'granted
         if (!file || dir === undefined || (dir !== '' && !dirs.has(dir))) throw error('NotFoundError')
         const to = disk.spelled(joined(dir, name)) ?? joined(dir, name)
         if (dirs.has(to)) throw error('InvalidModificationError')
+        if (held.has(path) || held.has(to)) throw error('InvalidStateError')
         files.delete(path)
-        files.set(to, file)
+        files.set(to, isWindows ? { ...file, modified: now() } : file)
         path = to
         paths.set(handle, to)
       },
@@ -172,6 +175,7 @@ export const open = (disk: Disk, { cutIn = () => {}, permission = () => 'granted
         const there = disk.spelled(joined(path, name))
         if (there === undefined) throw error('NotFoundError')
         if (locked.has(there)) throw error('NoModificationAllowedError')
+        if (held.has(there)) throw error('InvalidStateError')
         if (!recursive && [...files.keys(), ...dirs].some(each => each.startsWith(`${there}/`))) throw error('InvalidModificationError')
         disk.remove(there)
       },

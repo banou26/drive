@@ -37,7 +37,8 @@ const history = async (seed: number): Promise<string[]> => {
       isCutting = false
     })
   }
-  const computers = [await world.computer('mac', { cutIn }), await world.computer('pc', { knowsCase: next() < 0.4, cutIn })]
+  const pc = await world.computer('pc', { isWindows: true, knowsCase: next() < 0.4, cutIn })
+  const computers = [await world.computer('mac', { cutIn }), pc]
   const people = createPeople({ web, computers, textOf: id => world.stored.get(id), isAnyoneElse: false, next, pick })
   const { log } = people
   /** Now and then something breaks off: before it is done, or after, when only the answer is lost. */
@@ -79,6 +80,11 @@ const history = async (seed: number): Promise<string[]> => {
       await pick(devices()).library.sync()
     } else if (turn < 0.65) {
       await pick(devices()).pass()
+    } else if (turn < 0.7) {
+      const { files, held } = pc.folder
+      if (held.size > 0) held.clear()
+      else if (files.size > 0) held.set(pick([...files.keys()]), next() < 0.5)
+      log.push(`pc has ${JSON.stringify([...held])} open`)
     } else {
       await world.pass(Math.floor(next() * 8_000))
     }
@@ -86,6 +92,7 @@ const history = async (seed: number): Promise<string[]> => {
     for (const computer of computers) await answer(computer)
   }
   isHome = true
+  pc.folder.held.clear()
   log.push('--- everybody goes home')
   let before = ''
   for (let round = 0, still = 0; still < 3; round++) {

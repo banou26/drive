@@ -97,7 +97,7 @@ export const createFolderWorld = ({ next = () => 0.5 }: { next?: () => number } 
    * `cutIn` runs before each look of the engine at the disk, and before each piece of a file it reads or writes. The clock of
    * the computer is `ahead` of the others.
    */
-  const computer = async (name: string, options: { knowsCase?: boolean, files?: Record<string, string>, cutIn?: () => Promise<void> | void, ahead?: number } = {}) => {
+  const computer = async (name: string, options: { knowsCase?: boolean, isWindows?: boolean, files?: Record<string, string>, cutIn?: () => Promise<void> | void, ahead?: number } = {}) => {
     const open = async () => {
       const device = await shared.device({
         now: () => server.time() + (options.ahead ?? 0),
@@ -167,7 +167,7 @@ export const createFolderWorld = ({ next = () => 0.5 }: { next?: () => number } 
         let room: Awaited<ReturnType<typeof self.quota>> | null = null
         const refreshQuota = async () => void (room = await self.quota())
         void refreshQuota()
-        const root = openFolder(folder, { now: tick, permission: () => self.permission, refuses: name => self.refuses(name), room: () => self.room, cutIn: async () => {
+        const root = openFolder(folder, { now: tick, isWindows: options.isWindows, permission: () => self.permission, refuses: name => self.refuses(name), room: () => self.room, cutIn: async () => {
           await alive()
           await options.cutIn?.()
           await alive()

@@ -11,7 +11,7 @@ import { open } from '../fake/directory'
 const NOTES = { size: 5, modified: 1 }
 
 /** A folder in which every write has a time of its own. `then` runs once, before the nth look at a file from now on. */
-const folder = (files: Record<string, string> = {}, permission?: () => PermissionState) => {
+const folder = (files: Record<string, string> = {}, options: { permission?: () => PermissionState, isWindows?: boolean } = {}) => {
   let time = 0
   let cut = { after: Infinity, run: () => {} }
   const now = () => ++time
@@ -19,7 +19,7 @@ const folder = (files: Record<string, string> = {}, permission?: () => Permissio
   const cutIn = () => {
     if (cut.after-- === 0) cut.run()
   }
-  return { on, disk: createFolderDisk(open(on, { now, permission, cutIn }), 'mine', now), then: (after: number, run: () => void) => void (cut = { after, run }) }
+  return { on, disk: createFolderDisk(open(on, { ...options, now, cutIn }), 'mine', now), then: (after: number, run: () => void) => void (cut = { after, run }) }
 }
 
 const bytes = (text: string) => new Blob([text]).stream()
@@ -73,7 +73,7 @@ test('a look fails when the folder cannot be read, or the browser would have to 
   const { on, disk } = folder({ 'a.txt': 'a' })
   on.closed.add('')
   await expect(disk.look()).rejects.toMatchObject({ name: 'NoModificationAllowedError' })
-  await expect(folder({}, () => 'prompt').disk.look()).rejects.toMatchObject({ name: 'NotAllowedError' })
+  await expect(folder({}, { permission: () => 'prompt' }).disk.look()).rejects.toMatchObject({ name: 'NotAllowedError' })
 })
 
 test('a new file comes to its place whole, with the folders it is in, and answers as the next look sees it', async () => {
@@ -191,11 +191,12 @@ test('an empty file that another program has opened as soon as it was made is wr
 const MOMENTS = Array.from({ length: 16 }, (_, after) => after)
 /** What a person saves has a new time, and what comes from a backup the one it had. */
 const SAVED = [{ bytes: 'saved' }, { bytes: 'saved long ago', modified: 1 }]
+const SAVED_ON = [false, true].flatMap(isWindows => SAVED.map(file => ({ isWindows, file })))
 const save = (on: Disk, path: string, file: typeof SAVED[number]) => (file.modified === undefined ? on.write(path, file.bytes) : on.place(path, { ...file, modified: file.modified }))
 
 test.for(['notes.txt', 'notes.py'].flatMap(name => MOMENTS.map(after => [name, after] as const)))('what a person saves as %s while Drive writes there stays, whenever it comes (%i)', async ([name, after]) => {
-  for (const [seen, file] of [NOTES, null].flatMap(each => SAVED.map(saved => [each, saved] as const))) {
-    const { on, disk, then } = folder(seen ? { [name]: 'notes' } : {})
+  for (const { seen, isWindows, file } of [NOTES, null].flatMap(each => SAVED_ON.map(saved => ({ seen: each, ...saved })))) {
+    const { on, disk, then } = folder(seen ? { [name]: 'notes' } : {}, { isWindows })
     let isSaved = false
     then(after, () => {
       save(on, name, file)
@@ -224,8 +225,8 @@ test('a file moves only while it is the one that was seen, and never onto anothe
 })
 
 test.for(['new.txt', 'new.py'].flatMap(to => MOMENTS.map(after => [to, after] as const)))('what a person saves at either place while a file moves to %s stays, whenever it comes (%i)', async ([to, after]) => {
-  for (const [path, file] of ['notes.txt', to].flatMap(each => SAVED.map(saved => [each, saved] as const))) {
-    const { on, disk, then } = folder({ 'notes.txt': 'notes' })
+  for (const { path, isWindows, file } of ['notes.txt', to].flatMap(each => SAVED_ON.map(saved => ({ path: each, ...saved })))) {
+    const { on, disk, then } = folder({ 'notes.txt': 'notes' }, { isWindows })
     let isSaved = false
     then(after, () => {
       save(on, path, file)
