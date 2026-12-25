@@ -46,12 +46,13 @@ if (fake) {
   check(!text.includes('The message cannot take these'), 'the picker of the package is present')
   check(html.includes(brokerFrameScript), 'the broker frame script is not inlined')
   check(headers.includes(hash), 'the policy does not allow the broker frame script hash')
-  check(directives.includes('connect-src \'self\' https:'), 'the policy does not have connect-src \'self\' https:')
-  check(!policy.split(/[\s;]+/).some(source => source.startsWith('http:')), 'the policy allows an http: source')
 }
 check(headers.includes('Content-Security-Policy: default-src \'self\''), '_headers has no policy')
 // Pages answers a missing /assets/ file with the HTML fallback under the same rule, and the edge keeps it.
 check(!/max-age=[1-9]|immutable/.test(headers), '_headers caches something for longer than Pages does')
+const CONNECT = 'connect-src \'self\' https: http://127.0.0.1:* http://localhost:*'
+check(directives.includes(CONNECT), `the policy does not have ${CONNECT}`)
+check(!directives.some(directive => directive !== CONNECT && directive.includes(' http:')), 'the policy allows an http: source elsewhere')
 const FRAMES = fake
   ? 'frame-src \'self\' https://fkn.app https://drive.google.com https://accounts.google.com https://drive.usercontent.google.com https://onedrive.live.com https://login.live.com'
   : 'frame-src \'self\' https://fkn.app'
