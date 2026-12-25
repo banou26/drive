@@ -109,9 +109,13 @@ const upToDate = async (page: Page) => {
   await go(page, 'Files')
 }
 
-const start = async (context: BrowserContext, page: Page, folder: string, question: string) => {
+const start = async (context: BrowserContext, page: Page, folder: string, question: string, inDrive: Record<string, string> = {}) => {
   const drop = await pickFrom(context, folder)
   await shell(page)
+  for (const [name, text] of Object.entries(inDrive)) {
+    await upload(page, [diskFile(name, text)])
+    await expect(uploadRow(page, name)).toContainText('Done')
+  }
   await drop(page)
   const dialog = await addFolder(page)
   await expect(dialog).toContainText(question)
@@ -129,7 +133,8 @@ test('a folder of this computer and Drive get each other\'s changes, also of a n
   await expect(uploadRow(page, 'drive.txt')).toContainText('Done')
   await expect.poll(() => look(folder), SLOW).toEqual({ 'drive.txt': 'of Drive', 'notes.txt': 'of the folder', 'trip/old/plan.txt': 'deep' })
 
-  // Of the other programs here.
+  // Of the other programs here. A file that is deleted while Drive still puts it there comes back.
+  await upToDate(page)
   renameSync(join(folder, 'notes.txt'), join(folder, 'Notes.txt'))
   put(folder, { 'new.txt': 'new', 'trip/old/plan.txt': 'changed' })
   rmSync(join(folder, 'drive.txt'))
@@ -150,6 +155,17 @@ test('a folder of this computer and Drive get each other\'s changes, also of a n
 
   await rowMenu(page, 'journey', 'Move to trash')
   await expect.poll(() => look(folder), SLOW).toEqual({ 'What_ 1_2.txt': 'of the folder', 'new.txt': 'new' })
+})
+
+test('a script that is another one in Drive is set aside once, and not again and again', async ({ context, page }, info) => {
+  test.setTimeout(300_000)
+  const folder = folderOf(info)
+  put(folder, { 'tool.py': 'of the folder' })
+  await start(context, page, folder, 'Add 1 file (13 B) from this folder to Drive, and 1 file (8 B) from Drive to this folder?', { 'tool.py': 'of Drive' })
+  const both = [[expect.stringMatching(/^tool \(conflict [-\d]+\)\.py$/), 'of the folder'], ['tool.py', 'of Drive']]
+  expect(Object.entries(look(folder))).toEqual(both)
+  await page.waitForTimeout(10_000)
+  expect(Object.entries(look(folder))).toEqual(both)
 })
 
 /** Opens a file, or makes it, as Outlook does: no other program reads, writes or deletes it until it is let go. */
