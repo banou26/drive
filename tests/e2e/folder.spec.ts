@@ -25,7 +25,7 @@ const change = (page: Page, files: Record<string, string | null>) =>
     }
   }, files), 'a change in the folder')
 
-/** The folder as a person sees it: the text of each file by its path. */
+/** The folder as a person sees it: the text of each file by its path, none for one that Drive moves at that moment. */
 const disk = (page: Page) =>
   within(page.evaluate(async () => {
     type Entries = { entries: () => AsyncIterable<[string, FileSystemDirectoryHandle | FileSystemFileHandle]> }
@@ -34,7 +34,7 @@ const disk = (page: Page) =>
       for await (const [name, handle] of (dir as unknown as Entries).entries()) {
         if (name.startsWith('.')) continue
         if (handle.kind === 'directory') await walk(handle, `${at}${name}/`)
-        else found[`${at}${name}`] = await (await handle.getFile()).text().catch(() => '')
+        else found[`${at}${name}`] = await handle.getFile().then(file => file.text()).catch(() => '')
       }
     }
     await walk(await (await navigator.storage.getDirectory()).getDirectoryHandle('disk', { create: true }), '')
