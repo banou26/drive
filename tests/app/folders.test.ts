@@ -13,6 +13,7 @@ import { createSession } from '../../src/app/session'
 import { createStorage } from '../../src/app/storage'
 import { createMemoryLocalHandles } from '../../src/backends/local-handles'
 import { agree } from '../../src/domain/folder-agreed'
+import { childrenOf } from '../../src/domain/tree'
 import { createMemoryJobStore } from '../../src/transfer/journal'
 import { open } from '../fake/directory'
 import { createDisk } from '../fake/disk'
@@ -401,6 +402,26 @@ test('FKN Desktop hears whether a folder is at work, and nothing for a person wi
   await session.folders.add(mac.handle, 'My files')
   session.close()
   expect(platform.idleSaid().slice(-2)).toEqual([false, undefined])
+})
+
+test('with a folder at rest FKN Desktop still waits for an upload, a change that is not stored yet and a link', async () => {
+  const { platform, session } = await startSession()
+  await session.folders.add(disk({ 'trip/a.txt': 'one' }).handle, 'My files')
+  await pass(MINUTE)
+  const trip = childrenOf(session.library.view(), null)[0]!.id
+  for (const [member, work] of [
+    ['objects.put', () => session.uploads.add([{ file: new File(['x'], 'x.txt'), path: [] }], null)],
+    ['files.write', () => session.actions.star([trip], true)],
+    ['objects.put', () => session.shares.create('folder', trip)],
+  ] as const) {
+    const release = platform.hold(member)
+    void work()
+    await pass(MINUTE)
+    expect([session.folders.view()[0]!.status, platform.idleSaid().at(-1)]).toEqual(['same', false])
+    release()
+    await pass(MINUTE)
+    expect(platform.idleSaid().at(-1)).toBe(true)
+  }
 })
 
 test('before a folder is added a person sees what both would get', async () => {

@@ -265,6 +265,8 @@ export const createSession = (options: SessionOptions): Session => {
     channel: options.folderChannel && lateChannel(whenKnown(library, options.folderChannel)),
     now,
   })
+  let making = 0
+  const isBusy = () => library.pending() || uploads.busy() || making > 0
   let idle: boolean | undefined
   /** Said only for a person with a folder, whose Drive FKN Desktop has to open again after an update. */
   const sayIdle = (next?: boolean) => {
@@ -272,10 +274,11 @@ export const createSession = (options: SessionOptions): Session => {
     idle = next
     platform.setIdle(next)
   }
-  const stopFolders = folders.subscribe(() => {
+  const lookIdle = () => {
     const all = folders.view()
-    sayIdle(all.length === 0 ? undefined : all.every(({ status }) => status !== 'working'))
-  })
+    sayIdle(all.length === 0 ? undefined : !isBusy() && all.every(({ status }) => status !== 'working'))
+  }
+  const stopLooking = [folders, uploads, library].map(({ subscribe }) => subscribe(lookIdle))
   const storage = createStorage(parts, {
     relay: platform.relay,
     handles,
@@ -304,11 +307,12 @@ export const createSession = (options: SessionOptions): Session => {
   let seen = library.view()
   /** Ends what a closed tab, another device or a deletion for good left of links half way. */
   const finishLinks = () => void oneAtATime(() => resumeEnding(parts, options.locks)).catch(() => {})
-  let making = 0
   const counted = async <T>(link: Promise<T>): Promise<T> => {
     making++
+    lookIdle()
     return link.finally(() => {
       making--
+      lookIdle()
     })
   }
 
@@ -357,13 +361,13 @@ export const createSession = (options: SessionOptions): Session => {
       social: platform.social.share,
     },
     emptyTrash: () => purgeTrash(parts, trashRoots(library.view()).map(node => node.id)).then(finishLinks),
-    busy: () => library.pending() || uploads.busy() || making > 0,
+    busy: isBusy,
     close: () => {
       clearTimeout(collecting)
       stop()
       stopUploads()
       uploads.close()
-      stopFolders()
+      for (const stopOne of stopLooking) stopOne()
       sayIdle()
       folders.close()
       pictures.close()

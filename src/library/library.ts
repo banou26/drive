@@ -148,8 +148,9 @@ export const createLibrary = (options: LibraryOptions): Library => {
       if (closed) return Promise.reject(new Error('The library is closed.'))
       const ops = drafts.map(draft => ({ ...draft, s: stampOf(draft) }) as Op)
       if (!ops.every(isOp)) return Promise.reject(new Error('A draft does not form a valid op.'))
+      const stored = log.push(ops)
       absorb(state, ops)
-      return log.push(ops)
+      return stored
     },
     isDeleted: id => (['file', 'folder', 'content'] as const).some(e => state.registers.dead.has(entityKey({ e, id }))),
     madeAt: id => {

@@ -85,7 +85,8 @@ export const createLog = (
     state.storedSeq = batch.seq
     flight = null
     backoff = RETRY_FIRST
-    setProblem(null)
+    problem = null
+    state.notify()
     if (closed) return
     for (const waiter of batch.waiters) waiter.resolve()
     options.onStored(batch.ops)
