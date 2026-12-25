@@ -7,7 +7,7 @@ import { surviving } from '../domain/merge'
 import { dominates, FORMAT_VERSION, LOG_PREFIX, parseSegmentPath, SNAP_PREFIX } from '../domain/ops'
 import { encodeSnapshot } from './codec'
 import { raiseCovers } from './state'
-import { pool } from './sync'
+import { LONG_JOB_SEGMENTS, pool } from './sync'
 
 const DELETE_LIMIT = 200
 const REMOVERS = 6
@@ -61,7 +61,7 @@ const redundant = (state: LibraryState, listing: Listing): string[] => {
 export const defaultCompactAfter = (state: LibraryState, listing: Listing): number => {
   const isRecent = [...listing.values()]
     .some(({ path, updatedAt }) => path.startsWith(SNAP_PREFIX) && Math.abs(state.now() - Date.parse(updatedAt)) < 120_000)
-  return isRecent ? 100 : 12
+  return isRecent ? LONG_JOB_SEGMENTS : 12
 }
 
 /** Compacts when enough listed segments sit above the loaded covers, then deletes what loaded snapshots made redundant. */

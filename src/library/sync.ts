@@ -18,7 +18,8 @@ type LoadedSegments = { loaded: LoadedSegment[], missing: string[] }
 
 const PASSES = 3
 const READERS = 50
-const PARALLEL_SEGMENT_LIMIT = 12
+/** So many segments a long job stores before its next snapshot, and so many a start reads beside the snapshots. */
+export const LONG_JOB_SEGMENTS = 100
 
 // A malformed file is treated as a newer one: this build cannot read it, and must not write over or around it.
 const UNSUPPORTED = new Error('The library holds a file this version cannot read.')
@@ -143,7 +144,7 @@ export const syncOnce = async (
 
       if (wantedSnapshots.length === 0) {
         ;[loadedRoot, loadedSegments] = await settleAll([fetchRoot(state, listing), fetchSegments(state, wantedSegments)])
-      } else if (wantedSegments.length <= PARALLEL_SEGMENT_LIMIT) {
+      } else if (wantedSegments.length <= LONG_JOB_SEGMENTS) {
         ;[loadedRoot, loadedSnapshots, loadedSegments] = await settleAll([
           fetchRoot(state, listing),
           fetchSnapshots(state, wantedSnapshots),
