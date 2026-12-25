@@ -51,6 +51,8 @@ export type FolderDisk = {
 const HOME = '.fkn-drive'
 const LISTERS = 16
 const READERS = 32
+/** From this size on, reading a file once more takes a while. */
+const LARGE = 2 ** 20
 /** The files left alone that nobody misses with their folder: what a Mac makes in every one it shows, and what is left of a write that broke off. */
 const isLitter = (name: string) => name === '.DS_Store' || name.endsWith('.crswap')
 /** What iCloud leaves of a file that it took off the disk. */
@@ -114,14 +116,17 @@ export const createFolderDisk = (root: FileSystemDirectoryHandle, id = '', now: 
     await dir.removeEntry(nameOf(path))
     return true
   }
-  /** Moves a file to `path`, over the one that was `seen` there. The browser goes over any without a word, so the look comes last. */
-  const moveTo = async (handle: FileSystemFileHandle, path: string, seen: Seen | null, signal?: AbortSignal) => {
+  /** Moves a file that is as `was` to `path`, over the one that was `seen` there. The browser goes over any without a word, so the look comes last. */
+  const moveTo = async (handle: FileSystemFileHandle, was: Seen, path: string, seen: Seen | null, signal?: AbortSignal): Promise<Seen | null> => {
     const dir = await dirAt(dirOf(path), true)
-    if (!await isAsSeen(path, seen)) return false
+    if (!await isAsSeen(path, seen)) return null
     signal?.throwIfAborted()
+    const began = now()
     // Chrome may ask about types that it did not ask about when Drive was made, and nobody may be there to answer.
     await unlessAborted((handle as unknown as Movable).move(dir, nameOf(path)), signal)
-    return true
+    // On Windows it then marks the file as one from the web, which gives it a new time. A small one is left to be read again, as somebody may have saved it just then.
+    const is = was.size < LARGE ? null : await seenAt(path)
+    return is?.size === was.size && is.modified >= began ? is : was
   }
   /** Writes a file at `path` itself, over the one that was `seen` there, for what Chrome asks about before it moves it, or what has to keep its rights. */
   const writeAt = async (path: string, seen: Seen | null, bytes: ReadableStream<Uint8Array>, signal?: AbortSignal): Promise<Seen | null> => {
@@ -207,7 +212,7 @@ export const createFolderDisk = (root: FileSystemDirectoryHandle, id = '', now: 
     canMove: async () => {
       try {
         const file = await (await dirAt(HOME, true)).getFileHandle(`${id}.1`, { create: true })
-        return await moveTo(file, joined(HOME, `${id}.2`), null)
+        return await moveTo(file, seenIn(await file.getFile()), joined(HOME, `${id}.2`), null) !== null
       } catch {
         return false
       } finally {
@@ -222,20 +227,19 @@ export const createFolderDisk = (root: FileSystemDirectoryHandle, id = '', now: 
       // With its own extension, as Chrome reads all of a file that gets another one before it moves it: 1.3 s for 300 MB, after the last look.
       const name = `${id}.${crypto.randomUUID()}${extensionOf(path)}`
       const file = await home.getFileHandle(name, { create: true })
-      let isDone = false
+      let written: Seen | null = null
       try {
         await bytes.pipeTo(await file.createWritable(), { signal })
-        const written = seenIn(await file.getFile())
-        isDone = await moveTo(file, path, seen, signal)
-        return isDone ? written : null
+        written = await moveTo(file, seenIn(await file.getFile()), path, seen, signal)
+        return written
       } finally {
-        if (!isDone) await home.removeEntry(name).catch(() => {})
+        if (!written) await home.removeEntry(name).catch(() => {})
       }
     },
     move: async (path, seen, to, signal) => {
       const file = await read(path, seen)
       if (!file) return null
-      if (!isAskedAbout(to)) return await moveTo(await handleAt(path), to, null, signal) ? seen : null
+      if (!isAskedAbout(to)) return moveTo(await handleAt(path), seen, to, null, signal)
       const written = await writeAt(to, null, file.stream(), signal)
       // A person who has removed the new one by now keeps the old one, which may be nowhere else.
       if (!written || !await isAsSeen(to, written)) return null

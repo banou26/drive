@@ -203,6 +203,21 @@ test('a program that rewrites each new file at once does not make Drive set the 
   expect(Object.keys(mac.files()).length).toBeLessThan(15)
 })
 
+test('a large file is not read again once it has come or moved on Windows, where that gives it a new time', async () => {
+  const film = 'film'.repeat(2 ** 18)
+  const { world, web, mac, inDrive } = await together({}, { 'old.mp4': film }, true)
+  const hash = vi.spyOn(mac.media, 'hash')
+  web.put('new.mp4', `${film}, the end`)
+  web.move('old.mp4', 'films')
+  await web.device.library.commit([])
+  await mac.device.library.sync()
+  await world.pass(MINUTE)
+  expect(Object.keys(mac.files())).toEqual(['films/old.mp4', 'new.mp4'])
+  expect(Object.keys(inDrive())).toEqual(['films/old.mp4', 'new.mp4'])
+  expect(hash).not.toHaveBeenCalled()
+  expect(mac.state()).toEqual({ status: 'same', left: 0 })
+})
+
 test.for(['comes', 'has another name'])('a tab lets go of the folder while Chrome still asks about a file that %s, of a type that it did not ask about before', async what => {
   const { world, web, mac } = await together({ 'a.txt': 'one' })
   if (what === 'comes') web.put('setup.new', 'of Drive')
