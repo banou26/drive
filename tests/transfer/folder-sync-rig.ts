@@ -138,7 +138,13 @@ export const createFolderWorld = ({ next = () => 0.5 }: { next?: () => number } 
       refuses: (_: string) => false,
       room: Infinity,
       quota: async () => self.device.platform.files.quota(),
-      state: () => states.at(-1),
+      /** How the folder stands, and why each file is skipped where any is. */
+      state: () => {
+        const last = states.at(-1)
+        if (!last) return
+        const { skipped, ...state } = last
+        return { ...state, ...(skipped.count > 0 && { skipped: Object.fromEntries(skipped.first.map(({ path, why }) => [path, why])) }) }
+      },
       /** The files of the folder with their text, without what Drive keeps in it for itself. */
       files: () => Object.fromEntries([...folder.files].filter(([path]) => !path.split('/').some(isLeftAlone)).map(([path, { bytes }]) => [path, bytes] as const).sort(([a], [b]) => (a < b ? -1 : 1))),
       dirs: () => [...folder.dirs].filter(path => !isLeftAlone(path)).sort(),

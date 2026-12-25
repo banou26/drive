@@ -16,7 +16,7 @@ import { createFolderSync } from '../transfer/folder-sync'
 import { serial } from './serial'
 
 export { canMoveFiles } from '../transfer/folder-disk'
-export type { FolderState, FolderStatus } from '../transfer/folder-sync'
+export type { FolderState, FolderStatus, Skipped } from '../transfer/folder-sync'
 
 /** A folder on this device that is kept like Drive. */
 export type FolderView = FolderState & { id: Id, name: string }
@@ -62,7 +62,7 @@ const AGAIN_MS = 5_000
 const SYNC_MS = 60_000
 const PATIENCE_MS = 3_000
 
-const STARTING: FolderState = { status: 'working', left: 0 }
+const STARTING: FolderState = { status: 'working', left: 0, skipped: { count: 0, first: [] } }
 
 const sleep = (ms: number) => new Promise<void>(resolve => setTimeout(resolve, ms))
 
@@ -96,7 +96,8 @@ export const createFolders = (parts: Parts, deps: {
   let isClosed = false
 
   const publish = () => {
-    current = list.map(({ id, name }) => ({ id, name, ...(states.get(id) ?? STARTING) }))
+    // A tab that is still open with an older Drive may not tell all of it.
+    current = list.map(({ id, name }) => ({ id, name, ...STARTING, ...states.get(id) }))
     for (const listener of listeners) listener()
   }
   const find = (id: Id): KeptFolder => {

@@ -1,5 +1,6 @@
 import type { Health } from '../backends/open'
-import type { Changes, FolderNow, Made, Row, Seen, Step } from '../domain/folder-agreed'
+import type { Changes, Made, Row, Seen, Step } from '../domain/folder-agreed'
+import type { Merge } from '../domain/folder-merge'
 import type { Id } from '../domain/types'
 import type { MediaTools } from '../media/tools'
 import type { Quota } from '../platform/port'
@@ -11,9 +12,10 @@ import { sealedSize, roomIn } from '../backends/fkn'
 import { readWhole } from '../backends/open'
 import { agree, changesOf, isSame, placesOf } from '../domain/folder-agreed'
 import { mergeFolder } from '../domain/folder-merge'
-import { dirOf } from '../domain/folder-names'
+import { dirOf, isIn } from '../domain/folder-names'
 import { errorCode, platformError } from '../platform/port'
 import { bring } from './folder-bring'
+import { nameOfError } from './folder-disk'
 import { draftsOf } from './folder-drafts'
 import { withHeld } from './policy'
 
@@ -25,8 +27,14 @@ import { withHeld } from './policy'
  */
 export type FolderStatus = 'same' | 'working' | 'denied' | 'gone' | 'other' | 'full' | 'disk-full' | 'away'
 
-/** `left` is how much is known to be done still. More can come once that is. */
-export type FolderState = { status: FolderStatus, left: number }
+/**
+ * What is not the same in the folder and in Drive. The browser refuses its `name`, its path has too great a `length` for the
+ * system, it is `closed` as it cannot be opened or changed now, or something else `failed`. The last two are tried again.
+ */
+export type Skipped = { path: string, why: 'name' | 'length' | 'closed' | 'failed' }
+
+/** `left` is how much is known to be done still. More can come once that is. Of what is `skipped` only the `first` are named. */
+export type FolderState = { status: FolderStatus, left: number, skipped: { count: number, first: readonly Skipped[] } }
 
 export type FolderSync = {
   /** Looks at the folder and at Drive now, and tries again what failed. */
@@ -54,13 +62,18 @@ const DAY_MS = 24 * HOUR_MS
 /** About as much as is stored in an hour of a file that a program changes all the time, and fetched in a day for one that cannot be written then. */
 const MUCH_BYTES = 2 ** 30
 const RATE_PAUSE_MS = 5 * 60_000
+/** How many of the skipped ones are named, since every step tells all tabs how the folder stands. */
+const NAMED = 100
+const UNREADABLE = 'NotReadableError'
+/** What the browser says of a file that it may not read or change now, because of its rights or of a program that uses it. */
+const CLOSED: ReadonlySet<unknown> = new Set(['InvalidStateError', 'NoModificationAllowedError', UNREADABLE])
 
 const timeout: Schedule = (run, ms) => {
   const timer = setTimeout(run, ms)
   return () => clearTimeout(timer)
 }
 
-type Look = FolderNow & { number: number, began: number, ended: number }
+type Look = Awaited<ReturnType<FolderDisk['look']>> & { number: number, began: number, ended: number }
 
 /** The steps that change only what was agreed, and those that only tell Drive something. */
 const NOTING: ReadonlySet<Step['do']> = new Set<Step['do']>(['note', 'noteDir', 'forget', 'forgetDir'])
@@ -77,6 +90,8 @@ const DISK = 'disk'
 
 /** What a step is known by once it has failed. A `part` gets another new name each time, which is why that is left out. */
 const keyOf = (step: Step) => JSON.stringify([step.do, step.do === 'part' ? step.path : placesOf(step), 'seen' in step ? step.seen : null, 'content' in step ? step.content : null])
+/** Where the file or the folder of a step is once it is done. */
+const placeOf = (step: Step) => placesOf(step).at(-1) ?? ''
 const keyOfHash = (path: string, seen: Seen | null | undefined) => JSON.stringify(['hash', path, seen])
 
 const isInOrAbove = (a: string, b: string) => a === b || a.startsWith(`${b}/`) || b.startsWith(`${a}/`)
@@ -118,11 +133,12 @@ export const createFolderSync = (options: {
   /** How many looks had begun when a step ended at a place. What those saw there may be from before it. */
   const touched = new Map<string, number>()
   const hashes = new Map<string, Seen & { hash: string }>()
-  const failures = new Map<string, { until: number, delay: number, isFull: boolean, size: number }>()
+  const failures = new Map<string, { until: number, delay: number, isFull: boolean, isClosed: boolean, size: number }>()
   /** When the next version of a file may be stored, by its id in Drive. */
   const rests = new Map<Id, number>()
-  /** Steps that the browser does not allow because of a name. They are nothing that is left to do. */
-  const refused = new Set<string>()
+  /** Why the browser does not allow a step, by its key. Those are nothing that is left to do. */
+  const refused = new Map<string, 'name' | 'length'>()
+  let skipped: FolderState['skipped'] = { count: 0, first: [] }
   /** What was agreed, until it is kept on the device. */
   const unsaved: Changes = { rows: new Map(), dirs: new Map() }
   const running = new Map<Step, Promise<void>>()
@@ -147,7 +163,7 @@ export const createFolderSync = (options: {
 
   const tell = () => {
     const left = queue.length + running.size + unclear.length + hashing.size + held
-    const state: FolderState = { status: wrong ?? full ?? (left > 0 || !isSettled ? 'working' : 'same'), left }
+    const state: FolderState = { status: wrong ?? full ?? (left > 0 || !isSettled ? 'working' : 'same'), left, skipped }
     if (JSON.stringify(state) === told || isClosed) return
     told = JSON.stringify(state)
     options.onState?.(state)
@@ -167,10 +183,10 @@ export const createFolderSync = (options: {
   }
 
   /** Leaves something alone for a while, which is twice as long each time. */
-  const hold = (key: string, { first = FIRST_RETRY_MS, most = LAST_RETRY_MS, isFull = false, size = 0 } = {}) => {
+  const hold = (key: string, { first = FIRST_RETRY_MS, most = LAST_RETRY_MS, isFull = false, isClosed = false, size = 0 } = {}) => {
     const before = failures.get(key)
     const delay = before ? Math.min(before.delay * 2, most) : first
-    failures.set(key, { until: now() + delay, delay, isFull, size: Math.min(before?.size ?? size, size) })
+    failures.set(key, { until: now() + delay, delay, isFull, isClosed, size: Math.min(before?.size ?? size, size) })
   }
   const sizeOf = (step: Step) => (step.do === 'write' ? library.view().contents.get(step.content)?.size ?? 0 : isBringing(step) ? step.seen.size : -1)
   const untilOf = (key: string) => failures.get(key)?.until ?? 0
@@ -199,7 +215,10 @@ export const createFolderSync = (options: {
   const hashOf = async (path: string, file: File, seen: Seen) => {
     const known = hashes.get(path)
     if (known && isSame(known, seen)) return known.hash
-    const hash = await media.hash(file, abort.signal)
+    // Only reading can fail here. The worker passes on no name, and Chrome calls it a network error where another program has the file open.
+    const hash = await media.hash(file, abort.signal).catch((error: unknown) => {
+      throw new DOMException(String(error), UNREADABLE)
+    })
     hashes.set(path, { ...seen, hash })
     return hash
   }
@@ -249,10 +268,10 @@ export const createFolderSync = (options: {
 
   /** Whether the browser has nothing of the name that a step is about, neither to make nor to show, or the step has too long a path for the system. */
   const isRefused = async (step: Step) => {
-    const path = placesOf(step).at(-1) ?? ''
-    const isSo = await disk.isRefused(path) || (PLACING.has(step.do) && await disk.isTooLong(path, step.do === 'mkdir'))
-    if (isSo) refused.add(keyOf(step))
-    return isSo
+    const path = placeOf(step)
+    const why = await disk.isRefused(path) ? 'name' : PLACING.has(step.do) && await disk.isTooLong(path, step.do === 'mkdir') ? 'length' : null
+    if (why) refused.set(keyOf(step), why)
+    return why !== null
   }
 
   const run = (step: Step) => {
@@ -269,9 +288,9 @@ export const createFolderSync = (options: {
       } catch (error) {
         const code = errorCode(error)
         if (code === 'rate') hold(RATE, { first: RATE_PAUSE_MS, most: RATE_PAUSE_MS })
-        const isDiskFull = step.do === 'write' && (error as { name?: unknown } | null)?.name === 'QuotaExceededError'
+        const isDiskFull = step.do === 'write' && nameOfError(error) === 'QuotaExceededError'
         const most = Math.min(DAY_MS, Math.max(LAST_RETRY_MS, DAY_MS * fetched / MUCH_BYTES))
-        hold(isDiskFull ? DISK : keyOf(step), { most, isFull: code === 'quota' || code === 'object-cap', size: sizeOf(step) })
+        hold(isDiskFull ? DISK : keyOf(step), { most, isFull: code === 'quota' || code === 'object-cap', isClosed: CLOSED.has(nameOfError(error)), size: sizeOf(step) })
       }
       held++
     }
@@ -303,8 +322,8 @@ export const createFolderSync = (options: {
         const file = seen && await disk.read(path, seen)
         if (file) await hashOf(path, file, seen)
       }
-      hashing.set(path, work().catch(() => {
-        hold(keyOfHash(path, seen))
+      hashing.set(path, work().catch((error: unknown) => {
+        hold(keyOfHash(path, seen), { isClosed: CLOSED.has(nameOfError(error)) })
         held++
       }).finally(() => {
         hashing.delete(path)
@@ -331,7 +350,7 @@ export const createFolderSync = (options: {
     } catch (error) {
       stopWatching()
       stopWatching = null
-      return (error as { name?: unknown } | null)?.name === 'NotAllowedError' ? 'denied' : 'gone'
+      return nameOfError(error) === 'NotAllowedError' ? 'denied' : 'gone'
     }
   }
 
@@ -354,6 +373,31 @@ export const createFolderSync = (options: {
       },
       day: new Date(now()).toLocaleDateString('sv'),
     })
+  }
+
+  const whyOf = (key: string): Skipped['why'] | undefined => {
+    const failed = failures.get(key)
+    return refused.get(key) ?? (failed && (failed.isClosed ? 'closed' : 'failed'))
+  }
+  /** What Drive could not make the same. In `shut` are folders that look empty, as nobody may enter them. */
+  const skippedIn = ({ steps, toHash }: Merge, shut: readonly string[]): FolderState['skipped'] => {
+    const [first, latest] = [looks[0], looks.at(-1)]
+    const all = new Map<string, Skipped['why']>([...shut].map(path => [path, 'closed']))
+    const tried = [
+      // A folder that stays because something is in it is no loss.
+      ...steps.filter(step => step.do !== 'rmdir').map(step => ({ path: step.do === 'part' ? step.path : placeOf(step), why: whyOf(keyOf(step)) })),
+      ...toHash.map(path => ({ path, why: whyOf(keyOfHash(path, latest?.files.get(path))) })),
+    ]
+    for (const { path, why } of tried) if (why) all.set(path, why)
+    // One that is only now being saved or removed cannot be opened for a moment either.
+    const unknown = [
+      ...[...latest?.files ?? []].filter(([path, seen]) => !seen && first?.files.get(path) === null).map(([path]) => path),
+      ...[...latest?.closed ?? []].filter(path => first?.closed.has(path)),
+    ]
+    for (const path of unknown) all.set(path, latest?.long.has(path) ? 'length' : 'closed')
+    const paths = new Set(all.keys())
+    const found = [...all].filter(([path]) => !isIn(paths, dirOf(path))).sort(([a], [b]) => a.localeCompare(b))
+    return { count: found.length, first: found.slice(0, NAMED).map(([path, why]) => ({ path, why })) }
   }
 
   /** What is to do now. Without anything, Drive is not asked whether that is still so: the library tells when it hears more. */
@@ -408,6 +452,7 @@ export const createFolderSync = (options: {
       }
       telling.push({ step, made: { node: newId() } })
     }
+    skipped = skippedIn(plans, [...shut].flatMap(([dir, isShut]) => (isShut ? [dir] : [])))
     if (!isSettled) ask(APART_MS)
     if (noting.length + telling.length > 0) ask(SOON_MS)
     await settle(noting.map(step => ({ step, made: {} })))

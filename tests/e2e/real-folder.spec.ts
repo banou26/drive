@@ -3,7 +3,7 @@
 import type { BrowserContext, Page, TestInfo } from '@playwright/test'
 
 import { spawn } from 'node:child_process'
-import { mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs'
+import { chmodSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { basename, dirname, join, relative, sep } from 'node:path'
 
 import { chromium } from '@playwright/test'
@@ -103,6 +103,17 @@ const names = (folder: string) =>
 /** The text of each of them. */
 const look = (folder: string) => Object.fromEntries(names(folder).map(path => [path, readFileSync(join(folder, path), 'utf8')]))
 
+/** Waits until Storage says that these are not synced, and why. */
+const expectSkipped = async (page: Page, state: string, files: Record<string, string>) => {
+  await go(page, 'Storage')
+  await expect(folderRow(page)).toContainText(state, SLOW)
+  await folderRow(page).getByRole('button', { name: 'Show' }).click()
+  const dialog = page.getByRole('dialog', { name: 'Not synced' })
+  await expect(dialog.getByRole('listitem')).toHaveText(Object.entries(files).map(([path, why]) => path + why))
+  await dialog.getByRole('button', { name: 'Done' }).click()
+  await go(page, 'Files')
+}
+
 const upToDate = async (page: Page) => {
   await go(page, 'Storage')
   await expect(folderRow(page)).toContainText('Up to date', SLOW)
@@ -168,6 +179,22 @@ test('a script that is another one in Drive is set aside once, and not again and
   expect(Object.entries(look(folder))).toEqual(both)
 })
 
+test('a file that cannot be opened is named in Storage, and follows once it can be', async ({ context, page }, info) => {
+  test.skip(process.platform === 'win32', 'Windows has other rights')
+  test.setTimeout(300_000)
+  const folder = folderOf(info)
+  put(folder, { 'notes.txt': 'of the folder' })
+  await start(context, page, folder, 'Add 1 file (13 B) from this folder to Drive')
+
+  put(folder, { 'new.txt': 'new', 'private.txt': 'letters' })
+  chmodSync(join(folder, 'private.txt'), 0)
+  await expect(row(page, 'new.txt')).toBeVisible(SLOW)
+  await expectSkipped(page, '1 file left', { 'private.txt': 'In use, or cannot be opened.' })
+  chmodSync(join(folder, 'private.txt'), 0o644)
+  await expect(row(page, 'private.txt')).toBeVisible({ timeout: 120_000 })
+  await upToDate(page)
+})
+
 test('what has too long a path for Windows is neither deleted in Drive nor in the way of the rest', async ({ context, page }, info) => {
   test.skip(process.platform !== 'win32', 'only Windows has so low a limit')
   test.setTimeout(300_000)
@@ -184,7 +211,8 @@ test('what has too long a path for Windows is neither deleted in Drive nor in th
   await upload(page, [diskFile(deeper, 'of Drive'), diskFile('c.txt', 'of Drive')])
   await expect.poll(() => names(folder), SLOW).toEqual(['b.txt', 'trip to Lisbon/a.txt', 'trip to Lisbon/c.txt', `trip to Lisbon/${deep}`])
   for (const name of [deep, deeper, 'a.txt', 'c.txt']) await expect(row(page, name)).toBeVisible()
-  await upToDate(page)
+  const why = 'The path is too long for this computer.'
+  await expectSkipped(page, 'Up to date, except 2 items', { [`trip to Lisbon/${deep}`]: why, [`trip to Lisbon/${deeper}`]: why })
   await page.getByRole('link', { name: 'Trash' }).click()
   await expect(page.getByText('Trash is empty')).toBeVisible()
 
@@ -232,6 +260,8 @@ test('a file that another program has open is left alone, and follows once it is
   await page.waitForTimeout(35_000)
   expect(names(folder)).toEqual(['fresh.pst', 'mail.pst'])
   await expect(row(page, 'fresh.pst')).toHaveCount(0)
+  const why = 'In use, or cannot be opened.'
+  await expectSkipped(page, '2 files left', { 'fresh.pst': why, 'mail.pst': why })
 
   for (const close of letGo) await close()
   await expect(row(page, 'fresh.pst')).toBeVisible({ timeout: 120_000 })

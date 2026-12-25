@@ -3,6 +3,8 @@
 import type { Backend } from '../../src/backends/port'
 import type { FolderComputer } from './folder-sync-rig'
 
+import { isDeepStrictEqual } from 'node:util'
+
 import { expect, test } from 'vite-plus/test'
 
 import { FKN_BACKEND } from '../../src/domain/types'
@@ -106,7 +108,7 @@ const history = async (seed: number): Promise<string[]> => {
     for (const computer of computers) await answer(computer)
     await web.sync()
     const now = JSON.stringify([world.inDrive(web.device.library), ...computers.map(each => [each.state(), each.files(), each.dirs()])])
-    still = now === before && computers.every(each => each.state()?.status === 'same') ? still + 1 : 0
+    still = now === before && computers.every(each => isDeepStrictEqual(each.state(), { status: 'same', left: 0 })) ? still + 1 : 0
     before = now
   }
   const failures = people.failures(web.view())

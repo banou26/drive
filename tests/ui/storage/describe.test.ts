@@ -97,19 +97,22 @@ test('a sign-in that did not go through says why in one line, and one that did s
 })
 
 describe('a folder that is kept like Drive', () => {
-  test.for<[FolderStatus, number, string | null, string[]]>([
-    ['same', 0, 'Up to date', []],
-    ['working', 0, 'Syncing', []],
-    ['working', 1, '1 file left', []],
-    ['working', 312, '312 files left', []],
-    ['full', 2, 'Drive is full. 2 files left', []],
-    ['disk-full', 1, 'This disk is full. 1 file left', ['Try again']],
-    ['away', 0, 'Drive cannot be reached.', []],
-    ['denied', 0, null, ['Allow access']],
-    ['gone', 0, 'This folder cannot be found.', ['Choose folder']],
-    ['other', 0, 'This is not the folder from before.', ['Choose folder', 'Use this one']],
-  ])('that is %s with %i left', ([status, left, state, actions]) => {
-    expect(describeFolder({ status, left })).toEqual({ state, actions })
+  test.for<[FolderStatus, number, number, string | null, string[]]>([
+    ['same', 0, 0, 'Up to date', []],
+    ['same', 0, 1, 'Up to date, except 1 item', ['Show']],
+    ['same', 0, 312, 'Up to date, except 312 items', ['Show']],
+    ['working', 0, 0, 'Syncing', []],
+    ['working', 1, 0, '1 file left', []],
+    ['working', 312, 1, '312 files left', ['Show']],
+    ['full', 2, 2, 'Drive is full. 2 files left', ['Show']],
+    ['disk-full', 1, 0, 'This disk is full. 1 file left', ['Try again']],
+    ['disk-full', 1, 1, 'This disk is full. 1 file left', ['Try again', 'Show']],
+    ['away', 0, 1, 'Drive cannot be reached.', []],
+    ['denied', 0, 1, null, ['Allow access']],
+    ['gone', 0, 1, 'This folder cannot be found.', ['Choose folder']],
+    ['other', 0, 1, 'This is not the folder from before.', ['Choose folder', 'Use this one']],
+  ])('that is %s with %i left and %i skipped', ([status, left, count, state, actions]) => {
+    expect(describeFolder({ status, left, skipped: { count, first: [] } })).toEqual({ state, actions })
   })
 
   test('asks about what each side gets, and nothing when neither lacks any', () => {

@@ -123,7 +123,7 @@ export const open = (disk: Disk, { cutIn = () => {}, permission = () => 'granted
         if (!file || dir === undefined || (dir !== '' && !dirs.has(dir))) throw error('NotFoundError')
         const to = disk.spelled(joined(dir, name)) ?? joined(dir, name)
         if (dirs.has(to)) throw error('InvalidModificationError')
-        if (held.has(path) || held.has(to) || isTooLong(to)) throw error('InvalidStateError')
+        if (held.has(path) || held.has(to) || shut.has(dir) || isTooLong(to)) throw error('InvalidStateError')
         files.delete(path)
         files.set(to, isWindows ? { ...file, modified: now() } : file)
         path = to

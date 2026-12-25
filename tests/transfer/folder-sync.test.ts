@@ -6,6 +6,7 @@ import type { FolderComputer } from './folder-sync-rig'
 
 import { afterEach, expect, test, vi } from 'vite-plus/test'
 
+import { dirOf } from '../../src/domain/folder-names'
 import { FKN_BACKEND } from '../../src/domain/types'
 import { platformError } from '../../src/platform/port'
 import { sweepTrash } from '../../src/transfer/purge'
@@ -146,7 +147,7 @@ test('a file whose name the browser refuses on this system is not fetched, and n
   await world.pass(60 * MINUTE)
   expect(refused).toBeLessThan(10)
   expect(mac.files()).toEqual({ 'a.txt': 'one', 'b.txt': 'of Drive' })
-  expect(mac.state()).toEqual({ status: 'same', left: 0 })
+  expect(mac.state()).toEqual({ status: 'same', left: 0, skipped: { 'tox.ini': 'name', 'trip/tox.ini': 'name', 'code.ini': 'name' } })
   expect(asked.count).toBe(1)
 })
 
@@ -183,6 +184,7 @@ test.for([
     mac.folder.held.set('a.py', true)
     await world.pass(30 * MINUTE)
     expect(Object.keys(mac.files())).toEqual(['a.py'])
+    expect(mac.state()).toEqual({ status: 'working', left: 1, skipped: { 'a.py': 'closed' } })
     mac.folder.held.clear()
   }
   await world.pass(30 * MINUTE)
@@ -240,7 +242,7 @@ const LONGEST: Longest = { file: 259, dir: 247 }
 const longPath = (length: number, start: string, end = '') => start + 'x'.repeat(length - start.length - end.length) + end
 
 test('files that cannot be opened any more because of their long path, as in a folder with a new name, are not deleted, and sync again once it is short', async () => {
-  const [deep, deeper] = [longPath(230, 'trip/old/', '.txt'), longPath(200, 'trip/old/', '/plan.txt')]
+  const [deep, deeper] = [longPath(230, 'trip/old/', '.txt'), longPath(210, 'trip/old/', '/plan.txt')]
   const all = { 'a.txt': 'one', 'trip/b.txt': 'two', [deep]: 'three', [deeper]: 'four' }
   const { world, web, mac, inDrive } = await together(all, {}, { longest: LONGEST })
   expect(inDrive()).toEqual(all)
@@ -250,13 +252,14 @@ test('files that cannot be opened any more because of their long path, as in a f
   await world.pass(MINUTE)
   await web.sync()
   expect(inDrive()).toEqual(moved(to))
-  expect(mac.state()).toEqual({ status: 'same', left: 0 })
+  expect(mac.state()).toEqual({ status: 'same', left: 0, skipped: { [deep.replace(/^trip/, to)]: 'length', [dirOf(deeper.replace(/^trip/, to))]: 'length' } })
 
   mac.folder.rename(to, 'Lisbon')
   mac.folder.write(deep.replace(/^trip/, 'Lisbon'), 'three, changed')
   await world.pass(MINUTE)
   await web.sync()
   expect(inDrive()).toEqual({ ...moved('Lisbon'), [deep.replace(/^trip/, 'Lisbon')]: 'three, changed' })
+  expect(mac.state()).toEqual({ status: 'same', left: 0 })
   expect([...web.view().nodes.values()].filter(({ trashedAt }) => trashedAt !== null)).toEqual([])
 })
 
@@ -266,13 +269,14 @@ test('what has too long a path for the folder is not fetched, and nothing is lef
   const dir = longPath(100, 'work/')
   const [fits, script] = [longPath(259, `${dir}/`, '.txt'), longPath(252, `${dir}/`, '.py')]
   const [last, tooDeep] = [longPath(247, `${dir}/`), longPath(248, `${dir}/y`)]
-  for (const path of [fits, script, longPath(260, `${dir}/`, '.txt'), longPath(253, `${dir}/`, '.py'), `${last}/c.txt`, `${tooDeep}/d.txt`]) web.put(path, 'of Drive')
+  const [file, code] = [longPath(260, `${dir}/`, '.txt'), longPath(253, `${dir}/`, '.py')]
+  for (const path of [fits, script, file, code, `${last}/c.txt`, `${tooDeep}/d.txt`]) web.put(path, 'of Drive')
   await web.device.library.commit([])
   await mac.device.library.sync()
   await world.pass(60 * MINUTE)
   expect(mac.files()).toEqual({ 'a.txt': 'one', [fits]: 'of Drive', [script]: 'of Drive', [`${last}/c.txt`]: 'of Drive' })
   expect(mac.dirs()).toEqual(['work', dir, last])
-  expect(mac.state()).toEqual({ status: 'same', left: 0 })
+  expect(mac.state()).toEqual({ status: 'same', left: 0, skipped: { [file]: 'length', [code]: 'length', [tooDeep]: 'length' } })
   expect(asked.count).toBe(3)
 })
 
@@ -289,7 +293,7 @@ test('a file that gets too long a path in Drive stays where it is in the folder,
   await world.pass(MINUTE)
   await web.sync()
   expect(inDrive()).toEqual({ [`${long}/${name}`]: 'changed', [`${long}/a.txt`]: 'two' })
-  expect(mac.state()).toEqual({ status: 'same', left: 0 })
+  expect(mac.state()).toEqual({ status: 'same', left: 0, skipped: { [`${long}/${name}`]: 'length' } })
 })
 
 test('files and folders that the browser refuses to show from one day on are not deleted', async () => {
@@ -300,7 +304,7 @@ test('files and folders that the browser refuses to show from one day on are not
   await world.pass(60 * MINUTE)
   await web.sync()
   expect(inDrive()).toEqual({ ...all, 'b.txt': 'four' })
-  expect(mac.state()).toEqual({ status: 'same', left: 0 })
+  expect(mac.state()).toEqual({ status: 'same', left: 0, skipped: { 'tox.ini': 'name', 'code.ini': 'name' } })
 })
 
 test('what is in a folder that nobody may enter any more is not deleted, though the browser shows it as empty', async () => {
@@ -310,11 +314,73 @@ test('what is in a folder that nobody may enter any more is not deleted, though 
   await world.pass(60 * MINUTE)
   await web.sync()
   expect(inDrive()).toEqual({ 'private/b.txt': 'two', 'private/old/c.txt': 'three' })
+  expect(mac.state()).toEqual({ status: 'same', left: 0, skipped: { private: 'closed' } })
   mac.folder.shut.clear()
   mac.folder.remove('private/old')
   await world.pass(MINUTE)
   await web.sync()
   expect(inDrive()).toEqual({ 'private/b.txt': 'two' })
+})
+
+test('what cannot be opened or changed is named, a folder without what is in it, until it can be', async () => {
+  const { world, web, mac } = await together({ 'a.txt': 'one', 'b.txt': 'two', 'closed/c.txt': 'three', 'closed/d.txt': 'four' })
+  mac.folder.unreadable.add('a.txt')
+  mac.folder.held.set('b.txt', true)
+  mac.folder.closed.add('closed')
+  web.edit('b.txt', 'of Drive')
+  await web.device.library.commit([])
+  await mac.device.library.sync()
+  await world.pass(60 * MINUTE)
+  expect(mac.state()).toEqual({ status: 'working', left: 1, skipped: { 'a.txt': 'closed', 'b.txt': 'closed', 'closed': 'closed' } })
+  for (const each of [mac.folder.unreadable, mac.folder.held, mac.folder.closed]) each.clear()
+  await world.pass(10 * MINUTE)
+  expect(mac.files()['b.txt']).toBe('of Drive')
+  expect(mac.state()).toEqual({ status: 'same', left: 0 })
+})
+
+test('files of Drive that nobody may put into their folder are named, a script too, which is written at its place', async () => {
+  const { world, web, mac } = await together({ 'private/.hidden': '' })
+  mac.folder.shut.add('private')
+  web.put('private/new.txt', 'of Drive')
+  web.put('private/new.py', 'of Drive')
+  await web.device.library.commit([])
+  await mac.device.library.sync()
+  await world.pass(60 * MINUTE)
+  expect(mac.state()).toEqual({ status: 'working', left: 2, skipped: { 'private/new.txt': 'closed', 'private/new.py': 'closed' } })
+})
+
+test('what cannot be opened at one look only, as while it is saved, is not named', async () => {
+  const { world, mac } = await together({ 'a.txt': 'one', 'trip/b.txt': 'two' })
+  mac.folder.unreadable.add('a.txt')
+  mac.folder.closed.add('trip')
+  mac.sync?.kick()
+  await world.pass(1_000)
+  for (const each of [mac.folder.unreadable, mac.folder.closed]) each.clear()
+  await world.pass(MINUTE)
+  expect(mac.states.filter(({ skipped }) => skipped.count > 0)).toEqual([])
+  expect(mac.state()).toEqual({ status: 'same', left: 0 })
+})
+
+test('of very many that cannot be opened all are counted, and the first are named', async () => {
+  const names = Array.from({ length: 120 }, (_, at) => `${String(at).padStart(3, '0')}.txt`)
+  const { world, mac } = await together(Object.fromEntries(names.toReversed().map(name => [name, name])))
+  for (const name of names) mac.folder.unreadable.add(name)
+  await world.pass(MINUTE)
+  const { count, first } = mac.states.at(-1)?.skipped ?? {}
+  expect(count).toBe(120)
+  expect(first?.map(({ path }) => path)).toEqual(names.slice(0, 100))
+})
+
+test('a version that has to be kept beside another one, and would get too long a name, is named by the file it is of', async () => {
+  const name = longPath(250, `${longPath(60, 'trip')}/a`, '.txt')
+  const { world, web, mac } = await together({ [name]: 'one' }, {}, { longest: LONGEST })
+  mac.folder.write(name, 'of the folder')
+  web.edit(name, 'of Drive')
+  await web.device.library.commit([])
+  await mac.device.library.sync()
+  await world.pass(MINUTE)
+  expect(mac.files()).toEqual({ [name]: 'of the folder' })
+  expect(mac.state()).toEqual({ status: 'same', left: 0, skipped: { [name]: 'length' } })
 })
 
 test('a folder is tried only once, however many of its files are deleted at once', async () => {
@@ -444,7 +510,7 @@ test('after a storage could not be reached for long a large file comes soon once
   await web.device.library.commit([])
   await mac.device.library.sync()
   await world.pass(12 * 60 * MINUTE)
-  expect(mac.state()).toEqual({ status: 'working', left: 1 })
+  expect(mac.state()).toEqual({ status: 'working', left: 1, skipped: { 'film.mkv': 'failed' } })
   fetching(mac, GIGABYTE)
   await world.pass(11 * MINUTE)
   expect(mac.files()).toEqual({ 'film.mkv': 'of Drive' })
@@ -464,7 +530,7 @@ test('a large file that cannot be written is fetched less and less often, down t
   expect(first).toBeLessThanOrEqual(14)
   await world.pass(4 * 24 * 60 * MINUTE)
   expect(asked.count - first).toBe(4)
-  expect(mac.state()).toEqual({ status: 'working', left: 1 })
+  expect(mac.state()).toEqual({ status: 'working', left: 1, skipped: { 'a.txt': 'failed' } })
 })
 
 test('a tree of folders comes over whole, in both directions', async () => {
@@ -623,7 +689,7 @@ test('a file without room in Drive waits, others with bytes that Drive has come,
   mac.folder.write('copy.txt', 'known')
   await world.pass(5 * MINUTE)
   await web.sync()
-  expect(mac.state()).toEqual({ status: 'full', left: 1 })
+  expect(mac.state()).toEqual({ status: 'full', left: 1, skipped: { 'big.txt': 'failed' } })
   expect(inDrive()).toEqual({ 'a.txt': 'known', 'copy.txt': 'known' })
   await world.server.setQuotaLimit(limitBytes)
   await world.pass(15 * MINUTE)
@@ -645,7 +711,7 @@ test('a file that cannot be stored holds up no other, and is tried less and less
   await world.pass(60 * MINUTE)
   await web.sync()
   expect(inDrive()).toEqual({ 'good.txt': 'good' })
-  expect(mac.state()).toEqual({ status: 'working', left: 1 })
+  expect(mac.state()).toEqual({ status: 'working', left: 1, skipped: { 'bad.txt': 'failed' } })
   const waits = tries.slice(1).map((at, index) => Math.round((at - (tries[index] ?? 0)) / 1000))
   expect(waits.slice(0, 6)).toEqual([10, 20, 40, 80, 160, 320])
   expect(waits.slice(6).every(wait => wait >= 600)).toBe(true)
@@ -685,7 +751,7 @@ test('a file whose bytes cannot be read is not tried again and again, and holds 
   mac.media.hash = async file => {
     if (file instanceof File && file.name === 'locked.txt') {
       tries++
-      throw new DOMException('locked', 'NotReadableError')
+      throw new TypeError('network error')
     }
     return hash(file)
   }
@@ -700,7 +766,7 @@ test('a file whose bytes cannot be read is not tried again and again, and holds 
   expect(inDrive()).toMatchObject({ 'a.txt': 'of Drive', 'b.txt': 'two', 'locked.txt': '12345' })
   expect(mac.files()['locked.txt']).toBe('54321')
   expect(tries).toBeLessThanOrEqual(8)
-  expect(mac.state()).toEqual({ status: 'working', left: 1 })
+  expect(mac.state()).toEqual({ status: 'working', left: 1, skipped: { 'locked.txt': 'closed' } })
 })
 
 test('a folder that holds what Drive leaves alone stays on the disk when Drive has it no more, and that is all right', async () => {

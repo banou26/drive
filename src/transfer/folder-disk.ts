@@ -17,8 +17,11 @@ type Permitted = { queryPermission?: (options: { mode: 'readwrite' }) => Promise
  * first two answer the file as they left it, so what another program does to it from then on is a change.
  */
 export type FolderDisk = {
-  /** All in it, but for what is left alone. Rejects when the folder itself cannot be read, or may not be changed. */
-  look: () => Promise<FolderNow>
+  /**
+   * All in it, but for what is left alone. What is `long` cannot be opened because of its path. Rejects when the folder itself
+   * cannot be read, or may not be changed.
+   */
+  look: () => Promise<FolderNow & { long: ReadonlySet<string> }>
   /** Whether files can be moved in it, which it tries. A browser that has `move` may still have folders where they cannot, as on a phone. */
   canMove: () => Promise<boolean>
   /** The file at `path` as long as it is the one that was `seen`. Its bytes cannot be read any more once it changes. */
@@ -67,7 +70,7 @@ const IN_CLOUD = /^\.(.+)\.icloud$/
 
 const extensionOf = (path: string) => /\.[^./]*$/.exec(path)?.[0] ?? ''
 
-const nameOfError = (error: unknown) => (error as { name?: unknown } | null)?.name
+export const nameOfError = (error: unknown): unknown => (error as { name?: unknown } | null)?.name
 const isNotThere = (error: unknown) => nameOfError(error) === 'NotFoundError'
 
 /** What `ask` answers, or `other` when what it asks for is not there. */
@@ -192,6 +195,7 @@ export const createFolderDisk = (root: FileSystemDirectoryHandle, id = '', now: 
       const files = new Map<string, Seen | null>()
       const dirs = new Set<string>()
       const closed = new Set<string>()
+      const long = new Set<string>()
       const found: { path: string, handle: FileSystemFileHandle }[] = []
       let level = [{ path: '', dir: root }]
       while (level.length > 0) {
@@ -213,16 +217,20 @@ export const createFolderDisk = (root: FileSystemDirectoryHandle, id = '', now: 
           } catch (error) {
             if (at === '') throw error
             closed.add(at)
+            if (isNotThere(error)) long.add(at)
           }
         })
         level = next
       }
       await pool(found, READERS, async ({ path, handle }) => {
         // One that is listed is there, also where the browser says that it cannot be found, as on Windows of a path that is too long.
-        const file = await handle.getFile().catch(() => null)
+        const file = await handle.getFile().catch((error: unknown) => {
+          if (isNotThere(error)) long.add(path)
+          return null
+        })
         files.set(path, file && seenIn(file))
       })
-      return { files, dirs, closed }
+      return { files, dirs, closed, long }
     },
     canMove: async () => {
       try {

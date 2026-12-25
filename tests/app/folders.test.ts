@@ -1,5 +1,5 @@
 // Which folders on this device are kept like Drive, and that one tab at a time does it, whichever is open.
-import type { FolderMessage } from '../../src/app/folders'
+import type { FolderMessage, FolderState } from '../../src/app/folders'
 import type { Row } from '../../src/domain/folder-agreed'
 import type { Id } from '../../src/domain/types'
 import type { Locks } from '../../src/library/library'
@@ -128,7 +128,7 @@ const setup = async () => {
     await elsewhere.library.sync()
     return [...elsewhere.library.view().nodes.values()].filter(node => node.trashedAt === null).map(node => node.name).sort()
   }
-  return { world, store, held, handles, tab, elsewhere, inDrive }
+  return { world, store, held, handles, tab, tabs, elsewhere, inDrive }
 }
 
 const disk = (files: Record<string, string>) => {
@@ -155,6 +155,16 @@ test('a folder is kept like Drive from when it is added, by one tab, and every t
   const late = await tab()
   await pass(250)
   expect(states(late)).toEqual([['My files', 'same', 0]])
+})
+
+test('a tab that is still open with an older Drive, and tells nothing of what is skipped, is understood', async () => {
+  const { tab, tabs } = await setup()
+  const { folders } = await tab()
+  await folders.add(disk({}).handle, 'My files')
+  await pass(MINUTE)
+  const id = folders.view()[0]?.id ?? ''
+  for (const receive of tabs) receive({ id, state: { status: 'working', left: 3 } as FolderState })
+  expect(folders.view()).toEqual([{ id, name: 'My files', status: 'working', left: 3, skipped: { count: 0, first: [] } }])
 })
 
 test('another tab goes on once the one that did it is closed', async () => {

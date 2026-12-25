@@ -1,4 +1,4 @@
-import type { FolderView } from '../../app/folders'
+import type { FolderState, FolderView } from '../../app/folders'
 import type { FolderAction } from './describe'
 
 import { showDirectoryPicker } from '@banou/ponyfill'
@@ -13,6 +13,7 @@ import Menu from '../shared/menu'
 import MenuItem from '../shared/menu-item'
 import { messageOf } from '../shared/message'
 import { describeFolder, FOLDER_DETAILS } from './describe'
+import SkippedDialog from './skipped-dialog'
 import { cancelled, lineStyle, mainStyle, nameStyle, rowStyle } from './storage-row'
 
 /** A folder on this device that is kept like Drive: how it stands, and what a person can do about it. */
@@ -21,6 +22,7 @@ const FolderRow = ({ folder }: { folder: FolderView }) => {
   const [anchor, setAnchor] = useState<HTMLElement | null>(null)
   const [note, setNote] = useState<string | null>(null)
   const [isRemoving, setIsRemoving] = useState(false)
+  const [shown, setShown] = useState<FolderState['skipped'] | null>(null)
   const { id, name } = folder
   const { state, actions } = describeFolder(folder)
 
@@ -35,6 +37,7 @@ const FolderRow = ({ folder }: { folder: FolderView }) => {
     'Choose folder': () => run(showDirectoryPicker({ mode: 'readwrite' }).then(handle => folders.use(id, handle))),
     'Use this one': () => run(folders.use(id)),
     'Try again': () => run(folders.allow(id)),
+    'Show': () => setShown(folder.skipped),
   }
 
   return (
@@ -56,6 +59,7 @@ const FolderRow = ({ folder }: { folder: FolderView }) => {
           <MenuItem onSelect={() => setIsRemoving(true)}>Remove</MenuItem>
         </Menu>
       ) : null}
+      {shown ? <SkippedDialog skipped={shown} onClose={() => setShown(null)} /> : null}
       {isRemoving ? (
         <ConfirmDialog
           title="Remove folder"

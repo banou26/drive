@@ -1,11 +1,11 @@
-import type { FolderCommands, FolderState, FolderStatus } from '../../app/folders'
+import type { FolderCommands, FolderState, FolderStatus, Skipped } from '../../app/folders'
 import type { StorageStatus, TestResult } from '../../app/storage'
 import type { BackendEntry, StorageSettings } from '../../domain/types'
 import type { SignInOutcome } from '../../platform/port'
 import type { BackendProgress } from '../../transfer/reconcile'
 
 import { FKN_BACKEND } from '../../domain/types'
-import { formatSize } from '../shared/format'
+import { formatSize, itemsText } from '../shared/format'
 
 export type RowAction = 'Choose folder' | 'Allow access' | 'Sign in' | 'Sign in again'
 
@@ -78,7 +78,7 @@ export const describeStorage = (
   return { ...lines, state, action: null }
 }
 
-export type FolderAction = 'Allow access' | 'Choose folder' | 'Use this one' | 'Try again'
+export type FolderAction = 'Allow access' | 'Choose folder' | 'Use this one' | 'Try again' | 'Show'
 
 export const FOLDER_DETAILS = `${KINDS.local} · Syncs both ways`
 
@@ -93,11 +93,21 @@ const FOLDER_LINES: Record<Exclude<FolderStatus, 'working' | 'full' | 'disk-full
 }
 
 /** How a folder that is kept like Drive stands, and what a person can do about it. */
-export const describeFolder = ({ status, left }: FolderState): { state: string | null, actions: FolderAction[] } => {
-  if (status === 'working') return { state: left > 0 ? `${files(left)} left` : 'Syncing', actions: [] }
-  if (status === 'full') return { state: `Drive is full. ${files(left)} left`, actions: [] }
-  if (status === 'disk-full') return { state: `This disk is full. ${files(left)} left`, actions: ['Try again'] }
+export const describeFolder = ({ status, left, skipped }: FolderState): { state: string | null, actions: FolderAction[] } => {
+  const show: FolderAction[] = skipped.count > 0 ? ['Show'] : []
+  if (status === 'working') return { state: left > 0 ? `${files(left)} left` : 'Syncing', actions: show }
+  if (status === 'same' && skipped.count > 0) return { state: `Up to date, except ${itemsText(skipped.count)}`, actions: show }
+  if (status === 'full') return { state: `Drive is full. ${files(left)} left`, actions: show }
+  if (status === 'disk-full') return { state: `This disk is full. ${files(left)} left`, actions: ['Try again', ...show] }
   return FOLDER_LINES[status]
+}
+
+/** Why a file or a folder is not the same in Drive and in the folder. */
+export const SKIPPED_LINES: Record<Skipped['why'], string> = {
+  name: 'The browser does not allow this name.',
+  length: 'The path is too long for this computer.',
+  closed: 'In use, or cannot be opened.',
+  failed: 'Could not be synced yet.',
 }
 
 /** What a person is asked before a folder and Drive get each other's files, `null` when neither lacks any. */
