@@ -95,6 +95,7 @@ export const createFakePlatform = (server: FakeServer, options: FakeDeviceOption
   }
   const listeners = new Set<(change: { switched: boolean }) => void>()
   const failures = new Map<Member, PlatformErrorCode>()
+  const idleSaid: (boolean | undefined)[] = []
   const relay = { calls: [] as { url: string, headers: Record<string, string> }[], refused: false }
   const holds = new Map<Member, Promise<void>>()
   const waiting = new Map<Member, number>()
@@ -369,6 +370,7 @@ export const createFakePlatform = (server: FakeServer, options: FakeDeviceOption
         }),
     },
     frames: options.frames ?? noFrames,
+    setIdle: idle => void idleSaid.push(idle),
     social: options.social ?? { share: async () => ({ ok: true, sent: false }) },
   }
 
@@ -382,6 +384,8 @@ export const createFakePlatform = (server: FakeServer, options: FakeDeviceOption
       device.locked = locked
       return saveDevice()
     },
+    /** What FKN Desktop was told, in order. */
+    idleSaid: () => idleSaid,
     /** Every request handed to the relay, in order. */
     relayCalls: () => relay.calls,
     refuseRelay: (refused: boolean) => {

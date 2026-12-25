@@ -180,6 +180,11 @@ export type Platform = {
      */
     signIn: (request: SignInRequest) => Promise<SignInOutcome>
   }
+  /**
+   * `shell.setIdle`: whether FKN Desktop may restart into an update while its window is hidden. After `true` it opens this
+   * page again right away, and after `false` it waits. With nothing said it decides by itself, and opens no page.
+   */
+  setIdle: (idle?: boolean) => void
   social: {
     /**
      * Opens Social's share window on `url` (https, at most 2,048 characters) and waits for it to end; with `title` the

@@ -341,11 +341,11 @@ test('after a person allows a folder again it goes on at once, whichever tab doe
   expect(await inDrive()).toEqual(['a.txt'])
 })
 
-test('a session makes small pictures of what a folder brings, takes the folder for no storage, and ends it with itself', async () => {
+const startSession = async (media = fakeMedia()) => {
   const [server, store] = [createFakeServer(), memoryStore()]
-  const media = fakeMedia({ describe: async () => ({ kind: 'image', width: 4, height: 3, takenAt: 1 }) })
+  const platform = createFakePlatform(server, { account: 'alice' })
   const session = createSession({
-    platform: createFakePlatform(server, { account: 'alice' }),
+    platform,
     account: { id: 'alice', name: 'alice', image: null, premium: false, premiumUntil: null },
     now: server.time,
     origin: 'https://drive.example',
@@ -357,6 +357,12 @@ test('a session makes small pictures of what a folder brings, takes the folder f
   })
   closers.push(session.close)
   await session.library.sync()
+  return { platform, session }
+}
+
+test('a session makes small pictures of what a folder brings, takes the folder for no storage, and ends it with itself', async () => {
+  const media = fakeMedia({ describe: async () => ({ kind: 'image', width: 4, height: 3, takenAt: 1 }) })
+  const { session } = await startSession(media)
   const mac = disk({ 'a.jpg': 'a picture' })
   await session.folders.add(mac.handle, 'My files')
   await pass(MINUTE)
@@ -366,6 +372,25 @@ test('a session makes small pictures of what a folder brings, takes the folder f
   mac.on.write('b.txt', 'two')
   await pass(MINUTE)
   expect(media.calls.hash).toBe(1)
+})
+
+test('FKN Desktop hears whether a folder is at work, and nothing for a person without one', async () => {
+  const { platform, session } = await startSession()
+  const mac = disk({ 'a.txt': 'one' })
+  await pass(MINUTE)
+  expect(platform.idleSaid()).toEqual([])
+  await session.folders.add(mac.handle, 'My files')
+  expect(platform.idleSaid()).toEqual([false])
+  await pass(MINUTE)
+  expect(platform.idleSaid()).toEqual([false, true])
+  mac.on.write('b.txt', 'two')
+  await pass(MINUTE)
+  expect(platform.idleSaid()).toEqual([false, true, false, true])
+  await session.folders.remove(session.folders.view()[0]!.id)
+  expect(platform.idleSaid().at(-1)).toBe(undefined)
+  await session.folders.add(mac.handle, 'My files')
+  session.close()
+  expect(platform.idleSaid().slice(-2)).toEqual([false, undefined])
 })
 
 test('before a folder is added a person sees what both would get', async () => {

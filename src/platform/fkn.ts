@@ -14,7 +14,7 @@ type Root = typeof import('@fkn/lib')
 let loaded: Root | null = null
 let loading: Promise<Root> | null = null
 
-// The root entry reaches the library's sockets and their Node shims, so it is loaded for frames only, never at boot.
+// The root entry reaches the library's sockets and their Node shims, so it is loaded for frames and synced folders only.
 const root = (): Promise<Root> => {
   loading ??= import('@fkn/lib').then(module => {
     loaded = module
@@ -77,6 +77,7 @@ export const createFknPlatform = (): Platform => ({
     },
     signIn,
   },
+  setIdle: idle => void root().then(({ shell }) => shell.setIdle(idle)).catch(() => {}),
   social: {
     share: (url, title) => social.share({ url, ...(title ? { title } : {}) }),
   },
