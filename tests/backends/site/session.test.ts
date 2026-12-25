@@ -119,7 +119,7 @@ describe('signing out', () => {
     expect([rig.fake.counts.evaluates, rig.service.state.fetches]).toEqual(before)
 
     let changes = 0
-    rig.session.subscribe(() => void changes++)
+    rig.session.subscribe(() => { changes++ })
     const signing = rig.session.signIn()
     expect(rig.fake.counts.windows).toBe(1)
     rig.fake.signIn()

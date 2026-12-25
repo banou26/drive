@@ -175,7 +175,7 @@ test('nothing stays beside such a file when it breaks off, and what a crash of t
 test('one that is not as it was seen stays, an empty one too, and its bytes are not asked for any more', async () => {
   const { on, disk } = folder({ 'old.py': 'notes', 'empty.py': '' })
   let ended = 0
-  const asked = () => new ReadableStream<Uint8Array>({ cancel: () => void ended++ })
+  const asked = () => new ReadableStream<Uint8Array>({ cancel: () => { ended++ } })
   expect(await disk.write('old.py', { ...NOTES, modified: 7 }, asked())).toBeNull()
   expect(await disk.write('empty.py', null, asked())).toBeNull()
   expect(texts(on)).toEqual({ 'old.py': 'notes', 'empty.py': '' })

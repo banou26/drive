@@ -295,7 +295,7 @@ describe('local folders', () => {
     const { d } = await setup()
     const handles = createMemoryLocalHandles()
     let changed = 0
-    const storage = createStorage(d.parts, { relay: d.platform.relay, handles, changed: () => void changed++ })
+    const storage = createStorage(d.parts, { relay: d.platform.relay, handles, changed: () => { changed++ } })
     const id = await storage.add({ kind: 'local', name: 'Disk', encrypted: false, mirror: false })
     const box = await storage.add(dav('Box', true))
     expect(await storage.status(box)).toBe('ready')

@@ -102,7 +102,7 @@ describe('the copies of a file deleted for good', () => {
   test('one on FKN that could not be removed goes a few minutes later, and only then is the room it took asked for', async () => {
     const w = storageWorld()
     let asked = 0
-    const d = await w.device({ refreshQuota: () => void asked++ })
+    const d = await w.device({ refreshQuota: () => { asked++ } })
     await d.addFile('f1', 'a.txt', 'one', [FKN_BACKEND])
     let out = true
     d.wraps.set(FKN_BACKEND, backend => ({

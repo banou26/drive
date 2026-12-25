@@ -131,7 +131,7 @@ describe('crawl', () => {
     expect(shown()).toBeUndefined()
     await crawl.refresh(nas)
     let told = 0
-    crawl.subscribe(() => void told++)
+    crawl.subscribe(() => { told++ })
     crawl.change(nas, files => files.filter(({ path }) => path !== 'c.txt'))
     expect(told).toBe(0)
     crawl.change(nas, files => files.map(file => (file.path === 'a.txt' ? { ...file, path: 'c.txt' } : file)))

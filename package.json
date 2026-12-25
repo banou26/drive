@@ -83,21 +83,21 @@
     "@types/node": "^25.9.5",
     "@types/react": "^19.0.0",
     "@types/react-dom": "^19.0.0",
-    "happy-dom": "20.14.6",
+    "happy-dom": "21.0.4",
     "libav-wasm": "^0.8.21",
-    "libheif-js": "^1.23.5",
+    "libheif-js": "^1.23.7",
     "lucide-react": "^0.536.0",
     "playwright": "1.58.2",
     "preact": "^11.3.0",
     "typescript": "^7.0.2",
-    "vite": "npm:@voidzero-dev/vite-plus-core@1.4.0",
+    "vite": "npm:@voidzero-dev/vite-plus-core@8.4.4001",
     "vite-plugin-node-polyfills": "^0.28.0",
-    "vite-plus": "1.4.0",
-    "vitest": "5.0.5",
+    "vite-plus": "1.11.1",
+    "vitest": "5.1.2",
     "wouter": "^3.7.1"
   },
   "overrides": {
-    "vite": "npm:@voidzero-dev/vite-plus-core@1.4.0",
-    "vitest": "5.0.5"
+    "vite": "npm:@voidzero-dev/vite-plus-core@8.4.4001",
+    "vitest": "5.1.2"
   }
 }

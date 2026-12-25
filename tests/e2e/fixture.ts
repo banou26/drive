@@ -67,10 +67,6 @@ export const test = base.extend<Options & Fixtures>({
     await use(problems)
     expect(problems).toEqual([])
   }, { auto: true }],
-  page: async ({ page, problems }, use) => {
-    void problems
-    await use(page)
-  },
 })
 
 export { expect }

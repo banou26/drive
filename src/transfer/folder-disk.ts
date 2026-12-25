@@ -276,7 +276,7 @@ export const createFolderDisk = (root: FileSystemDirectoryHandle, id = '', now: 
       return written
     },
     remove,
-    mkdir: async path => void await dirAt(path, true),
+    mkdir: async path => { await dirAt(path, true) },
     rmdir: async path => {
       const dir = await unlessGone(dirAt(path), null)
       if (!dir) return true
@@ -315,7 +315,7 @@ export const createFolderDisk = (root: FileSystemDirectoryHandle, id = '', now: 
       return (await Promise.all(asked)).includes(true)
     },
     isMarked: () => unlessGone(handleAt(joined(HOME, id)).then(() => true), false),
-    mark: async () => void await (await root.getDirectoryHandle(HOME, { create: true })).getFileHandle(id, { create: true }),
+    mark: async () => { await (await root.getDirectoryHandle(HOME, { create: true })).getFileHandle(id, { create: true }) },
     tidy,
     watch: changed => {
       const { FileSystemObserver } = globalThis as unknown as { FileSystemObserver?: new (tell: (records: readonly Watched[]) => void) => Watching }

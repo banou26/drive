@@ -88,7 +88,7 @@ test('bytes that Drive has already are not stored again, unless another device r
   await d.addFile('b', 'b.txt', 'new', [FKN_BACKEND])
   await elsewhere.library.sync()
   let count = 0
-  const counted = async () => void count++
+  const counted = async () => { count++ }
   expect(await brings(d, taking('c.txt')(), counted)).toMatchObject({ content: 'c-b' })
   expect(count).toBe(0)
   await purge(d.parts, [...d.library.view().nodes.values()].filter(node => node.name === 'c.txt').map(({ id }) => id))

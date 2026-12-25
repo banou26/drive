@@ -59,7 +59,7 @@ const setup = (account: string | null = 'alice', server = createFakeServer()) =>
     now: server.time,
     origin: 'https://drive.example',
     tabId: 'tab-a',
-    presence: { hold: () => void counts.holds++, alive: async () => false },
+    presence: { hold: () => { counts.holds++ }, alive: async () => false },
     jobs: () => {
       counts.journals++
       const store = createMemoryJobStore()
