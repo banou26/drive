@@ -36,6 +36,11 @@ export type FolderDisk = {
    * empty, and tells it only to who makes something in there.
    */
   isShut: (path: string) => Promise<boolean>
+  /**
+   * Whether no file, or no folder, can be at `path` because of how long that is, as on Windows from 260 or 248 characters on, with those
+   * of the folder itself that no page knows. It makes the folders on the way there.
+   */
+  isTooLong: (path: string, isDir: boolean) => Promise<boolean>
   /** Whether the browser lets no page have what is called like that, or like a folder above it. Which names those are differs between systems, and changes with time. */
   isRefused: (path: string) => Promise<boolean>
   /** Whether Drive knows the folder again by what `mark` has written into it. */
@@ -53,6 +58,8 @@ const LISTERS = 16
 const READERS = 32
 /** From this size on, reading a file once more takes a while. */
 const LARGE = 2 ** 20
+/** A shorter path has room on every system, unless the folder itself is deeper than people make them. */
+const SHORT = 100
 /** The files left alone that nobody misses with their folder: what a Mac makes in every one it shows, and what is left of a write that broke off. */
 const isLitter = (name: string) => name === '.DS_Store' || name.endsWith('.crswap')
 /** What iCloud leaves of a file that it took off the disk. */
@@ -162,6 +169,13 @@ export const createFolderDisk = (root: FileSystemDirectoryHandle, id = '', now: 
     }
   }
 
+  /** Makes a hidden file in `dir` and removes it again. Its name has `length` characters, or the 11 that fit into every folder. */
+  const tryIn = async (dir: FileSystemDirectoryHandle, length = 0) => {
+    const name = `.fkn-${crypto.randomUUID().slice(0, 6)}`.padEnd(length, '-')
+    await dir.getFileHandle(name, { create: true })
+    await dir.removeEntry(name)
+  }
+
   const tidy = async (all = false) => {
     const home = await unlessGone(root.getDirectoryHandle(HOME), null)
     if (!home) return
@@ -204,8 +218,9 @@ export const createFolderDisk = (root: FileSystemDirectoryHandle, id = '', now: 
         level = next
       }
       await pool(found, READERS, async ({ path, handle }) => {
-        const file = await unlessGone(handle.getFile(), undefined).catch(() => null)
-        if (file !== undefined) files.set(path, file && seenIn(file))
+        // One that is listed is there, also where the browser says that it cannot be found, as on Windows of a path that is too long.
+        const file = await handle.getFile().catch(() => null)
+        files.set(path, file && seenIn(file))
       })
       return { files, dirs, closed }
     },
@@ -267,21 +282,24 @@ export const createFolderDisk = (root: FileSystemDirectoryHandle, id = '', now: 
         throw error
       })
     },
+    isTooLong: async (path, isDir) => {
+      if (path.length < SHORT) return false
+      try {
+        const dir = await dirAt(isDir ? path : dirOf(path), true)
+        if (!isDir) await tryIn(dir, nameOf(path).length + (isAskedAbout(path) ? '.crswap'.length : 0))
+        return false
+      } catch (error) {
+        return isNotThere(error) || nameOfError(error) === 'InvalidStateError'
+      }
+    },
     isShut: async path => {
-      const name = `.fkn-${crypto.randomUUID()}`
       let dir = root
       for (const each of path.split('/')) {
         const next = await dir.getDirectoryHandle(each).catch(() => null)
         if (!next) break
         dir = next
       }
-      try {
-        await dir.getFileHandle(name, { create: true })
-        await dir.removeEntry(name)
-        return false
-      } catch {
-        return true
-      }
+      return tryIn(dir).then(() => false, () => true)
     },
     isRefused: async path => {
       // The browser looks at each name alone, and at none in a folder that is not there.

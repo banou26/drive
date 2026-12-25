@@ -21,7 +21,9 @@ const history = async (seed: number): Promise<string[]> => {
   const { next, pick } = drawing(seed)
   const world = createWorld({ next })
   const web = world.web()
-  const computers = [world.computer('mac00000'), world.computer('pc000000', { knowsCase: next() < 0.4 })]
+  // Some computers cannot open a folder like `trip/old`, as Windows cannot where the path of it is too long.
+  const longest = next() < 0.5 ? { file: 99, dir: 7 } : undefined
+  const computers = [world.computer('mac00000'), world.computer('pc000000', { knowsCase: next() < 0.4, longest })]
   const people = createPeople({ web, computers, textOf: id => world.stored.get(id), next, pick })
   const { log } = people
   const tasks = new Map(computers.map(each => [each.name, [] as Task[]]))

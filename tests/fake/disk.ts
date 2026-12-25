@@ -1,11 +1,14 @@
-import { dirOf, joined, nameOf, rebased } from '../../src/domain/folder-names'
+import { dirOf, dirsOf, joined, nameOf, rebased } from '../../src/domain/folder-names'
 import { folded } from '../../src/domain/name'
 
 /** `raw` is what a page wrote, which is no text at times, and `size` what the file says of itself where it is not that of its bytes. A program is one that can be run. */
 export type OnDisk = { bytes: string, modified: number, raw?: Blob, size?: number, isProgram?: boolean }
 
+/** The most characters that the path of a file and of a folder can have. */
+export type Longest = { file: number, dir: number }
+
 /** A folder on a disk, in memory, and what people do in it with their own programs. */
-export const createDisk = ({ now = Date.now, knowsCase = true, files: first = {} }: { now?: () => number, knowsCase?: boolean, files?: Record<string, string> } = {}) => {
+export const createDisk = ({ now = Date.now, knowsCase = true, longest, files: first = {} }: { now?: () => number, knowsCase?: boolean, longest?: Longest, files?: Record<string, string> } = {}) => {
   const files = new Map<string, OnDisk>()
   const dirs = new Set<string>()
   const same = (path: string) => (knowsCase ? path : folded(path))
@@ -48,6 +51,9 @@ export const createDisk = ({ now = Date.now, knowsCase = true, files: first = {}
   return {
     files,
     dirs,
+    /** Whether a path is too long to be opened, or that of a folder it is in. Programs can make such ones all the same. */
+    isTooLong: (path: string, isDir = false): boolean =>
+      longest !== undefined && (path.length > (isDir ? longest.dir : longest.file) || dirsOf(path).some(dir => dir.length > longest.dir)),
     spelled,
     place,
     write,

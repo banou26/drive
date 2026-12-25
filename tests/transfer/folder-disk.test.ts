@@ -63,9 +63,10 @@ test('a file that iCloud took off the disk, one that cannot be read and a closed
   expect([...closed]).toEqual(['private'])
 })
 
-test('a file that goes while the look is at it is not there, which is not the same as unreadable', async () => {
+test('a file that goes while the look is at it is unknown, and not there at the next', async () => {
   const { on, disk, then } = folder({ 'a.txt': 'a' })
   then(1, () => on.remove('a.txt'))
+  expect([...(await disk.look()).files]).toEqual([['a.txt', null]])
   expect([...(await disk.look()).files]).toEqual([])
 })
 

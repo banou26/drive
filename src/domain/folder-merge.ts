@@ -2,7 +2,7 @@ import type { Agreed, FolderNow, Row, Seen, Step } from './folder-agreed'
 import type { FileNode, Id, LibraryView } from './types'
 
 import { isSame } from './folder-agreed'
-import { findMoved } from './folder-moved'
+import { findHidden, findMoved } from './folder-moved'
 import { conflictName, dirOf, dirsOf, diskName, isIn, joined, nameOf, numbered, placesIn } from './folder-names'
 import { folded } from './name'
 import { subtreeOf } from './tree'
@@ -126,15 +126,25 @@ export const mergeFolder = (view: LibraryView, now: FolderNow, agreed: Agreed, {
 
   // A file that is gone may be one of the new files, under another name or in another folder.
   const fresh = [...files].filter(([path]) => !rows.has(path) && !isClosed(path))
-  const readable = [...rows.values()].filter(({ path }) => !isClosed(path))
+  const readable = [...rows.values()].filter(({ path }) => !isClosed(dirOf(path)))
   const gone = readable.filter(({ path }) => !files.has(path))
   const { movedTo, unclear, lost } = findMoved(gone, fresh, { hashOf, isMoving, shaOf: ({ content }) => view.contents.get(content)?.sha256 })
   for (const path of unclear) toHash.add(path)
   const arrived = new Set(movedTo.values())
-  /** Whether a file is gone for sure: not on its way, and no new file is one that it could be. */
-  const isGone = ({ path }: Row) => lost.has(path)
+  /** What was never to be opened is in a folder that both know, and says nothing about what is gone. */
+  const isInNew = (path: string) => dirOf(path) !== '' && !agreed.dirs.has(dirOf(path))
+  const hidden = findHidden(
+    lost,
+    [...agreed.dirs.keys()].filter(path => !dirs.has(path) && !isClosed(path)),
+    fresh.flatMap(([path, seen]) => (seen === null && isInNew(path) ? [path] : [])),
+    [...closed].filter(isInNew),
+  )
+  /** Folders that are gone, of which only files that are not clear yet tell whether a new one is the same. */
+  const open = new Set(gone.filter(({ path }) => !movedTo.has(path) && !lost.has(path)).flatMap(({ path }) => dirsOf(path)).filter(dir => !dirs.has(dir)))
+  /** Whether a file is gone for sure: not on its way, nor its folder, and no new file is one that it could be. */
+  const isGone = ({ path }: Row) => lost.has(path) && !hidden.has(path) && !isIn(open, path)
 
-  if (gone.length > FEW && gone.length === readable.length && movedTo.size === 0) return { steps, toHash: [...toHash], isEmptied: gone.every(isGone) }
+  if (gone.length > FEW && gone.length === readable.length && movedTo.size + hidden.size === 0) return { steps, toHash: [...toHash], isEmptied: gone.every(isGone) }
 
   /** What moved into a folder that Drive does not have yet, or no more. */
   const homeless: string[] = []
@@ -146,14 +156,14 @@ export const mergeFolder = (view: LibraryView, now: FolderNow, agreed: Agreed, {
   const newDirSet = new Set(newDirs)
   const newByCase = new Map(newDirs.map(path => [folded(path), path]))
   const emptyNewIn = Map.groupBy(newDirs.filter(path => !holding.has(path)), dirOf)
-  /** The new folder that has at least half of the files that were in `dir`, or that is it by its name or for lack of any other. */
+  /** The new folder that has at least half of the files that were in `dir`, or one that cannot be opened, or that is it by its name or for lack of any other. */
   const newPlaceOf = (dir: string): string | undefined => {
     const inside = goneIn.get(dir) ?? []
     const votes = Map.groupBy(inside, ({ path }) => {
-      const [to, rest] = [movedTo.get(path) ?? '', path.slice(dir.length)]
+      const [to, rest] = [movedTo.get(path) ?? hidden.get(path) ?? '', path.slice(dir.length)]
       return to.endsWith(rest) ? to.slice(0, -rest.length) : ''
     })
-    const [most] = [...votes].filter(([path, from]) => newDirSet.has(path) && from.length * 2 >= inside.length).sort(([, a], [, b]) => b.length - a.length)
+    const [most] = [...votes].filter(([path, from]) => newDirSet.has(path) && (from.length * 2 >= inside.length || from.some(row => hidden.has(row.path)))).sort(([, a], [, b]) => b.length - a.length)
     const beside = emptyNewIn.get(dirOf(dir)) ?? []
     return most?.[0] ?? newByCase.get(folded(dir)) ?? (inside.length === 0 && beside.length === 1 ? beside[0] : undefined)
   }

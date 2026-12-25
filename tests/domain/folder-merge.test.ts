@@ -1,6 +1,7 @@
 // What happens to a file or a folder that one side or both have changed since they last agreed.
 import type { Row, Seen, Step } from '../../src/domain/folder-agreed'
 import type { Draft } from '../../src/domain/ops'
+import type { Longest } from '../fake/disk'
 
 import { describe, expect, test } from 'vite-plus/test'
 
@@ -18,7 +19,7 @@ const FILES = { 'Budget.xlsx': 'budget', 'Trip/plan.txt': 'plan', 'Trip/map.png'
 const kinds = (steps: readonly Step[]) => steps.map(step => step.do)
 
 /** Drive with `files`, a person at its page and a computer that has all of them in its folder. */
-const start = (files: Record<string, string> = FILES, options: { knowsCase?: boolean } = {}) => {
+const start = (files: Record<string, string> = FILES, options: { knowsCase?: boolean, longest?: Longest } = {}) => {
   const world = createWorld()
   const web = world.web()
   for (const [path, bytes] of Object.entries(files)) web.put(path, bytes)
@@ -697,6 +698,62 @@ describe('what cannot be seen', () => {
     expect(after().did).toEqual([])
     mac.closed.clear()
     expect(after()).toMatchObject(both({ ...FILES, 'Trip/new.txt': 'new' }))
+  })
+
+  const LONG = 'a plan with a long name.txt'
+  test.for([
+    ['a file in it', { 'a.txt': 'a', [`old/${LONG}`]: 'plan', 'old/2026/b': 'b' }, { file: 38, dir: 26 }],
+    ['all of its files', { [LONG]: 'one', [`old/${LONG}`]: 'two' }, { file: 38, dir: 26 }],
+    ['a folder in it', { 'a.txt': 'a', 'old/2026/b': 'b' }, { file: 32, dir: 20 }],
+    ['all of its folders', { 'old/2026/b': 'b', 'old/c.txt': 'c' }, { file: 27, dir: 15 }],
+  ] as const)('a folder with a new place, where %s cannot be opened any more, is the same one, and nothing in it is gone', ([, files, longest]) => {
+    const at = (dir: string) => ({ ...Object.fromEntries(Object.entries(files).map(([path, bytes]) => [`${dir}/${path}`, bytes])), 'c.txt': 'c' })
+    for (const to of ['Trip to Lisbon', 'Archive/Trip']) {
+      const { mac, web, after } = start(at('Trip'), { longest })
+      const id = web.idAt('Trip')
+      mac.rename('Trip', to)
+      expect(after()).toMatchObject({ ...both(at(to)), trash: [] })
+      expect(web.idAt(to)).toBe(id)
+      mac.rename(to, 'Trip')
+      expect(after()).toMatchObject({ ...both(at('Trip')), trash: [] })
+    }
+  })
+
+  test('the same goes for a folder that all files are in', () => {
+    const files = (dir: string) => Object.fromEntries([1, 2, 3, 4].map(count => [`${dir}/${count} ${LONG}`, `${count}`]))
+    const { mac, after } = start(files('Trip'), { longest: { file: 38, dir: 26 } })
+    mac.rename('Trip', 'Trip to Lisbon')
+    mac.write('new.txt', 'new')
+    expect(after()).toMatchObject({ ...both({ ...files('Trip to Lisbon'), 'new.txt': 'new' }), trash: [] })
+  })
+
+  test('nor is any while others in it are deleted, changed and new', () => {
+    const { mac, after } = start({ 'Trip/a.txt': 'a', 'Trip/b.txt': 'b', 'Trip/plan.txt': 'plan', [`Trip/old/${LONG}`]: 'long' }, { longest: { file: 38, dir: 26 } })
+    mac.rename('Trip', 'Trip to Lisbon')
+    for (const name of ['a', 'b']) mac.remove(`Trip to Lisbon/${name}.txt`)
+    mac.write('Trip to Lisbon/plan.txt', 'another plan')
+    for (let count = 0; count < 9; count++) mac.write(`Trip to Lisbon/${count}.txt`, `new ${count}`)
+    const { drive, trash } = after()
+    expect(drive).toMatchObject({ [`Trip to Lisbon/old/${LONG}`]: 'long', 'Trip to Lisbon/plan.txt': 'another plan', 'Trip to Lisbon/8.txt': 'new 8' })
+    expect(trash.sort()).toEqual(['a', 'b'])
+  })
+
+  test('a file is gone once a folder has its place, also one that cannot be opened', () => {
+    const { mac, after } = start({ 'a.txt': 'a', 'b.txt': 'b' })
+    mac.remove('a.txt')
+    mac.mkdir('a.txt')
+    mac.closed.add('a.txt')
+    expect(after()).toMatchObject({ drive: { 'b.txt': 'b' }, trash: ['a'] })
+  })
+
+  test('one that is deleted is gone, though another of its name was never to be opened', () => {
+    const { mac, after } = start({ [`code/lib/${LONG}`]: 'a', 'code/lib/b.txt': 'b', 'work/c.txt': 'c' }, { longest: { file: 40, dir: 28 } })
+    mac.write(`work/another folder/lib/${LONG}`, 'x')
+    mac.write('work/another long folder/lib/b.txt', 'y')
+    mac.write('work/another long folder/of/lib/b.txt', 'z')
+    expect(after().trash).toEqual([])
+    mac.remove('code/lib')
+    expect(after()).toMatchObject({ drive: { 'work/c.txt': 'c' }, trash: ['a', 'b'] })
   })
 
   test('a folder that is empty all at once is not the one from before', () => {

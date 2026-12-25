@@ -66,6 +66,9 @@ type Look = FolderNow & { number: number, began: number, ended: number }
 const NOTING: ReadonlySet<Step['do']> = new Set<Step['do']>(['note', 'noteDir', 'forget', 'forgetDir'])
 const TELLING: ReadonlySet<Step['do']> = new Set<Step['do']>(['rename', 'renameDir', 'trash', 'trashDir', 'make', 'join'])
 
+/** Those that need a place in the folder. */
+const PLACING: ReadonlySet<Step['do']> = new Set<Step['do']>(['write', 'move', 'part', 'mkdir'])
+
 const isBringing = (step: Step): step is Extract<Step, { do: 'take' | 'replace' }> => step.do === 'take' || step.do === 'replace'
 
 /** What holds back many steps: uploads once those of an hour are used up, and what is written once the disk is full. */
@@ -244,9 +247,10 @@ export const createFolderSync = (options: {
     }
   }
 
-  /** Whether the browser has nothing of the name that a step is about, neither to make nor to show. */
+  /** Whether the browser has nothing of the name that a step is about, neither to make nor to show, or the step has too long a path for the system. */
   const isRefused = async (step: Step) => {
-    const isSo = await disk.isRefused(placesOf(step).at(-1) ?? '')
+    const path = placesOf(step).at(-1) ?? ''
+    const isSo = await disk.isRefused(path) || (PLACING.has(step.do) && await disk.isTooLong(path, step.do === 'mkdir'))
     if (isSo) refused.add(keyOf(step))
     return isSo
   }

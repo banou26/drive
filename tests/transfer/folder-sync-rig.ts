@@ -5,6 +5,7 @@ import type { Id } from '../../src/domain/types'
 import type { Library } from '../../src/library/library'
 import type { FolderState, FolderSync } from '../../src/transfer/folder-sync'
 import type { Held } from '../../src/transfer/folder-drafts'
+import type { Longest } from '../fake/disk'
 
 import { createHash } from 'node:crypto'
 import { afterEach } from 'vite-plus/test'
@@ -97,7 +98,7 @@ export const createFolderWorld = ({ next = () => 0.5 }: { next?: () => number } 
    * `cutIn` runs before each look of the engine at the disk, and before each piece of a file it reads or writes. The clock of
    * the computer is `ahead` of the others.
    */
-  const computer = async (name: string, options: { knowsCase?: boolean, isWindows?: boolean, files?: Record<string, string>, cutIn?: () => Promise<void> | void, ahead?: number } = {}) => {
+  const computer = async (name: string, options: { knowsCase?: boolean, isWindows?: boolean, longest?: Longest, files?: Record<string, string>, cutIn?: () => Promise<void> | void, ahead?: number } = {}) => {
     const open = async () => {
       const device = await shared.device({
         now: () => server.time() + (options.ahead ?? 0),
@@ -112,7 +113,7 @@ export const createFolderWorld = ({ next = () => 0.5 }: { next?: () => number } 
       return device
     }
     const asked = { count: 0 }
-    const folder = createDisk({ now: tick, knowsCase: options.knowsCase, files: options.files })
+    const folder = createDisk({ now: tick, knowsCase: options.knowsCase, longest: options.longest, files: options.files })
     folder.write(`.fkn-drive/${name}`, '')
     /** What is agreed, as it is kept on the device. */
     const agreed = { rows: new Map<string, Row>(), dirs: new Map<string, Id>() }

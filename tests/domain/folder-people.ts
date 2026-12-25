@@ -6,7 +6,7 @@ import type { Disk, OnDisk } from '../fake/disk'
 import type { drawing } from '../transfer/random'
 import type { Page } from './folder-rig'
 
-import { isLeftAlone, placesIn } from '../../src/domain/folder-names'
+import { dirsOf, isLeftAlone, placesIn } from '../../src/domain/folder-names'
 import { folded } from '../../src/domain/name'
 import { isTrashed, subtreeOf } from '../../src/domain/tree'
 import { isFile } from '../../src/domain/types'
@@ -223,19 +223,33 @@ export const createPeople = ({ web, computers, textOf, isAnyoneElse = true, next
     const kept = new Set([...view.nodes.keys()].map(inDrive))
     // One that another computer replaced without having seen it waits in Drive for its own, where an older one has its place by now.
     const waiting = new Set([...view.contents.values()].filter(content => !isLeaving(content)).map(({ id }) => textOf(id)).filter(text => under.has(text ?? '')))
-    const lost = [...alive].filter(text => !kept.has(text) && !waiting.has(text)).map(text => `${text} is lost`)
+    // Nobody but the person's own programs can open these.
+    const unopened = new Set(computers.flatMap(({ folder }) => seenIn(folder).filter(([path]) => folder.isTooLong(path)).map(([, file]) => file.bytes)))
+    const lost = [...alive].filter(text => !kept.has(text) && !waiting.has(text) && !unopened.has(text)).map(text => `${text} is lost`)
     return [...lost, ...computers.flatMap(({ name, folder, agreed }) => {
       const now = [...[...agreed.rows.values()].map(({ node, path }) => [node, path] as const), ...[...agreed.dirs].map(([path, node]) => [node, path] as const)]
       const { files, dirs } = placesIn(view, new Map(now))
-      const wanted = new Map([...files].map(([id, path]) => [path, inDrive(id)]))
-      const has = new Map(seenIn(folder).map(([path, file]) => [path, file.bytes]))
+      // What has too long a path stays out, and where Drive gave it one it stays where it was. Nothing else can have the name of such a one then, nor of a folder it is in.
+      const stays = new Set([...seenIn(folder).map(([path]) => path), ...folder.dirs].filter(path => folder.isTooLong(path, folder.dirs.has(path))))
+      const isAmong = (paths: Iterable<string>, path: string) => [...paths].some(each => folded(each) === folded(path))
+      const isOut = (path: string, isDir = false) =>
+        folder.isTooLong(path, isDir) || [path, ...dirsOf(path)].some(each => isAmong(stays, each)) || (!isDir && isAmong([...stays].flatMap(dirsOf), path))
+      for (let before = -1; before < stays.size;) {
+        before = stays.size
+        for (const { node, path } of agreed.rows.values()) if ((files.get(node) ?? path) !== path && isOut(files.get(node) ?? '')) stays.add(path)
+      }
+      const isThere = (id: Id, path: string) => agreed.rows.get(path)?.node === id
+      const wanted = new Map([...files].filter(([id, path]) => isThere(id, path) || !isOut(path)).map(([id, path]) => [path, inDrive(id)]))
+      const has = new Map(seenIn(folder).filter(([path]) => !stays.has(path)).map(([path, file]) => [path, file.bytes]))
+      const apart = new Set([...stays, ...[...files.values()].filter(each => isOut(each)), ...[...dirs.values()].filter(each => isOut(each, true))].flatMap(dirsOf))
       // Of two files with one name and the same bytes a folder has one.
       for (const [path, text] of wanted) {
         const plain = path.replace(/ \(\d+\)(?=\.\w+$|$)/, '')
         if (plain !== path && !has.has(path) && [...wanted].some(([each, other]) => folded(each) === folded(plain) && other === text)) wanted.delete(path)
       }
       const [a, b] = [wanted, has].map(each => JSON.stringify([...each].toSorted(([one], [other]) => (one < other ? -1 : 1))))
-      const [dirsWanted, dirsThere] = [[...new Set(dirs.values())], [...folder.dirs].filter(path => !isLeftAlone(path))].map(each => JSON.stringify(each.toSorted()))
+      const [dirsWanted, dirsThere] = [[...new Set(dirs.values())], [...folder.dirs].filter(path => !isLeftAlone(path))]
+        .map(each => JSON.stringify(each.filter(path => !isOut(path, true) && !apart.has(path)).toSorted()))
       return [...(a === b ? [] : [`${name} has ${b}, not ${a}`]), ...(dirsWanted === dirsThere ? [] : [`${name} has the folders ${dirsThere}, not ${dirsWanted}`])]
     })]
   }

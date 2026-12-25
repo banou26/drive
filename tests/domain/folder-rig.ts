@@ -5,6 +5,7 @@ import type { Merge } from '../../src/domain/folder-merge'
 import type { Draft, Op } from '../../src/domain/ops'
 import type { Id, LibraryView, Node } from '../../src/domain/types'
 import type { Held } from '../../src/transfer/folder-drafts'
+import type { Longest } from '../fake/disk'
 
 import { createClock } from '../../src/domain/clock'
 import { agree, changesOf, isSame, placesOf } from '../../src/domain/folder-agreed'
@@ -163,10 +164,10 @@ export const createWorld = ({ next = () => 0.5 }: { next?: () => number } = {}) 
   }
 
   /** A computer with a folder that is kept like Drive, on a disk that ignores the case of names unless told otherwise. */
-  const computer = (name: string, { knowsCase = false }: { knowsCase?: boolean } = {}) => {
+  const computer = (name: string, { knowsCase = false, longest }: { knowsCase?: boolean, longest?: Longest } = {}) => {
     const me = member(name)
-    const disk = createDisk({ now, knowsCase })
-    const { files, dirs, spelled, place, unreadable, closed } = disk
+    const disk = createDisk({ now, knowsCase, longest })
+    const { files, dirs, spelled, place, unreadable, closed, isTooLong } = disk
     const agreed = { rows: new Map<string, Row>(), dirs: new Map<string, Id>() } satisfies Agreed
     const hashes = new Map<string, Seen & { hash: string }>()
     let before: FolderNow | null = null
@@ -174,15 +175,16 @@ export const createWorld = ({ next = () => 0.5 }: { next?: () => number } = {}) 
 
     const seenAt = (path: string): Seen | null | undefined => {
       const file = files.get(spelled(path) ?? '')
-      return file && (isIn(unreadable, path) ? null : { size: file.bytes.length, modified: file.modified })
+      return file && (isIn(unreadable, path) || isTooLong(path) ? null : { size: file.bytes.length, modified: file.modified })
     }
 
     const look = (): FolderNow => {
-      const isHidden = (path: string) => dirsOf(path).some(dir => closed.has(dir))
+      const isClosed = (dir: string) => closed.has(dir) || isTooLong(dir, true)
+      const isHidden = (path: string) => dirsOf(path).some(isClosed)
       return {
         files: new Map([...files.keys()].filter(path => !isHidden(path)).map(path => [path, seenAt(path) ?? null])),
         dirs: new Set([...dirs].filter(path => !isHidden(path))),
-        closed: new Set(closed),
+        closed: new Set([...closed, ...[...dirs].filter(path => !isHidden(path) && isClosed(path))]),
       }
     }
 
@@ -297,6 +299,7 @@ export const createWorld = ({ next = () => 0.5 }: { next?: () => number } = {}) 
         merged = merge(now)
       }
       if (merged.toHash.length > 0 && !isHasty) throw new Error(`asks for the same hashes again: ${merged.toHash.join(', ')}`)
+      merged = { ...merged, steps: merged.steps.filter(step => !(['write', 'move', 'part', 'mkdir'].includes(step.do) && isTooLong(placesOf(step).at(-1) ?? '', step.do === 'mkdir'))) }
       // They run side by side, and Chrome moves a file over another one without a word.
       const onDisk = merged.steps.filter(step => ['write', 'move', 'drop', 'part', 'mkdir', 'rmdir', 'take', 'replace'].includes(step.do))
       const at = Map.groupBy(onDisk.flatMap(step => placesOf(step).map(path => ({ path, step }))), ({ path }) => (knowsCase ? path : folded(path)))

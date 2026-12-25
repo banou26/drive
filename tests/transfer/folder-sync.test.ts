@@ -1,6 +1,7 @@
 // A folder on this device and Drive become the same and stay so, with the real engine: what it does when, and what it leaves
 // alone while something is wrong.
 import type { Backend } from '../../src/backends/port'
+import type { Longest } from '../fake/disk'
 import type { FolderComputer } from './folder-sync-rig'
 
 import { afterEach, expect, test, vi } from 'vite-plus/test'
@@ -19,12 +20,12 @@ afterEach(() => {
 })
 
 /** One computer with a folder that is the same as Drive by now, and a person at Drive's page. */
-const together = async (files: Record<string, string> = {}, inDrive: Record<string, string> = {}, isWindows = false) => {
+const together = async (files: Record<string, string> = {}, inDrive: Record<string, string> = {}, options: { isWindows?: boolean, longest?: Longest } = {}) => {
   const world = createFolderWorld()
   const web = await world.page()
   for (const [path, text] of Object.entries(inDrive)) web.put(path, text)
   await web.device.library.commit([])
-  const mac = await world.computer('mac', { files, isWindows })
+  const mac = await world.computer('mac', { files, ...options })
   mac.start()
   await world.pass(MINUTE)
   await web.sync()
@@ -41,11 +42,12 @@ test('a folder with files and a Drive with others come to hold both', async () =
   expect(mac.brought.sort()).toEqual(['a.txt', 'b.txt'])
 })
 
-test('a folder renamed on the disk beside others stays the same one in Drive, with all in it, so its link and star stay', async () => {
+test('a folder renamed on the disk beside others stays the same one in Drive, with all in it, also what was changed there, so its link and star stay', async () => {
   const names = ['Trip', 'Trip/Old', 'Trip/a.txt', 'Trip/b.txt', 'Trip/Old/c.txt']
-  const { world, web, mac } = await together({ 'notes.txt': 'notes', 'Trip/a.txt': 'one', 'Trip/b.txt': 'two', 'Trip/Old/c.txt': 'six' })
+  const { world, web, mac } = await together({ 'notes.txt': 'notes', 'Trip/a.txt': 'one', 'Trip/b.txt': 'two', 'Trip/Old/c.txt': 'number six' })
   const before = names.map(web.idAt)
   mac.folder.rename('Trip', 'Holiday')
+  mac.folder.write('Holiday/Old/c.txt', 'changed')
   await world.pass(MINUTE)
   await web.sync()
   expect(names.map(name => web.idAt(name.replace('Trip', 'Holiday')))).toEqual(before)
@@ -172,7 +174,7 @@ test.for([
   ['on Windows', true, false],
   ['on Windows while a program has it open', true, true],
 ] as const)('a script that was changed on both sides is there twice in the end, and never more often: %s', async ([, isWindows, isHeld]) => {
-  const { world, web, mac, inDrive } = await together({ 'a.py': 'one' }, {}, isWindows)
+  const { world, web, mac, inDrive } = await together({ 'a.py': 'one' }, {}, { isWindows })
   mac.folder.write('a.py', 'of the folder')
   web.edit('a.py', 'of Drive')
   await web.device.library.commit([])
@@ -205,7 +207,7 @@ test('a program that rewrites each new file at once does not make Drive set the 
 
 test('a large file is not read again once it has come or moved on Windows, where that gives it a new time', async () => {
   const film = 'film'.repeat(2 ** 18)
-  const { world, web, mac, inDrive } = await together({}, { 'old.mp4': film }, true)
+  const { world, web, mac, inDrive } = await together({}, { 'old.mp4': film }, { isWindows: true })
   const hash = vi.spyOn(mac.media, 'hash')
   web.put('new.mp4', `${film}, the end`)
   web.move('old.mp4', 'films')
@@ -230,6 +232,64 @@ test.for(['comes', 'has another name'])('a tab lets go of the folder while Chrom
   await mac.sync?.close()
   await passing
   expect(mac.files()).toEqual({ 'a.txt': 'one' })
+})
+
+/** On Windows. */
+const LONGEST: Longest = { file: 259, dir: 247 }
+/** A path of that many characters. */
+const longPath = (length: number, start: string, end = '') => start + 'x'.repeat(length - start.length - end.length) + end
+
+test('files that cannot be opened any more because of their long path, as in a folder with a new name, are not deleted, and sync again once it is short', async () => {
+  const [deep, deeper] = [longPath(230, 'trip/old/', '.txt'), longPath(200, 'trip/old/', '/plan.txt')]
+  const all = { 'a.txt': 'one', 'trip/b.txt': 'two', [deep]: 'three', [deeper]: 'four' }
+  const { world, web, mac, inDrive } = await together(all, {}, { longest: LONGEST })
+  expect(inDrive()).toEqual(all)
+  const moved = (to: string) => Object.fromEntries(Object.entries(all).map(([path, text]) => [path.replace(/^trip/, to), text]))
+  const to = `trip to Lisbon${' and back'.repeat(5)}`
+  mac.folder.rename('trip', to)
+  await world.pass(MINUTE)
+  await web.sync()
+  expect(inDrive()).toEqual(moved(to))
+  expect(mac.state()).toEqual({ status: 'same', left: 0 })
+
+  mac.folder.rename(to, 'Lisbon')
+  mac.folder.write(deep.replace(/^trip/, 'Lisbon'), 'three, changed')
+  await world.pass(MINUTE)
+  await web.sync()
+  expect(inDrive()).toEqual({ ...moved('Lisbon'), [deep.replace(/^trip/, 'Lisbon')]: 'three, changed' })
+  expect([...web.view().nodes.values()].filter(({ trashedAt }) => trashedAt !== null)).toEqual([])
+})
+
+test('what has too long a path for the folder is not fetched, and nothing is left to do', async () => {
+  const { world, web, mac } = await together({ 'a.txt': 'one' }, {}, { longest: LONGEST })
+  const asked = fetching(mac)
+  const dir = longPath(100, 'work/')
+  const [fits, script] = [longPath(259, `${dir}/`, '.txt'), longPath(252, `${dir}/`, '.py')]
+  const [last, tooDeep] = [longPath(247, `${dir}/`), longPath(248, `${dir}/y`)]
+  for (const path of [fits, script, longPath(260, `${dir}/`, '.txt'), longPath(253, `${dir}/`, '.py'), `${last}/c.txt`, `${tooDeep}/d.txt`]) web.put(path, 'of Drive')
+  await web.device.library.commit([])
+  await mac.device.library.sync()
+  await world.pass(60 * MINUTE)
+  expect(mac.files()).toEqual({ 'a.txt': 'one', [fits]: 'of Drive', [script]: 'of Drive', [`${last}/c.txt`]: 'of Drive' })
+  expect(mac.dirs()).toEqual(['work', dir, last])
+  expect(mac.state()).toEqual({ status: 'same', left: 0 })
+  expect(asked.count).toBe(3)
+})
+
+test('a file that gets too long a path in Drive stays where it is in the folder, and goes on from there', async () => {
+  const name = longPath(150, 'b', '.txt')
+  const { world, web, mac, inDrive } = await together({ [`trip/${name}`]: 'one', 'trip/a.txt': 'two' }, {}, { longest: LONGEST })
+  const long = longPath(150, 'trip to Lisbon')
+  web.rename('trip', long)
+  await web.device.library.commit([])
+  await mac.device.library.sync()
+  await world.pass(MINUTE)
+  expect(mac.files()).toEqual({ [`trip/${name}`]: 'one', [`${long}/a.txt`]: 'two' })
+  mac.folder.write(`trip/${name}`, 'changed')
+  await world.pass(MINUTE)
+  await web.sync()
+  expect(inDrive()).toEqual({ [`${long}/${name}`]: 'changed', [`${long}/a.txt`]: 'two' })
+  expect(mac.state()).toEqual({ status: 'same', left: 0 })
 })
 
 test('files and folders that the browser refuses to show from one day on are not deleted', async () => {
@@ -262,7 +322,7 @@ test('a folder is tried only once, however many of its files are deleted at once
   const { world, web, mac, inDrive } = await together(Object.fromEntries([...names, 'trip/stays.txt'].map(name => [name, name])))
   let tries = 0
   mac.refuses = name => {
-    if (/^\.fkn-[\da-f]{8}-/.test(name)) tries++
+    if (/^\.fkn-[\da-f]{6}$/.test(name)) tries++
     return false
   }
   for (const name of names) mac.folder.remove(name)

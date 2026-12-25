@@ -52,10 +52,11 @@ type Watching = {
  * in `<name>.crswap` beside it until it is closed, with the time of the last write, and nobody can remove either meanwhile.
  * `move` goes over what is there and keeps the time, and only an empty folder can be removed. Only what is written over
  * keeps its rights. On Windows each file is marked as one from the web once it is written or moved, which gives it that time.
+ * One whose path is too long is listed, but not found by any other call.
  * `cutIn` runs before each look and each write, where other programs come in between.
  */
 export const open = (disk: Disk, { cutIn = () => {}, permission = () => 'granted', now = Date.now, refuses = () => false, room = () => Infinity, isFixed = false, isWindows = false }: Watching = {}): FileSystemDirectoryHandle => {
-  const { files, dirs, closed, shut, unreadable, held } = disk
+  const { files, dirs, closed, shut, unreadable, held, isTooLong } = disk
   const paths = new WeakMap<object, string>()
   const locked = new Set<string>()
 
@@ -70,7 +71,7 @@ export const open = (disk: Disk, { cutIn = () => {}, permission = () => 'granted
       getFile: async () => {
         await cutIn()
         const file = files.get(path)
-        if (!file) throw error('NotFoundError')
+        if (!file || isTooLong(path)) throw error('NotFoundError')
         if (unreadable.has(path)) throw error('NotReadableError')
         return guarded(new File([file.raw ?? file.bytes], nameOf(path), { lastModified: file.modified }), async () => {
           await cutIn()
@@ -83,6 +84,7 @@ export const open = (disk: Disk, { cutIn = () => {}, permission = () => 'granted
         const parts: BlobPart[] = []
         let swap = `${path}.crswap`
         for (let count = 1; files.has(swap); count++) swap = `${path}.${count}.crswap`
+        if (isTooLong(swap)) throw error('NotFoundError')
         const [place, written] = [path, { bytes: '', modified: now() }]
         files.set(swap, written)
         for (const each of [place, swap]) locked.add(each)
@@ -121,7 +123,7 @@ export const open = (disk: Disk, { cutIn = () => {}, permission = () => 'granted
         if (!file || dir === undefined || (dir !== '' && !dirs.has(dir))) throw error('NotFoundError')
         const to = disk.spelled(joined(dir, name)) ?? joined(dir, name)
         if (dirs.has(to)) throw error('InvalidModificationError')
-        if (held.has(path) || held.has(to)) throw error('InvalidStateError')
+        if (held.has(path) || held.has(to) || isTooLong(to)) throw error('InvalidStateError')
         files.delete(path)
         files.set(to, isWindows ? { ...file, modified: now() } : file)
         path = to
@@ -140,6 +142,7 @@ export const open = (disk: Disk, { cutIn = () => {}, permission = () => 'granted
       if (!isThere()) throw error('NotFoundError')
       if (shut.has(path)) throw error(make ? 'NoModificationAllowedError' : 'NotFoundError')
       const wanted = joined(path, name)
+      if (isTooLong(wanted, isDir)) throw error(isDir && make && !isTooLong(wanted) ? 'InvalidStateError' : 'NotFoundError')
       const there = disk.spelled(wanted)
       if (there !== undefined && dirs.has(there) !== isDir) throw error('TypeMismatchError')
       if (there === undefined && !make) throw error('NotFoundError')
@@ -160,7 +163,7 @@ export const open = (disk: Disk, { cutIn = () => {}, permission = () => 'granted
       },
       entries: async function* () {
         await cutIn()
-        if (!isThere()) throw error('NotFoundError')
+        if (!isThere() || isTooLong(path, true)) throw error('NotFoundError')
         if (closed.has(path)) throw error('NoModificationAllowedError')
         if (shut.has(path)) return
         const inside = [...[...dirs].map(each => [each, folderHandle] as const), ...[...files.keys()].map(each => [each, fileHandle] as const)]
