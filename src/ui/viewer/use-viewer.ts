@@ -8,6 +8,11 @@ const VIEWER_PATH = /^\/(files(\/[^/]+)?|shared|photos|albums\/[^/]+)$/
 
 let pushed = false
 
+/** For a viewer that went away by itself, as with the Back button: the next one may be opened by its address. */
+export const forgetOpening = () => {
+  pushed = false
+}
+
 /** The file `?item=` names, on the lists that open the viewer. */
 export const useViewerItem = (): Id | null => {
   const [location] = useLocation()
@@ -37,9 +42,6 @@ export const useViewer = () => {
       if (!pushed) return navigate(href(null), { replace: true })
       pushed = false
       history.back()
-    },
-    forget: () => {
-      pushed = false
     },
   }
 }

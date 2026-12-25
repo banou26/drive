@@ -16,8 +16,9 @@ import { FKN_BACKEND, isFile } from '../../domain/types'
 import { useCrawl, useLibrary, useProviderUpdates, useReconcileActive, useSession } from '../context'
 import { useFeedback } from '../shared/feedback'
 import Menu from '../shared/menu'
-import MenuItem from '../shared/menu-item'
+import MenuItem, { menuItemStyle } from '../shared/menu-item'
 import { messageOf } from '../shared/message'
+import { useLatest } from '../shared/use-latest'
 import { linkState } from '../sharing/links'
 import { linkOf } from '../sharing/share-link'
 import { sendToSocial } from '../sharing/social-share'
@@ -38,35 +39,7 @@ export type RowCommands = {
 }
 
 const subTriggerStyle = css`
-  display: flex;
-  align-items: center;
-  gap: 12px;
-
   > svg:last-child { margin-left: auto; }
-  width: 100%;
-  height: 36px;
-  padding: 0 12px;
-
-  @media (pointer: coarse) {
-    height: 44px;
-  }
-  border: 0;
-  border-radius: 6px;
-  background: transparent;
-  font-size: 14px;
-  text-align: left;
-  white-space: nowrap;
-  cursor: pointer;
-
-  &:hover, &:focus, &[aria-expanded='true'] {
-    background: var(--hover-wash);
-    outline: none;
-  }
-
-  &:focus-visible {
-    outline: 2px solid var(--focus);
-    outline-offset: -2px;
-  }
 `
 
 const submenuStyle = css`
@@ -84,38 +57,7 @@ const submenuStyle = css`
 `
 
 const checkRowStyle = css`
-  display: flex;
-  align-items: center;
   gap: 8px;
-  width: 100%;
-  height: 36px;
-  padding: 0 12px;
-
-  @media (pointer: coarse) {
-    height: 44px;
-  }
-  border: 0;
-  border-radius: 6px;
-  background: transparent;
-  font-size: 14px;
-  text-align: left;
-  white-space: nowrap;
-  cursor: pointer;
-
-  &:hover:not(:disabled):not([aria-disabled='true']), &:focus:not(:disabled):not([aria-disabled='true']) {
-    background: var(--hover-wash);
-    outline: none;
-  }
-
-  &:focus-visible {
-    outline: 2px solid var(--focus);
-    outline-offset: -2px;
-  }
-
-  &:disabled, &[aria-disabled='true'] {
-    opacity: 0.55;
-    cursor: default;
-  }
 `
 
 const boxStyle = css`
@@ -201,12 +143,8 @@ const ProviderChecklist = ({
   const ref = useRef<HTMLDivElement>(null)
   const focusedRef = useRef(false)
   const closingRef = useRef(false)
-  const latestClose = useRef(onClose)
+  const latestClose = useLatest(onClose)
   const [pos, setPos] = useState<{ left: number, top: number } | null>(null)
-
-  useEffect(() => {
-    latestClose.current = onClose
-  })
 
   useEffect(() => {
     const onDocKey = (event: KeyboardEvent) => {
@@ -219,7 +157,7 @@ const ProviderChecklist = ({
     }
     document.addEventListener('keydown', onDocKey, true)
     return () => document.removeEventListener('keydown', onDocKey, true)
-  }, [])
+  }, [latestClose])
 
   useLayoutEffect(() => {
     const el = ref.current
@@ -280,7 +218,7 @@ const ProviderChecklist = ({
             disabled={locked}
             title={title}
             tabIndex={-1}
-            css={checkRowStyle}
+            css={[menuItemStyle, checkRowStyle]}
             onClick={() => {
               if (busy === null) onToggle(provider.id, checked)
             }}
@@ -414,7 +352,7 @@ const RowMenu = ({ row, anchor, commands, current, onClose }: Props) => {
           aria-haspopup="menu"
           aria-expanded={providersMenu !== null}
           tabIndex={-1}
-          css={subTriggerStyle}
+          css={[menuItemStyle, subTriggerStyle]}
           onMouseEnter={event => setProvidersMenu(current => current ?? { anchor: event.currentTarget, focusFirst: false })}
           onClick={event => setProvidersMenu({ anchor: event.currentTarget, focusFirst: true })}
           onKeyDown={event => {

@@ -5,6 +5,7 @@ import type { Selection, SelectionAction } from './selection'
 
 import { useEffect, useRef, useState } from 'react'
 
+import { useLatest } from '../shared/use-latest'
 import { DRAG_THRESHOLD, edgeVelocity, marqueeEndpoints, mergeMarquee, rectOf } from './marquee'
 
 const INTERACTIVE = '[draggable="true"], button, a, input, textarea, select, [role="columnheader"], [role="menu"], [role="menuitem"], [role="menuitemcheckbox"]'
@@ -29,7 +30,7 @@ type Options = {
 /** Pointer drag box selection with scroll-content coordinates, modifier modes, and edge auto-scroll. */
 export const useMarquee = ({ containerRef, ids, selection, dispatch, headerHeight = 0, hitTest }: Options) => {
   const [rect, setRect] = useState<Rect | null>(null)
-  const latestRef = useRef({ ids, dispatch, headerHeight, hitTest })
+  const latestRef = useLatest({ ids, dispatch, headerHeight, hitTest })
   const suppressClickRef = useRef(false)
   const touch = useRef(false)
   const clickTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
@@ -67,10 +68,6 @@ export const useMarquee = ({ containerRef, ids, selection, dispatch, headerHeigh
       window.removeEventListener('blur', finish)
     }
   }
-
-  useEffect(() => {
-    latestRef.current = { ids, dispatch, headerHeight, hitTest }
-  })
 
   useEffect(() => () => {
     stopDragRef.current?.()

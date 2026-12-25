@@ -14,6 +14,7 @@ import { isLiveFolder } from '../files/listing'
 import Button from '../shared/button'
 import Checkbox from '../shared/checkbox'
 import IconButton from '../shared/icon-button'
+import { useLatest } from '../shared/use-latest'
 import { useVirtual } from '../shared/use-virtual'
 import { makeFailure, offersPlaces } from '../sharing/links'
 import { entriesOf, factsOf } from './entries'
@@ -181,10 +182,7 @@ const Picker = ({ picking: { library, thumb, makeLinks }, notice, max, attach, c
   const active = Math.max(0, found)
   const current = entries[active]
 
-  const latest = useRef(found)
-  useLayoutEffect(() => {
-    latest.current = found
-  })
+  const latest = useLatest(found)
 
   useLayoutEffect(() => {
     const list = ref.current
@@ -194,7 +192,7 @@ const Picker = ({ picking: { library, thumb, makeLinks }, notice, max, attach, c
     const top = Math.max(0, at) * PICKER_ROW
     if (top < list.scrollTop) list.scrollTop = top
     else if (top + PICKER_ROW > list.scrollTop + list.clientHeight) list.scrollTop = top + PICKER_ROW - list.clientHeight
-  }, [activeKey, place, query, ref])
+  }, [activeKey, place, query, ref, latest])
 
   // What was ticked may be gone since, deleted on another device.
   const items = useMemo(() => [...ticked.values()].filter(item => refusalOf(view, item) === null), [view, ticked])

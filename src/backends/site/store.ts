@@ -1,6 +1,7 @@
 import type { RawError, RawStore } from '../raw'
 import type { SiteSession } from './session'
 
+import { guards } from '../guard'
 import { rawError } from '../raw'
 import { probe } from '../raw/probe'
 
@@ -14,22 +15,7 @@ const toRaw = (error: unknown): unknown => {
   return rawError(typeof code === 'string' && RAW_CODES.has(code) ? code as RawError['code'] : 'unavailable', message)
 }
 
-const guard = <T>(promise: Promise<T>): Promise<T> =>
-  promise.catch((error: unknown) => {
-    throw toRaw(error)
-  })
-
-const guardStream = (stream: ReadableStream<Uint8Array>): ReadableStream<Uint8Array> => {
-  const reader = stream.getReader()
-  return new ReadableStream({
-    pull: async controller => {
-      const next = await guard(reader.read())
-      if (next.done) controller.close()
-      else controller.enqueue(next.value)
-    },
-    cancel: reason => reader.cancel(reason),
-  })
-}
+const { guard, guardStream } = guards(toRaw)
 
 /** A `RawStore` inside the service, through its page. A `signed-out` answer rejects `denied`. */
 export const createSiteStore = (session: Pick<SiteSession, 'call' | 'read' | 'upload'>): RawStore => {

@@ -1,9 +1,10 @@
 import type { ByteSource } from '../../backends/port'
 import type { Id, Thumbs } from '../../domain/types'
 
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 
 import { useSession } from '../context'
+import { useLatest } from '../shared/use-latest'
 import Fallback from './fallback'
 import Preview from './preview'
 
@@ -21,10 +22,7 @@ const FileBody = ({ id, name, size, seek, load, onDownload }: Props) => {
   const session = useSession()
   const [source, setSource] = useState<ByteSource | 'failed' | null>(null)
   const frames = useMemo(() => seek && { ...seek, read: session.thumb }, [seek, session])
-  const customLoad = useRef(load)
-  useEffect(() => {
-    customLoad.current = load
-  })
+  const customLoad = useLatest(load)
 
   useEffect(() => {
     let live = true
@@ -33,7 +31,7 @@ const FileBody = ({ id, name, size, seek, load, onDownload }: Props) => {
     return () => {
       live = false
     }
-  }, [session, id])
+  }, [session, id, customLoad])
 
   if (source === null) return <Fallback line="Loading" delayed />
   if (source === 'failed') return <Fallback line="This file cannot be opened." onDownload={onDownload} />

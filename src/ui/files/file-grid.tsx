@@ -1,10 +1,9 @@
-import type { KeyboardEvent, ReactNode } from 'react'
+import type { ReactNode } from 'react'
 import type { Id, LibraryView } from '../../domain/types'
 import type { ThumbSource } from '../photos/use-thumb'
 import type { Anchor } from '../shared/menu'
 import type { FileDrag } from './file-drag'
 import type { Row as RowData } from './listing'
-import type { PickMode } from './item-controls'
 import type { Selection, SelectionAction } from './selection'
 import type { UpdatingFile } from './updating'
 
@@ -28,6 +27,7 @@ import MarqueeBox from './marquee-box'
 import ProviderBadges from './provider-badges'
 import UpdatingBadge from './updating-badge'
 import { useDropTarget } from './file-drag'
+import { useKeys } from './use-keys'
 import { useMarquee } from './use-marquee'
 
 const wrapStyle = css`
@@ -280,35 +280,19 @@ const FileGrid = (props: Props) => {
   const verticalStep = (by: 1 | -1) =>
     activeIndex < 0 || !lines.length ? by : itemAbove(lines, activeIndex, by) - activeIndex
 
-  const pick = (row: RowData, how: PickMode) => {
-    ref.current?.focus({ preventScroll: true })
-    const id = row.node.id
-    dispatch(how === 'range' ? { type: 'range', id, ids } : how === 'toggle' ? { type: 'toggle', id } : { type: 'click', id })
-  }
-
-  const move = (by: number, extend: boolean) => dispatch({ type: 'move', by, extend, ids })
-
-  const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
-    if (event.target !== event.currentTarget) return
-    const command = event.ctrlKey || event.metaKey
-    const key = event.key
-    if (key === 'ArrowRight') move(1, event.shiftKey)
-    else if (key === 'ArrowLeft') move(-1, event.shiftKey)
-    else if (key === 'ArrowDown') move(verticalStep(1), event.shiftKey)
-    else if (key === 'ArrowUp') move(verticalStep(-1), event.shiftKey)
-    else if (key === 'Home' || key === 'End') move(key === 'End' ? Infinity : -Infinity, event.shiftKey)
-    else if (command && key.toLowerCase() === 'a') dispatch({ type: 'all', ids })
-    else if (key === ' ' && activeRow && (command || !onOpen || !isFile(activeRow.node))) pick(activeRow, 'toggle')
-    else if ((key === 'Enter' || key === ' ') && activeRow && onOpen) onOpen(activeRow)
-    else if (key === 'Delete' && props.onDelete && selection.selected.size > 0) props.onDelete()
-    else if (key === 'F2' && activeRow && props.onRename) props.onRename(activeRow)
-    else if (key === 'Escape' && selection.selected.size > 0) dispatch({ type: 'clear' })
-    else if ((key === 'ContextMenu' || (key === 'F10' && event.shiftKey)) && activeRow && onMenu) {
-      const element = document.getElementById(`card-${activeRow.node.id}`)
-      if (element) onMenu(activeRow, element)
-    } else return
-    event.preventDefault()
-  }
+  const { pick, onKeyDown } = useKeys({
+    container: ref,
+    ids,
+    activeRow,
+    selection,
+    dispatch,
+    steps: { ArrowRight: 1, ArrowLeft: -1, ArrowDown: verticalStep(1), ArrowUp: verticalStep(-1) },
+    elementId: id => `card-${id}`,
+    onOpen,
+    onMenu,
+    onDelete: props.onDelete,
+    onRename: props.onRename,
+  })
 
   return (
     <div

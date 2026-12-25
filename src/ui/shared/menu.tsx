@@ -1,8 +1,10 @@
 import type { KeyboardEvent, ReactNode } from 'react'
 
 import { css } from '@emotion/react'
-import { createContext, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { createContext, useLayoutEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
+
+import { useLatest } from './use-latest'
 
 export type Anchor = HTMLElement | { x: number, y: number }
 
@@ -61,10 +63,7 @@ const Menu = ({ anchor, label, onClose, children }: Props) => {
     onClose()
     if (!focus || focus === document.body || menu?.contains(focus)) opener.current?.focus()
   }
-  const latest = useRef(close)
-  useEffect(() => {
-    latest.current = close
-  })
+  const latest = useLatest(close)
 
   useLayoutEffect(() => {
     const menu = ref.current
@@ -107,7 +106,7 @@ const Menu = ({ anchor, label, onClose, children }: Props) => {
       document.removeEventListener('keydown', escape)
       window.removeEventListener('resize', away)
     }
-  }, [anchor])
+  }, [anchor, latest])
 
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
     const items = itemsOf(ref.current)

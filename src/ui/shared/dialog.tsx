@@ -2,10 +2,12 @@ import type { KeyboardEvent, ReactNode } from 'react'
 
 import { css } from '@emotion/react'
 import { X } from 'lucide-react'
-import { useEffect, useId, useLayoutEffect, useRef } from 'react'
+import { useId, useLayoutEffect, useRef } from 'react'
 import { createPortal } from 'react-dom'
 
 import IconButton from './icon-button'
+import { useLatest } from './use-latest'
+import { useModal } from './use-modal'
 
 const style = css`
   width: min(440px, calc(100vw - 32px));
@@ -68,27 +70,18 @@ type Props = { title: string, className?: string, onClose: () => void, onOpen?: 
 
 /** A modal over the native `<dialog>`: Escape closes it, Tab stays inside, and focus goes back to the opener. */
 const Dialog = ({ title, className, onClose, onOpen, children }: Props) => {
-  const ref = useRef<HTMLDialogElement>(null)
+  const ref = useModal()
   const titleId = useId()
   const closing = useRef(false)
-  const close = useRef(onClose)
+  const close = useLatest(onClose)
   const opened = useRef(onOpen)
-  useEffect(() => {
-    close.current = onClose
-  })
 
   useLayoutEffect(() => {
-    const dialog = ref.current
-    if (!dialog) return
-    const opener = document.activeElement instanceof HTMLElement ? document.activeElement : null
-    dialog.showModal()
-    opened.current?.(dialog)
+    if (ref.current) opened.current?.(ref.current)
     return () => {
       closing.current = true
-      dialog.close()
-      if (opener?.isConnected) opener.focus()
     }
-  }, [])
+  }, [ref])
 
   const trap = (event: KeyboardEvent<HTMLDialogElement>) => {
     if (event.key !== 'Tab' || !ref.current || event.altKey || event.ctrlKey || event.metaKey) return

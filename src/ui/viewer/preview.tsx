@@ -6,11 +6,12 @@ import type { SeekFrames } from './video'
 
 import { css } from '@emotion/react'
 import { File } from 'lucide-react'
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useState } from 'react'
 
 import { kindOf, sniffInline, SNIFF_BYTES } from '../../domain/sniff'
 import { openMedia } from '../../transfer/media'
 import { formatSize } from '../shared/format'
+import { useLatest } from '../shared/use-latest'
 import Fallback from './fallback'
 import ZoomImage from './zoom-image'
 
@@ -74,10 +75,7 @@ const sourceOf = (blob: Blob): ByteSource => ({ size: blob.size, read: (start, e
 
 const VideoSlot = ({ source, seek, onFail }: VideoProps) => {
   const [Player, setPlayer] = useState<ComponentType<VideoProps> | null>(null)
-  const failed = useRef(onFail)
-  useEffect(() => {
-    failed.current = onFail
-  })
+  const failed = useLatest(onFail)
 
   useEffect(() => {
     let live = true
@@ -85,7 +83,7 @@ const VideoSlot = ({ source, seek, onFail }: VideoProps) => {
     return () => {
       live = false
     }
-  }, [])
+  }, [failed])
 
   return Player ? <Player source={source} seek={seek} onFail={onFail} /> : <Fallback line="Loading" delayed />
 }
@@ -93,10 +91,7 @@ const VideoSlot = ({ source, seek, onFail }: VideoProps) => {
 /** A file's content, shown by what its first bytes are and never by its name or declared type alone. */
 const Preview = ({ name, size, source, media: tools, seek, onDownload, onError }: Props) => {
   const [shown, setShown] = useState<Shown>(null)
-  const reported = useRef(onError)
-  useEffect(() => {
-    reported.current = onError
-  })
+  const reported = useLatest(onError)
 
   useEffect(() => {
     let live = true
@@ -138,7 +133,7 @@ const Preview = ({ name, size, source, media: tools, seek, onDownload, onError }
       abort.abort()
       media?.close()
     }
-  }, [name, size, source, tools])
+  }, [name, size, source, tools, reported])
 
   const fail = () => setShown('failed')
 

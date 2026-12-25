@@ -1,16 +1,14 @@
-import type { KeyboardEvent, ReactNode } from 'react'
+import type { ReactNode } from 'react'
 import type { Id } from '../../domain/types'
 import type { Anchor } from '../shared/menu'
 import type { FileDrag } from './file-drag'
 import type { Row as RowData, Sort } from './listing'
-import type { PickMode } from './item-controls'
 import type { Selection, SelectionAction } from './selection'
 import type { UpdatingFile } from './updating'
 
 import { css } from '@emotion/react'
 import { useEffect, useMemo, useRef, useState } from 'react'
 
-import { isFile } from '../../domain/types'
 import { useVirtual } from '../shared/use-virtual'
 import ListHeader from './list-header'
 import { draggingStyle, dropStyle, emptyStyle, HEADER_HEIGHT, ROW_HEIGHT } from './list-style'
@@ -18,6 +16,7 @@ import { listHits } from './marquee'
 import MarqueeBox from './marquee-box'
 import Row from './row'
 import { useDropTarget } from './file-drag'
+import { useKeys } from './use-keys'
 import { useMarquee } from './use-marquee'
 
 const style = css`
@@ -98,33 +97,19 @@ const FileList = (props: Props) => {
     else if (bottom > element.scrollTop + element.clientHeight) element.scrollTop = bottom - element.clientHeight
   }, [activeIndex, marquee.dragging, ref])
 
-  const pick = (row: RowData, how: PickMode) => {
-    ref.current?.focus({ preventScroll: true })
-    const id = row.node.id
-    dispatch(how === 'range' ? { type: 'range', id, ids } : how === 'toggle' ? { type: 'toggle', id } : { type: 'click', id })
-  }
-
-  const move = (by: number, extend: boolean) => dispatch({ type: 'move', by, extend, ids })
-
-  const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
-    if (event.target !== event.currentTarget) return
-    const command = event.ctrlKey || event.metaKey
-    const key = event.key
-    if (key === 'ArrowDown' || key === 'ArrowUp') move(key === 'ArrowDown' ? 1 : -1, event.shiftKey)
-    else if (key === 'PageDown' || key === 'PageUp') move(key === 'PageDown' ? viewport : -viewport, event.shiftKey)
-    else if (key === 'Home' || key === 'End') move(key === 'End' ? Infinity : -Infinity, event.shiftKey)
-    else if (command && key.toLowerCase() === 'a') dispatch({ type: 'all', ids })
-    else if (key === ' ' && activeRow && (command || !onOpen || !isFile(activeRow.node))) pick(activeRow, 'toggle')
-    else if ((key === 'Enter' || key === ' ') && activeRow && onOpen) onOpen(activeRow)
-    else if (key === 'Delete' && props.onDelete && selection.selected.size > 0) props.onDelete()
-    else if (key === 'F2' && activeRow && props.onRename) props.onRename(activeRow)
-    else if (key === 'Escape' && selection.selected.size > 0) dispatch({ type: 'clear' })
-    else if ((key === 'ContextMenu' || (key === 'F10' && event.shiftKey)) && activeRow && onMenu) {
-      const element = document.getElementById(`row-${activeRow.node.id}`)
-      if (element) onMenu(activeRow, element)
-    } else return
-    event.preventDefault()
-  }
+  const { pick, onKeyDown } = useKeys({
+    container: ref,
+    ids,
+    activeRow,
+    selection,
+    dispatch,
+    steps: { ArrowDown: 1, ArrowUp: -1, PageDown: viewport, PageUp: -viewport },
+    elementId: id => `row-${id}`,
+    onOpen,
+    onMenu,
+    onDelete: props.onDelete,
+    onRename: props.onRename,
+  })
 
   const visible = activeIndex >= start && activeIndex < end
   const selecting = selection.selected.size > 0 && ids.some(id => selection.selected.has(id))

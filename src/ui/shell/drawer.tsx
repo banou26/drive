@@ -1,7 +1,7 @@
 import { css } from '@emotion/react'
-import { useLayoutEffect, useRef } from 'react'
 import { createPortal } from 'react-dom'
 
+import { useModal } from '../shared/use-modal'
 import Rail from './rail'
 
 const style = css`
@@ -24,17 +24,7 @@ const style = css`
 
 /** The rail as a modal panel on narrow screens. Following a link closes it. */
 const Drawer = ({ onClose }: { onClose: () => void }) => {
-  const ref = useRef<HTMLDialogElement>(null)
-
-  useLayoutEffect(() => {
-    const dialog = ref.current
-    const opener = document.activeElement instanceof HTMLElement ? document.activeElement : null
-    dialog?.showModal()
-    return () => {
-      dialog?.close()
-      if (opener?.isConnected) opener.focus()
-    }
-  }, [])
+  const ref = useModal()
 
   return createPortal(
     <dialog

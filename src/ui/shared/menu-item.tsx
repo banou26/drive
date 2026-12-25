@@ -6,7 +6,7 @@ import { useContext } from 'react'
 
 import { MenuClose } from './menu'
 
-const style = css`
+export const menuItemStyle = css`
   display: flex;
   align-items: center;
   gap: 12px;
@@ -30,7 +30,7 @@ const style = css`
     color: var(--muted);
   }
 
-  &:hover, &:focus {
+  &:hover:not(:disabled, [aria-disabled='true']), &:focus:not([aria-disabled='true']), &[aria-expanded='true'] {
     background: var(--hover-wash);
     outline: none;
   }
@@ -40,11 +40,11 @@ const style = css`
     outline-offset: -2px;
   }
 
-  &[aria-checked='true'] {
+  &[role='menuitemradio'][aria-checked='true'] {
     color: var(--accent);
   }
 
-  &:disabled {
+  &:disabled, &[aria-disabled='true'] {
     opacity: 0.5;
     cursor: default;
   }
@@ -69,7 +69,7 @@ const MenuItem = ({ onSelect, checked, disabled, children }: Props) => {
       aria-checked={radio ? checked : undefined}
       tabIndex={-1}
       disabled={disabled}
-      css={style}
+      css={menuItemStyle}
       onClick={() => {
         close()
         onSelect()

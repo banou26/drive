@@ -10,6 +10,7 @@ import { createSha256 } from '../crypto/sha256'
 import { crawlLocatorOf } from '../domain/crawl'
 import { folded } from '../domain/name'
 import { errorCode, platformError } from '../platform/port'
+import { guards } from './guard'
 import { placePath, tagOf, taggedPath, untagged } from './place'
 
 const OBJECTS = 'objects'
@@ -32,22 +33,7 @@ const translate = (error: unknown): unknown => {
   return platformError('unavailable', message)
 }
 
-const guard = <T>(promise: Promise<T>): Promise<T> =>
-  promise.catch((error: unknown) => {
-    throw translate(error)
-  })
-
-const guardStream = (stream: ReadableStream<Uint8Array>): ReadableStream<Uint8Array> => {
-  const reader = stream.getReader()
-  return new ReadableStream({
-    pull: async controller => {
-      const next = await guard(reader.read())
-      if (next.done) controller.close()
-      else controller.enqueue(next.value)
-    },
-    cancel: reason => reader.cancel(reason),
-  })
-}
+const { guard, guardStream } = guards(translate)
 
 const clamp = (at: number, size: number) => (at < 0 ? Math.max(0, size + at) : Math.min(size, at))
 

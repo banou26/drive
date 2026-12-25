@@ -4,8 +4,9 @@ import type { PackSlice } from '../../domain/types'
 
 import MediaPlayer, { usePlayer } from '@banou/media-player'
 import { css } from '@emotion/react'
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useState } from 'react'
 
+import { useLatest } from '../shared/use-latest'
 import { getAmbientMode, setAmbientMode } from './ambient-mode'
 import { playerAssets } from './player-assets'
 
@@ -36,10 +37,7 @@ const keyOf = (slice: PackSlice) => `${slice.pack} ${slice.offset} ${slice.lengt
 /** The previews of `seek`, read once while mounted. Nothing answers until all of them are in. */
 const useStoredThumbnails = (seek: SeekFrames | undefined): ExternalThumbnails | undefined => {
   const [blobs, setBlobs] = useState<Blob[] | null>(null)
-  const latest = useRef(seek)
-  useEffect(() => {
-    latest.current = seek
-  })
+  const latest = useLatest(seek)
   const key = seek ? `${seek.every} ${seek.frames.map(keyOf).join()}` : ''
 
   useEffect(() => {
@@ -57,7 +55,7 @@ const useStoredThumbnails = (seek: SeekFrames | undefined): ExternalThumbnails |
       abort.abort()
       setBlobs(null)
     }
-  }, [key])
+  }, [key, latest])
 
   const every = seek?.every
   return useMemo(() => (every === undefined ? undefined : {

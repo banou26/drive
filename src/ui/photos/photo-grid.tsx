@@ -5,11 +5,12 @@ import type { GridItem } from './tile'
 import type { ThumbSource } from './use-thumb'
 
 import { css } from '@emotion/react'
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useState } from 'react'
 
 import { dropStyle } from '../files/list-style'
 import { carriesFiles } from '../files/pick'
 import { emptySelection } from '../files/selection'
+import { useLatest } from '../shared/use-latest'
 import { useViewport } from '../shared/use-virtual'
 import DayHeader from './day-header'
 import { itemAbove, layout, rowOfItem, rowsIn } from './layout'
@@ -87,10 +88,7 @@ const PhotoGrid = ({ label, items, groups, thumbs, selection = emptySelection, d
   const selecting = selection.selected.size > 0
   const active = cursor !== null && cursor < items.length ? cursor : null
 
-  const shownRows = useRef(rows)
-  useEffect(() => {
-    shownRows.current = rows
-  })
+  const shownRows = useLatest(rows)
 
   useEffect(() => {
     const element = ref.current
@@ -99,12 +97,9 @@ const PhotoGrid = ({ label, items, groups, thumbs, selection = emptySelection, d
     if (!element || !row) return
     if (row.top < element.scrollTop) element.scrollTop = row.top
     else if (row.top + row.height > element.scrollTop + element.clientHeight) element.scrollTop = row.top + row.height - element.clientHeight
-  }, [active, ref])
+  }, [active, ref, shownRows])
 
-  const latest = useRef({ ids, selecting, dispatch, onOpen })
-  useEffect(() => {
-    latest.current = { ids, selecting, dispatch, onOpen }
-  })
+  const latest = useLatest({ ids, selecting, dispatch, onOpen })
 
   const pick = useCallback((index: number, how: 'open' | 'toggle' | 'range', event: MouseEvent) => {
     const { ids: shown, selecting: on, dispatch: send, onOpen: open } = latest.current
@@ -117,7 +112,7 @@ const PhotoGrid = ({ label, items, groups, thumbs, selection = emptySelection, d
     else if (how === 'range') send({ type: 'extend', id, ids: shown })
     else if (how === 'toggle' || on) send({ type: 'toggle', id })
     else open(index)
-  }, [ref])
+  }, [ref, latest])
 
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
     const { key } = event

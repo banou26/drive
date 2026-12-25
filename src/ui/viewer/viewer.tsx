@@ -1,11 +1,10 @@
-import type { KeyboardEvent } from 'react'
+import type { CrawledObject } from '../../backends/port'
 import type { ProviderInfo } from '../../domain/providers'
 import type { Content, FileNode, Id } from '../../domain/types'
 
 import { css } from '@emotion/react'
-import { ChevronLeft, ChevronRight, Download, ImagePlus, Info, Link2, Star, Trash2, X } from 'lucide-react'
-import { useEffect, useLayoutEffect, useRef, useState } from 'react'
-import { createPortal } from 'react-dom'
+import { Download, ImagePlus, Link2, Star, Trash2 } from 'lucide-react'
+import { useEffect, useState } from 'react'
 import { useLocation } from 'wouter'
 
 import { parseCrawledFileId } from '../../domain/crawl'
@@ -17,53 +16,37 @@ import { liveIds } from '../files/listing'
 import { inPhotos } from '../photos/in-photos'
 import IconButton from '../shared/icon-button'
 import { messageOf } from '../shared/message'
+import { useLatest } from '../shared/use-latest'
 import ShareDialog from '../sharing/share-dialog'
 import FileBody from './file-body'
 import { factRows, infoRows } from './info'
-import InfoPanel from './info-panel'
-import { afterRemoval, rememberedSequence, sequenceOf, stepFrom } from './sequence'
-import { useViewer, useViewerItem } from './use-viewer'
-import { actionsStyle, bodyStyle, countStyle, darkStyle, edgeStyle, errorStyle, headStyle, mainStyle, nameStyle, OWN_KEYS, viewerStyle } from './viewer-style'
+import { afterRemoval, rememberedSequence, sequenceOf } from './sequence'
+import { forgetOpening, useViewer, useViewerItem } from './use-viewer'
+import ViewerFrame from './viewer-frame'
 
 const starredStyle = css`
   color: var(--accent);
 `
 
-const Open = ({ node, content }: { node: FileNode, content: Content }) => {
-  const session = useSession()
-  const { view } = useLibrary()
-  const crawl = useCrawl()
-  const viewer = useViewer()
-  const ref = useRef<HTMLDialogElement>(null)
-  const [location] = useLocation()
-  const [sharing, setSharing] = useState(false)
-  const [adding, setAdding] = useState(false)
-  const [info, setInfo] = useState(false)
-  const [error, setError] = useState<{ id: string, text: string } | null>(null)
-  const ids = sequenceOf(view, node.id, rememberedSequence(), crawl)
-  const previous = stepFrom(ids, node.id, -1)
-  const next = stepFrom(ids, node.id, 1)
-  const latest = useRef(viewer)
-  useEffect(() => {
-    latest.current = viewer
-  })
-
-  useLayoutEffect(() => {
-    const dialog = ref.current
-    const opener = document.activeElement instanceof HTMLElement ? document.activeElement : null
-    dialog?.showModal()
-    return () => {
-      dialog?.close()
-      latest.current.forget()
-      if (opener?.isConnected) opener.focus()
-    }
-  }, [])
-
+/** Runs what a button does, and tells what went wrong with it for as long as the same file is shown. */
+const useRun = (id: Id) => {
+  const [error, setError] = useState<{ id: Id, text: string } | null>(null)
   const run = (work: Promise<unknown>) => {
-    const id = node.id
     setError(null)
     work.catch((failure: unknown) => setError({ id, text: messageOf(failure) }))
   }
+  return { run, error: error?.id === id ? error.text : undefined }
+}
+
+const Open = ({ node, content }: { node: FileNode, content: Content }) => {
+  const session = useSession()
+  const { view } = useLibrary()
+  const viewer = useViewer()
+  const [location] = useLocation()
+  const [sharing, setSharing] = useState(false)
+  const [adding, setAdding] = useState(false)
+  const { run, error } = useRun(node.id)
+  const ids = sequenceOf(view, node.id, rememberedSequence(), useCrawl())
 
   const download = () => run(session.download.file(node.id))
 
@@ -74,162 +57,73 @@ const Open = ({ node, content }: { node: FileNode, content: Content }) => {
     run(session.actions.trash([node.id]))
   }
 
-  const onKeyDown = (event: KeyboardEvent<HTMLDialogElement>) => {
-    if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return
-    if ((event.target as HTMLElement).closest(OWN_KEYS) || ref.current?.querySelector('[data-zoomed]')) return
-    const target = event.key === 'ArrowLeft' ? previous : next
-    event.preventDefault()
-    if (target) viewer.show(target)
-  }
-
-  return createPortal(
-    <dialog
-      ref={ref}
-      css={[viewerStyle, inPhotos(location) && darkStyle]}
-      aria-label={node.name}
-      onKeyDown={onKeyDown}
-      onCancel={event => {
-        event.preventDefault()
-        viewer.close()
-      }}
-    >
-      <header css={headStyle}>
-        <IconButton icon={X} label="Close" onClick={viewer.close} />
-        <h2 css={nameStyle} title={node.name}>{node.name}</h2>
-        <span css={countStyle}>{`${ids.indexOf(node.id) + 1} of ${ids.length}`}</span>
-        <div css={actionsStyle}>
-          <IconButton icon={Info} label="Info" aria-pressed={info} onClick={() => setInfo(!info)} />
-          {content.media ? <IconButton icon={ImagePlus} label="Add to album" onClick={() => setAdding(true)} /> : null}
-          <IconButton icon={Download} label="Download" onClick={download} />
-          <IconButton icon={Link2} label="Share" onClick={() => setSharing(true)} />
-          <span css={node.starred && starredStyle}>
-            <IconButton
-              icon={Star}
-              fill={node.starred}
-              label={node.starred ? 'Unstar' : 'Star'}
-              aria-pressed={node.starred}
-              onClick={() => run(session.actions.star([node.id], !node.starred))}
-            />
-          </span>
-          <IconButton icon={Trash2} label="Move to trash" onClick={trash} />
-        </div>
-      </header>
-      <div css={mainStyle}>
-        <div css={bodyStyle}>
-          <IconButton css={edgeStyle} icon={ChevronLeft} label="Previous" disabled={!previous} onClick={() => previous && viewer.show(previous)} />
-          <div>
-            <FileBody key={node.id} id={node.id} name={node.name} size={content.size} seek={content.thumbs?.seek} onDownload={download} />
-          </div>
-          <IconButton css={edgeStyle} icon={ChevronRight} label="Next" disabled={!next} onClick={() => next && viewer.show(next)} />
-          {error?.id === node.id ? <p role="alert" css={errorStyle}>{error.text}</p> : null}
-        </div>
-        {info ? <InfoPanel rows={infoRows(node, content, view)} /> : null}
-      </div>
+  return (
+    <>
+      <ViewerFrame
+        name={node.name}
+        keys={ids}
+        shown={node.id}
+        isDark={inPhotos(location)}
+        info={() => infoRows(node, content, view)}
+        actions={
+          <>
+            {content.media ? <IconButton icon={ImagePlus} label="Add to album" onClick={() => setAdding(true)} /> : null}
+            <IconButton icon={Download} label="Download" onClick={download} />
+            <IconButton icon={Link2} label="Share" onClick={() => setSharing(true)} />
+            <span css={node.starred && starredStyle}>
+              <IconButton
+                icon={Star}
+                fill={node.starred}
+                label={node.starred ? 'Unstar' : 'Star'}
+                aria-pressed={node.starred}
+                onClick={() => run(session.actions.star([node.id], !node.starred))}
+              />
+            </span>
+            <IconButton icon={Trash2} label="Move to trash" onClick={trash} />
+          </>
+        }
+        error={error}
+        onShow={viewer.show}
+        onClose={viewer.close}
+      >
+        <FileBody key={node.id} id={node.id} name={node.name} size={content.size} seek={content.thumbs?.seek} onDownload={download} />
+      </ViewerFrame>
       {sharing ? <ShareDialog id={node.id} onClose={() => setSharing(false)} /> : null}
       {adding ? <AddToAlbumDialog ids={[node.id]} onClose={() => setAdding(false)} /> : null}
-    </dialog>,
-    document.body,
+    </>
   )
 }
 
-const OpenCrawled = ({
-  id,
-  backendId,
-  provider,
-  path,
-  size,
-  modified,
-}: {
-  id: Id
-  backendId: Id
-  provider: ProviderInfo
-  path: string
-  size: number
-  modified: number
-}) => {
+const OpenCrawled = ({ id, backendId, provider, entry }: { id: Id, backendId: Id, provider: ProviderInfo, entry: CrawledObject }) => {
   const session = useSession()
   const { view } = useLibrary()
-  const crawl = useCrawl()
   const viewer = useViewer()
-  const ref = useRef<HTMLDialogElement>(null)
-  const [info, setInfo] = useState(false)
-  const [error, setError] = useState<{ id: string, text: string } | null>(null)
-  const name = path.split('/').at(-1) ?? path
-  const dir = path.includes('/') ? path.slice(0, path.lastIndexOf('/')) : ''
-  const ids = sequenceOf(view, id, rememberedSequence(), crawl)
-  const previous = stepFrom(ids, id, -1)
-  const next = stepFrom(ids, id, 1)
-  const latest = useRef(viewer)
-  useEffect(() => {
-    latest.current = viewer
-  })
-
-  useLayoutEffect(() => {
-    const dialog = ref.current
-    const opener = document.activeElement instanceof HTMLElement ? document.activeElement : null
-    dialog?.showModal()
-    return () => {
-      dialog?.close()
-      latest.current.forget()
-      if (opener?.isConnected) opener.focus()
-    }
-  }, [])
-
-  const run = (work: Promise<unknown>) => {
-    setError(null)
-    work.catch((failure: unknown) => setError({ id, text: messageOf(failure) }))
-  }
+  const { run, error } = useRun(id)
+  const ids = sequenceOf(view, id, rememberedSequence(), useCrawl())
+  const { path, size, modified } = entry
+  const cut = path.lastIndexOf('/')
+  const name = path.slice(cut + 1)
+  const folder = cut < 0 ? '/files' : `/files?path=${encodeURIComponent(path.slice(0, cut))}`
 
   const download = () => run(session.crawl.download(backendId, path))
 
-  const onKeyDown = (event: KeyboardEvent<HTMLDialogElement>) => {
-    if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return
-    if ((event.target as HTMLElement).closest(OWN_KEYS) || ref.current?.querySelector('[data-zoomed]')) return
-    const target = event.key === 'ArrowLeft' ? previous : next
-    event.preventDefault()
-    if (target) viewer.show(target)
-  }
-
-  const folderHref = dir ? `/files?path=${encodeURIComponent(dir)}` : '/files'
-  const rows = [
-    ...factRows({ name, size, modifiedAt: modified }),
-    { key: 'providers' as const, text: `Stored in ${provider.name} (${provider.tag})` },
-    { key: 'folder' as const, links: [{ text: 'Show in folder', href: folderHref }] },
-  ]
-
-  return createPortal(
-    <dialog
-      ref={ref}
-      css={viewerStyle}
-      aria-label={name}
-      onKeyDown={onKeyDown}
-      onCancel={event => {
-        event.preventDefault()
-        viewer.close()
-      }}
+  return (
+    <ViewerFrame
+      name={name}
+      keys={ids}
+      shown={id}
+      info={() => [
+        ...factRows({ name, size, modifiedAt: modified }),
+        { key: 'providers', text: `Stored in ${provider.name} (${provider.tag})` },
+        { key: 'folder', links: [{ text: 'Show in folder', href: folder }] },
+      ]}
+      actions={<IconButton icon={Download} label="Download" onClick={download} />}
+      error={error}
+      onShow={viewer.show}
+      onClose={viewer.close}
     >
-      <header css={headStyle}>
-        <IconButton icon={X} label="Close" onClick={viewer.close} />
-        <h2 css={nameStyle} title={name}>{name}</h2>
-        <span css={countStyle}>{`${ids.indexOf(id) + 1} of ${ids.length}`}</span>
-        <div css={actionsStyle}>
-          <IconButton icon={Info} label="Info" aria-pressed={info} onClick={() => setInfo(!info)} />
-          <IconButton icon={Download} label="Download" onClick={download} />
-        </div>
-      </header>
-      <div css={mainStyle}>
-        <div css={bodyStyle}>
-          <IconButton css={edgeStyle} icon={ChevronLeft} label="Previous" disabled={!previous} onClick={() => previous && viewer.show(previous)} />
-          <div>
-            <FileBody key={id} id={id} name={name} size={size} load={() => session.crawl.open(backendId, path)} onDownload={download} />
-          </div>
-          <IconButton css={edgeStyle} icon={ChevronRight} label="Next" disabled={!next} onClick={() => next && viewer.show(next)} />
-          {error?.id === id ? <p role="alert" css={errorStyle}>{error.text}</p> : null}
-        </div>
-        {info ? <InfoPanel rows={rows} /> : null}
-      </div>
-    </dialog>,
-    document.body,
+      <FileBody key={id} id={id} name={name} size={size} load={() => session.crawl.open(backendId, path)} onDownload={download} />
+    </ViewerFrame>
   )
 }
 
@@ -238,7 +132,7 @@ const Viewer = () => {
   const item = useViewerItem()
   const { view } = useLibrary()
   const crawl = useCrawl()
-  const viewer = useViewer()
+  const latest = useLatest(useViewer())
   const crawledSpec = item === null ? null : parseCrawledFileId(item)
   const crawledProvider = crawledSpec ? providerInfoOf(view, crawledSpec.backendId) : null
   const crawledEntry = crawledSpec && crawledProvider
@@ -247,29 +141,19 @@ const Viewer = () => {
   const node = item === null || crawledSpec ? undefined : view.nodes.get(item)
   const file = node && isFile(node) && liveIds(view).has(node.id) ? node : null
   const content = file ? view.contents.get(file.contentId) : undefined
-  const gone = item !== null && (crawledSpec
+  const isOpen = item !== null
+  const gone = isOpen && (crawledSpec
     ? !crawledProvider || (crawl.byBackend.has(crawledSpec.backendId) && !crawledEntry)
     : (!file || !content))
-  const latest = useRef(viewer)
-  useEffect(() => {
-    latest.current = viewer
-  })
 
   useEffect(() => {
     if (gone) latest.current.close()
-  }, [gone])
+  }, [gone, latest])
 
-  if (crawledSpec && crawledProvider && crawledEntry && item !== null) {
-    return (
-      <OpenCrawled
-        id={item}
-        backendId={crawledSpec.backendId}
-        provider={crawledProvider}
-        path={crawledEntry.path}
-        size={crawledEntry.size}
-        modified={crawledEntry.modified}
-      />
-    )
+  useEffect(() => (isOpen ? forgetOpening : undefined), [isOpen])
+
+  if (crawledSpec && crawledProvider && crawledEntry && isOpen) {
+    return <OpenCrawled id={item} backendId={crawledSpec.backendId} provider={crawledProvider} entry={crawledEntry} />
   }
   return file && content ? <Open node={file} content={content} /> : null
 }
