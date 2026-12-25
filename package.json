@@ -77,7 +77,7 @@
     "@banou/ponyfill": "^0.0.20",
     "@banou/social": "^0.1.4",
     "@emotion/react": "^11.14.0",
-    "@fkn/lib": "^0.9.108",
+    "@fkn/lib": "^0.9.112",
     "@playwright/test": "1.58.2",
     "@preact/preset-vite": "^2.10.2",
     "@types/node": "^25.9.5",

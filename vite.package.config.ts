@@ -38,7 +38,7 @@ export default defineConfig(({ mode }) => {
       outDir: 'dist',
       emptyOutDir: mode === 'production',
       lib: { entry: at(entry), formats: ['es'], fileName: () => file },
-      rolldownOptions: { output: { minify: true } },
+      rolldownOptions: { output: { minify: true, codeSplitting: false } },
     },
   }
 })

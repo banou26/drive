@@ -23,7 +23,7 @@ test('build:package emits two ES modules that import nothing, and the types of t
     expect((await readdir(outDir, { recursive: true })).sort()).toEqual(['attach.js', 'index.d.ts', 'index.js'])
 
     // Drive's library and one storage, without the page: 200 kB or so. The picker has a page of its own beside them.
-    for (const [file, says, most] of [['index.js', 'https://drive.fkn.app/', 260_000], ['attach.js', 'social-attach@1', 300_000]] as const) {
+    for (const [file, says, most] of [['index.js', 'https://drive.fkn.app/', 260_000], ['attach.js', 'social-attach@1', 340_000]] as const) {
       const code = await readFile(join(outDir, file), 'utf8')
       const { staticImports, dynamicImports, staticExports, importMetas } = parseSync(file, code).module
       expect([staticImports, dynamicImports, staticExports, importMetas]).toEqual([[], [], [], []])
