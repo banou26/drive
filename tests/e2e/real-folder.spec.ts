@@ -168,6 +168,34 @@ test('a script that is another one in Drive is set aside once, and not again and
   expect(Object.entries(look(folder))).toEqual(both)
 })
 
+test('what has too long a path for Windows is neither deleted in Drive nor in the way of the rest', async ({ context, page }, info) => {
+  test.skip(process.platform !== 'win32', 'only Windows has so low a limit')
+  test.setTimeout(300_000)
+  const folder = folderOf(info)
+  /** The name of a file in `dir` whose path has that many characters in all. */
+  const named = (dir: string, length: number) => `${'x'.repeat(length - join(folder, dir, '.txt').length)}.txt`
+  const [deep, deeper] = [named('trip', 255), named('trip to Lisbon', 270)]
+  put(folder, { [`trip/${deep}`]: 'deep', 'trip/a.txt': 'one', 'b.txt': 'two' })
+  await start(context, page, folder, 'Add 3 files (10 B) from this folder to Drive')
+
+  renameSync(join(folder, 'trip'), join(folder, 'trip to Lisbon'))
+  await expect(row(page, 'trip to Lisbon')).toBeVisible(SLOW)
+  await row(page, 'trip to Lisbon').dblclick()
+  await upload(page, [diskFile(deeper, 'of Drive'), diskFile('c.txt', 'of Drive')])
+  await expect.poll(() => names(folder), SLOW).toEqual(['b.txt', 'trip to Lisbon/a.txt', 'trip to Lisbon/c.txt', `trip to Lisbon/${deep}`])
+  for (const name of [deep, deeper, 'a.txt', 'c.txt']) await expect(row(page, name)).toBeVisible()
+  await upToDate(page)
+  await page.getByRole('link', { name: 'Trash' }).click()
+  await expect(page.getByText('Trash is empty')).toBeVisible()
+
+  renameSync(join(folder, 'trip to Lisbon'), join(folder, 'trip'))
+  await go(page, 'Files')
+  await expect(row(page, 'trip')).toBeVisible(SLOW)
+  await row(page, 'trip').dblclick()
+  await rename(page, deep, 'd.txt')
+  await expect.poll(() => look(folder), SLOW).toMatchObject({ 'trip/a.txt': 'one', 'trip/c.txt': 'of Drive', 'trip/d.txt': 'deep' })
+})
+
 /** Opens a file, or makes it, as Outlook does: no other program reads, writes or deletes it until it is let go. */
 const openAlone = async (path: string) => {
   const held = spawn('powershell', ['-NoProfile', '-Command', [
