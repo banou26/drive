@@ -4,7 +4,7 @@ import type { Page } from '@playwright/test'
 
 import { createHash, randomBytes } from 'node:crypto'
 
-import { expect, grid, rename, row, rowMenu, shell, test, within } from '../e2e/fixture'
+import { diskFile, expect, grid, rename, row, rowMenu, shell, test, upload, uploadRow, within } from '../e2e/fixture'
 import { png } from '../e2e/make-media'
 import { digest } from '../e2e/site-helpers'
 import { dav, davFolder, field, go, opensImage, paths, runTag, save, storageMenu, storageRow, stored, text, uploaded, withThumbnail } from './rig'
@@ -60,6 +60,33 @@ test('a film goes to a WebDAV storage through the disk, and is whole when it is 
   await uploaded(page, 'film.mkv', film)
   expect([waiting, await onDisk(page)]).toEqual([[1], 0])
   expect(await digest(page, 'film.mkv')).toBe(createHash('sha256').update(film).digest('hex'))
+})
+
+test('a film on its way to a WebDAV storage says how much of it has left, and ends when it is stopped or refused', async ({ page, problems }) => {
+  await shell(page)
+  await addDav(page)
+  await storageMenu(page, 'Dav', 'Make default')
+  await go(page, 'Files')
+  const line = await page.context().newCDPSession(page)
+  await line.send('Network.emulateNetworkConditions', { offline: false, latency: 0, downloadThroughput: -1, uploadThroughput: 4 * 1_048_576 })
+  const film = (name: string) => diskFile(name, randomBytes(16 * 1_048_576))
+  const says = (name: string, state: RegExp) =>
+    expect.poll(() => uploadRow(page, name).textContent(), { intervals: [100], timeout: 15_000 }).toMatch(state)
+
+  await upload(page, [film('one.mkv')])
+  for (const state of [/\D[1-4]\d%$/, /\D[5-9]\d%$/, /Done$/]) await says('one.mkv', state)
+
+  await upload(page, [film('two.mkv')])
+  await says('two.mkv', /\D[1-9]\d%$/)
+  const isCut = page.waitForEvent('requestfailed', { predicate: request => request.method() === 'PUT', timeout: 5_000 })
+  await uploadRow(page, 'two.mkv').getByRole('button', { name: 'Cancel' }).click()
+  await isCut
+  await says('two.mkv', /Cancelled$/)
+
+  await page.route(`${dav().url}**`, route => (route.request().method() === 'PUT' ? route.abort() : route.continue()))
+  await upload(page, [diskFile('three.txt', 'three')])
+  await says('three.txt', /Failed/)
+  expect(problems.splice(0)).toEqual(Array(3).fill('console: Failed to load resource: net::ERR_FAILED'))
 })
 
 test('files that were on a WebDAV server before are renamed, copied, moved and deleted for good there', async ({ page }) => {

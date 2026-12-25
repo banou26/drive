@@ -2,7 +2,7 @@ import type { WebDavAuth, WebDavConfig } from '../../domain/types'
 import type { RawEntry, RawStore } from '../raw'
 
 import { rawError } from '../raw'
-import { brief, collect, drain, emptyStream, failure, lazyStream, MAX_BUFFERED, rangeOf, send } from './http'
+import { brief, collect, drain, emptyStream, failure, lazyStream, MAX_BUFFERED, rangeOf, send, sendBody } from './http'
 import { isStillAt } from './move'
 import { probe } from './probe'
 import { throughDisk } from './spool'
@@ -97,22 +97,23 @@ export const createWebDavStore = (config: WebDavConfig): RawStore => {
     put: async (path, data, options = {}) => {
       const { createOnly, signal, onProgress } = options
       if (createOnly && (await size(path)) !== null) throw rawError('exists', `${path} already exists`)
-      const headers: Record<string, string> = createOnly ? { 'if-none-match': '*' } : {}
-      const upload = async (body: BodyInit) => {
+      const headers: Record<string, string> = createOnly ? { ...auth, 'if-none-match': '*' } : auth
+      const upload = async (body: Blob) => {
+        const request = () => sendBody(urlOf(path), { method: 'PUT', headers, body, signal }, onProgress)
         await makeParents(path)
-        let response = await call('PUT', urlOf(path), { headers, body, signal })
+        let response = await request()
         if (response.status === 409) {
           drain(response)
           made.clear()
           await makeParents(path)
-          response = await call('PUT', urlOf(path), { headers, body, signal })
+          response = await request()
         }
         drain(response)
         if (response.status === 412) throw rawError('exists', `${path} already exists`)
         if (!response.ok) throw failure(response, 'PUT')
       }
       if (data instanceof Blob) await upload(data)
-      else if (data.size <= IN_MEMORY || !await throughDisk(data, upload, signal)) await upload(await collect(data, MAX_BUFFERED, signal))
+      else if (data.size <= IN_MEMORY || !await throughDisk(data, upload, signal)) await upload(new Blob([await collect(data, MAX_BUFFERED, signal)]))
       onProgress?.(data.size)
     },
     read: (path, start, end, signal) => {

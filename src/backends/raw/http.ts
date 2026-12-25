@@ -21,6 +21,31 @@ export const send = async (url: string, init: RequestInit): Promise<Response> =>
   }
 }
 
+type Upload = { method: string, headers: Record<string, string>, body: Blob, signal?: AbortSignal }
+
+/**
+ * Sends a body and tells how much of it has left, which `fetch` cannot. The answer comes without its body.
+ * Where there is no `XMLHttpRequest`, nothing is told.
+ */
+export const sendBody = (url: string, init: Upload, onProgress?: (loaded: number) => void): Promise<Response> => {
+  if (!onProgress || !globalThis.XMLHttpRequest) return send(url, init)
+  const { method, headers, body, signal } = init
+  return new Promise<number>((resolve, reject) => {
+    signal?.throwIfAborted()
+    const request = new XMLHttpRequest()
+    const stop = () => request.abort()
+    request.open(method, url)
+    for (const [name, value] of Object.entries(headers)) request.setRequestHeader(name, value)
+    request.upload.onprogress = ({ loaded }) => onProgress(loaded)
+    request.onload = () => resolve(request.status)
+    request.onerror = () => reject(rawError('blocked', `${method} ${url}: no answer`))
+    request.onabort = () => reject(signal?.reason)
+    request.onloadend = () => signal?.removeEventListener('abort', stop)
+    signal?.addEventListener('abort', stop)
+    request.send(body)
+  }).then(status => new Response(null, { status }))
+}
+
 export const drain = (response: Response) => {
   void response.body?.cancel().catch(() => {})
 }
