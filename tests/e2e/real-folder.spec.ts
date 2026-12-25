@@ -1,0 +1,196 @@
+// A folder of this computer that is kept like Drive, on the disk and with the names, the clock and the other programs of the
+// system the journey runs on. `folder.spec.ts` has the rest on the browser's private file system.
+import type { BrowserContext, Page, TestInfo } from '@playwright/test'
+
+import { spawn } from 'node:child_process'
+import { mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs'
+import { basename, dirname, join, relative, sep } from 'node:path'
+
+import { chromium } from '@playwright/test'
+
+import { detectChromePath } from '../../playwright.config'
+import { go } from '../e2e-storage/rig'
+import { diskFile, expect, rename, row, rowMenu, shell, test as base, upload, uploadRow, within } from './fixture'
+import { addFolder, folderRow } from './folder-helpers'
+
+const SLOW = { timeout: 60_000 }
+
+/** Writes into a new profile what Chrome keeps of a folder that a person allowed "on every visit". */
+const allow = (profile: string, origin: string, folder: string) => {
+  const now = String((Date.now() + 11_644_473_600_000) * 1000)
+  const setting = (value: unknown) => ({ [`${origin},*`]: { last_modified: now, setting: value } })
+  mkdirSync(join(profile, 'Default'), { recursive: true })
+  writeFileSync(join(profile, 'Default', 'Preferences'), JSON.stringify({ profile: { content_settings: { exceptions: {
+    file_system_access_extended_permission: setting(1),
+    file_system_access_chooser_data: setting({ 'chosen-objects': [
+      { 'display-name': basename(folder), 'is-directory': true, path: folder, readable: true, writable: true },
+    ] }),
+  } } } }))
+}
+
+type Taking = { __take?: (handle: Promise<FileSystemHandle | null>) => void, __folder?: Promise<FileSystemHandle | null> }
+
+/** Makes the picker give the folder on the disk, which a page only gets from a person: here it is dropped on the page. */
+const pickFrom = async (context: BrowserContext, folder: string) => {
+  await context.addInitScript(() => {
+    const page = window as unknown as Taking
+    page.__folder = new Promise(resolve => {
+      page.__take = resolve
+    })
+    for (const type of ['dragenter', 'dragover', 'drop'] as const) {
+      window.addEventListener(type, event => {
+        event.preventDefault()
+        event.stopImmediatePropagation()
+        const item = event.dataTransfer?.items[0] as DataTransferItem & { getAsFileSystemHandle: () => Promise<FileSystemHandle | null> }
+        if (type === 'drop') page.__take?.(item.getAsFileSystemHandle())
+      }, true)
+    }
+    Object.assign(window, { showDirectoryPicker: () => page.__folder })
+  })
+  return async (page: Page) => {
+    const session = await context.newCDPSession(page)
+    const data = { items: [], files: [folder], dragOperationsMask: 1 }
+    for (const type of ['dragEnter', 'dragOver', 'drop'] as const) await session.send('Input.dispatchDragEvent', { type, x: 300, y: 300, data })
+    await session.detach()
+    const permission = await within(page.evaluate(async () => {
+      const handle = await (window as unknown as Taking).__folder as FileSystemHandle & { queryPermission: (options: { mode: 'readwrite' }) => Promise<string> }
+      return handle.queryPermission({ mode: 'readwrite' })
+    }), 'the folder')
+    expect(permission).toBe('granted')
+  }
+}
+
+/** The folder of a journey, by its long name: Windows has a short one too, and Chrome compares them as text. */
+const folderOf = (info: TestInfo) => {
+  const path = info.outputPath('My files')
+  mkdirSync(path, { recursive: true })
+  return realpathSync.native(path)
+}
+
+const test = base.extend({
+  context: async ({ baseURL }, use, info) => {
+    const profile = info.outputPath('profile')
+    allow(profile, baseURL ?? '', folderOf(info))
+    const executablePath = detectChromePath()
+    const context = await chromium.launchPersistentContext(profile, {
+      ...(executablePath ? { executablePath } : { channel: 'chromium' }),
+      args: ['--mute-audio'],
+      baseURL,
+      headless: true,
+      locale: 'en-US',
+      viewport: { width: 1280, height: 720 },
+    })
+    await use(context)
+    await context.close()
+  },
+})
+
+const put = (folder: string, files: Record<string, string>) => {
+  for (const [path, text] of Object.entries(files)) {
+    mkdirSync(dirname(join(folder, path)), { recursive: true })
+    writeFileSync(join(folder, path), text)
+  }
+}
+
+/** The paths of all files that a person sees in the folder. */
+const names = (folder: string) =>
+  readdirSync(folder, { recursive: true, withFileTypes: true })
+    .filter(entry => entry.isFile())
+    .map(entry => relative(folder, join(entry.parentPath, entry.name)).split(sep).join('/'))
+    .filter(path => !path.startsWith('.'))
+    .sort()
+
+/** The text of each of them. */
+const look = (folder: string) => Object.fromEntries(names(folder).map(path => [path, readFileSync(join(folder, path), 'utf8')]))
+
+const upToDate = async (page: Page) => {
+  await go(page, 'Storage')
+  await expect(folderRow(page)).toContainText('Up to date', SLOW)
+  await go(page, 'Files')
+}
+
+const start = async (context: BrowserContext, page: Page, folder: string, question: string) => {
+  const drop = await pickFrom(context, folder)
+  await shell(page)
+  await drop(page)
+  const dialog = await addFolder(page)
+  await expect(dialog).toContainText(question)
+  await dialog.getByRole('button', { name: 'Add' }).click()
+  await upToDate(page)
+}
+
+test('a folder of this computer and Drive get each other\'s changes, also of a name in its case alone', async ({ context, page }, info) => {
+  test.setTimeout(300_000)
+  const folder = folderOf(info)
+  put(folder, { 'notes.txt': 'of the folder', 'trip/old/plan.txt': 'deep' })
+  await start(context, page, folder, 'Add 2 files (17 B) from this folder to Drive')
+
+  await upload(page, [diskFile('drive.txt', 'of Drive')])
+  await expect(uploadRow(page, 'drive.txt')).toContainText('Done')
+  await expect.poll(() => look(folder), SLOW).toEqual({ 'drive.txt': 'of Drive', 'notes.txt': 'of the folder', 'trip/old/plan.txt': 'deep' })
+
+  // Of the other programs here.
+  renameSync(join(folder, 'notes.txt'), join(folder, 'Notes.txt'))
+  put(folder, { 'new.txt': 'new', 'trip/old/plan.txt': 'changed' })
+  rmSync(join(folder, 'drive.txt'))
+  await expect(row(page, 'Notes.txt')).toBeVisible(SLOW)
+  await expect(row(page, 'new.txt')).toBeVisible(SLOW)
+  await expect(row(page, 'drive.txt')).toHaveCount(0, SLOW)
+  await expect(row(page, 'notes.txt')).toHaveCount(0)
+
+  // Of Drive: a name that no system takes, and one that differs in its case alone, which stays as it is here.
+  await rename(page, 'trip', 'journey')
+  await rename(page, 'new.txt', 'NEW.txt')
+  await rename(page, 'Notes.txt', 'What? 1:2.txt')
+  const after = { 'What_ 1_2.txt': 'of the folder', 'journey/old/plan.txt': 'changed', 'new.txt': 'new' }
+  await expect.poll(() => look(folder), SLOW).toEqual(after)
+  await upToDate(page)
+  expect(look(folder)).toEqual(after)
+  for (const name of ['What? 1:2.txt', 'NEW.txt']) await expect(row(page, name)).toBeVisible()
+
+  await rowMenu(page, 'journey', 'Move to trash')
+  await expect.poll(() => look(folder), SLOW).toEqual({ 'What_ 1_2.txt': 'of the folder', 'new.txt': 'new' })
+})
+
+/** Opens a file, or makes it, as Outlook does: no other program reads, writes or deletes it until it is let go. */
+const openAlone = async (path: string) => {
+  const held = spawn('powershell', ['-NoProfile', '-Command', [
+    `$file = [IO.File]::Open('${path}', 'OpenOrCreate', 'ReadWrite', 'None')`,
+    '$text = [Text.Encoding]::ASCII.GetBytes("letters")',
+    '$file.Write($text, 0, $text.Length)',
+    '$file.Flush()',
+    '"open"',
+    '[Console]::In.ReadLine() | Out-Null',
+    '$file.Close()',
+  ].join('; ')])
+  await within(new Promise<void>((resolve, reject) => {
+    held.stdout.once('data', () => resolve())
+    held.once('exit', code => reject(new Error(`PowerShell ended with ${code}`)))
+  }), 'a file opened alone', 60_000)
+  return () => within(new Promise<void>(resolve => {
+    held.once('exit', () => resolve())
+    held.stdin.end('\n')
+  }), 'the file let go', 60_000)
+}
+
+test('a file that another program has open is left alone, and follows once it is closed', async ({ context, page }, info) => {
+  test.skip(process.platform !== 'win32', 'only Windows lets a program keep a file for itself')
+  test.setTimeout(300_000)
+  const folder = folderOf(info)
+  put(folder, { 'mail.pst': 'letters', 'other.txt': 'other' })
+  await start(context, page, folder, 'Add 2 files (12 B) from this folder to Drive')
+
+  const letGo = [await openAlone(join(folder, 'mail.pst')), await openAlone(join(folder, 'fresh.pst'))]
+  await rowMenu(page, 'mail.pst', 'Move to trash')
+  await rowMenu(page, 'other.txt', 'Move to trash')
+  await expect.poll(() => names(folder), SLOW).toEqual(['fresh.pst', 'mail.pst'])
+  // Longer than Drive waits for a change to end, and than it takes to look again.
+  await page.waitForTimeout(35_000)
+  expect(names(folder)).toEqual(['fresh.pst', 'mail.pst'])
+  await expect(row(page, 'fresh.pst')).toHaveCount(0)
+
+  for (const close of letGo) await close()
+  await expect(row(page, 'fresh.pst')).toBeVisible({ timeout: 120_000 })
+  await expect.poll(() => look(folder), { timeout: 120_000 }).toEqual({ 'fresh.pst': 'letters' })
+  await upToDate(page)
+})

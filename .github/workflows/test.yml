@@ -56,6 +56,39 @@ jobs:
           path: test-results
           retention-days: 7
 
+  folder:
+    name: a synced folder on ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-2025, macos-15]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    env:
+      # On macOS the runner's Chrome does not take a folder's permission from a new profile. Playwright's own does.
+      DRIVE_CHROME: ''
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .node-version
+          cache: npm
+      - run: npm ci
+      - run: npx playwright install --no-shell chromium
+      - run: npx vp build && VITE_DRIVE_MOCK=1 npx vp build --outDir build-test
+      - run: npx playwright test real-folder
+      - if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: folder-results-${{ matrix.os }}
+          path: test-results
+          retention-days: 7
+
   storage:
     name: real S3 and WebDAV servers
     runs-on: ubuntu-24.04

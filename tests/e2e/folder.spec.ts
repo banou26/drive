@@ -2,8 +2,9 @@
 // handles do the same but for asking a person first.
 import type { BrowserContext, Page } from '@playwright/test'
 
-import { go, storageMenu, storageRow } from '../e2e-storage/rig'
+import { go, storageMenu } from '../e2e-storage/rig'
 import { diskFile, expect, row, rowMenu, shell, test, upload, uploadRow, within } from './fixture'
+import { addFolder, folderRow } from './folder-helpers'
 
 /** What a person's own programs do in the folder: a text for each path, `null` to remove it. */
 const change = (page: Page, files: Record<string, string | null>) =>
@@ -60,23 +61,6 @@ const keptInBrowser = (page: Page) =>
     }
     return kept
   }), 'a look at what the browser keeps')
-
-const folderRow = (page: Page) => storageRow(page, 'My files')
-
-/** Adds the folder in Storage, up to the question about what is in it. */
-const addFolder = async (page: Page) => {
-  await go(page, 'Storage')
-  await page.getByRole('button', { name: 'Add storage' }).click()
-  const dialog = page.getByRole('dialog')
-  await dialog.getByLabel('Kind').selectOption({ label: 'Folder on this device' })
-  await dialog.getByLabel('Name', { exact: true }).fill('My files')
-  await dialog.getByRole('button', { name: 'Choose folder' }).click()
-  await expect(dialog.getByLabel('Sync both ways')).toHaveCount(0)
-  await dialog.getByLabel('Encrypt files').uncheck()
-  await dialog.getByLabel('Sync both ways').check()
-  await dialog.getByRole('button', { name: 'Save' }).click()
-  return page.getByRole('dialog', { name: 'Sync both ways' })
-}
 
 test('a folder and Drive get each other\'s files, and each change after that, also one made while Drive was closed', async ({ context, page }) => {
   await pickDisk(context)
