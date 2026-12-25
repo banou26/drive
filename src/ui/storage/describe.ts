@@ -19,7 +19,7 @@ export const TEST_LINES: Record<Exclude<TestResult, { ok: true }>['reason'] | 'o
   ok: 'Connected.',
   unreachable: 'This storage cannot be reached.',
   denied: 'The credentials were refused.',
-  blocked: 'This storage does not allow requests from the browser (CORS).',
+  blocked: 'This storage cannot be reached, or does not allow requests from the browser (CORS).',
   'read-only': 'This storage refuses writes.',
 }
 

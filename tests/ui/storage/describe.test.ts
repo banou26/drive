@@ -78,7 +78,7 @@ describe('testLine', () => {
     [{ ok: true }, 'Connected.'],
     [{ ok: false, reason: 'unreachable' }, 'This storage cannot be reached.'],
     [{ ok: false, reason: 'denied' }, 'The credentials were refused.'],
-    [{ ok: false, reason: 'blocked' }, 'This storage does not allow requests from the browser (CORS).'],
+    [{ ok: false, reason: 'blocked' }, 'This storage cannot be reached, or does not allow requests from the browser (CORS).'],
     [{ ok: false, reason: 'read-only' }, 'This storage refuses writes.'],
   ] as const)('%o', ([result, line]) => {
     expect(testLine(result)).toBe(line)
