@@ -98,6 +98,7 @@ type Fake = {
   setLocked: (locked: boolean) => Promise<void>
   setRetired: (path: string) => Promise<void>
   setQuotaLimit: (bytes: number) => Promise<void>
+  setObjectCap: (count: number) => Promise<void>
   hold: (member: string) => unknown
   failNext: (member: string, code: string) => void
   objectUrls: () => string[]

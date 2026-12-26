@@ -131,14 +131,16 @@ test('a stop that fails half way leaves the link ending with Try again, which fi
   await folderWith(page, 'Trip', [['a.png', A], ['notes.txt', NOTES]])
   await toFiles(page)
   await shareFolder(page, 'Trip')
-  await fake(page, 'failNext', 'objects.put', 'quota')
+  // Drive goes on with the end of a link by itself once there is room, so there is none until the last step.
+  await fake(page, 'setObjectCap', 0)
   await linkDialog(page).getByRole('button', { name: 'Stop sharing' }).click()
-  await expect(linkDialog(page).getByRole('alert')).toHaveText('Not enough storage to finish stopping.', { timeout: 20_000 })
+  await expect(linkDialog(page).getByRole('alert')).toHaveText('This account holds the maximum number of files.', { timeout: 20_000 })
   await expect(linkDialog(page).getByRole('button', { name: 'Try again' })).toBeEnabled()
   await page.keyboard.press('Escape')
 
   await page.getByRole('navigation', { name: 'Sections' }).getByRole('link', { name: 'Shared' }).click()
   await expect(row(page, 'Trip')).toContainText('Stopping')
+  await fake(page, 'setObjectCap', 10_000)
   await row(page, 'Trip').getByRole('button', { name: 'Try again' }).click()
   await expect(page.getByText('Nothing is shared')).toBeVisible({ timeout: 20_000 })
 })
