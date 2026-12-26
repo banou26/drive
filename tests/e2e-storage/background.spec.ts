@@ -29,7 +29,8 @@ for (const kind of ['s3', 'webdav'] as const) {
     const sending = Promise.withResolvers<void>()
     const resume = Promise.withResolvers<void>()
     let puts = 0
-    await hidden.route(`${kind === 's3' ? seaweed().endpoint : url}**`, async route => {
+    const origin = new URL(config.kind === 's3' ? config.endpoint : config.url).origin
+    await hidden.route(address => address.origin === origin, async route => {
       if (route.request().method() === 'PUT') {
         puts++
         sending.resolve()
