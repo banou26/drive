@@ -103,6 +103,30 @@ test('a video plays with its subtitles in the player, fetched only when it opens
   if (browserName !== 'webkit' || process.platform !== 'linux') expect(start).toBe('playing muted=true')
 })
 
+test('the arrows stay with the player when the button that was pressed in it goes away', async ({ page }) => {
+  await shell(page)
+  await upload(page, [diskFile('a.mkv', CLIP), diskFile('b.mkv', CLIP)])
+  await expect(uploadRow(page, 'b.mkv')).toContainText('Done', { timeout: 20_000 })
+  await row(page, 'a.mkv').dblclick()
+  const dialog = page.getByRole('dialog', { name: 'a.mkv' })
+  const video = await waitPlay(dialog)
+  await video.evaluate((element: HTMLVideoElement) => {
+    element.pause()
+    element.currentTime = 0.5
+  })
+  const time = () => video.evaluate((element: HTMLVideoElement) => element.currentTime)
+  await expect.poll(time).toBeCloseTo(0.5, 1)
+
+  // As with "Skip Opening": it had the focus, and leaves it to the page.
+  await dialog.locator('[data-player]').getByRole('button', { name: 'Settings' }).evaluate((button: HTMLElement) => {
+    button.focus()
+    button.blur()
+  })
+  await page.keyboard.press('ArrowRight')
+  await expect.poll(time).toBeGreaterThan(1.5)
+  await expect(dialog).toBeVisible()
+})
+
 test('shared ambient mode renders outer glow and matte bars with a single worker, honors reduced motion, and persists', async ({ page, context }) => {
   const workers = libavWorkers(page)
   await shell(page)

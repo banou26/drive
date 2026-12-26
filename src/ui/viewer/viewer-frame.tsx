@@ -40,7 +40,7 @@ const ViewerFrame = <Key extends string | number>({ name, keys, shown, isDark, i
 
   const onKey = useLatest((event: KeyboardEvent) => {
     // A dialog over the viewer, such as Share, has the keys to itself.
-    if (document.querySelector('dialog:modal')) return
+    if (event.defaultPrevented || document.querySelector('dialog:modal')) return
     if (event.key === 'Escape') {
       event.preventDefault()
       return onClose()
@@ -51,11 +51,19 @@ const ViewerFrame = <Key extends string | number>({ name, keys, shown, isDark, i
     show(event.key === 'ArrowLeft' ? previous : next)
   })
 
-  // Not on the dialog: the focus falls to the page when the button that has it greys out at the last file.
+  // On the page, which gets the focus when the button that has it greys out or goes away, and after everything there
+  // that may use the key first, such as the player, whose listener is on the window too.
   useLayoutEffect(() => {
-    const listen = (event: KeyboardEvent) => onKey.current(event)
-    document.addEventListener('keydown', listen)
-    return () => document.removeEventListener('keydown', listen)
+    const last = (event: KeyboardEvent) => onKey.current(event)
+    const listen = () => {
+      window.removeEventListener('keydown', last)
+      window.addEventListener('keydown', last)
+    }
+    window.addEventListener('keydown', listen, true)
+    return () => {
+      window.removeEventListener('keydown', listen, true)
+      window.removeEventListener('keydown', last)
+    }
   }, [onKey])
 
   return createPortal(
