@@ -79,11 +79,7 @@ const Dialog = ({ title, className, onClose, onOpen, children }: Props) => {
   const opened = useRef(onOpen)
 
   useLayoutEffect(() => {
-    if (ref.current) {
-      // Chromium gives the focus to a part that scrolls before the first field in it.
-      if (!document.activeElement?.matches(FOCUSABLE)) controlsOf(ref.current)[0]?.focus()
-      opened.current?.(ref.current)
-    }
+    if (ref.current) opened.current?.(ref.current)
     return () => {
       closing.current = true
     }

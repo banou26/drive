@@ -1,3 +1,4 @@
+import { showModal } from '@banou/ponyfill/dialog'
 import { useLayoutEffect, useRef } from 'react'
 
 /**
@@ -14,8 +15,8 @@ export const useModal = (kind: 'dialog' | 'cover' = 'dialog') => {
     if (kind === 'cover') {
       app?.toggleAttribute('inert', true)
       dialog?.show()
-    } else {
-      dialog?.showModal()
+    } else if (dialog) {
+      showModal(dialog)
     }
     return () => {
       dialog?.close()
