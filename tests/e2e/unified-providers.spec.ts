@@ -79,6 +79,16 @@ test('shows uploaded and separately crawled files in grid view and manages repli
   await page.getByRole('navigation', { name: 'Folder path' }).getByRole('link', { name: 'Files', exact: true }).click()
   await expect(page).toHaveURL(/\/files$/)
 
+  // A step from a crawled file to an uploaded one stays in the same viewer, which keeps its Info open.
+  await gridCard(page, 'external.txt').dblclick()
+  await page.getByRole('dialog', { name: 'external.txt' }).getByRole('button', { name: 'Info', exact: true }).click()
+  await page.keyboard.press('ArrowRight')
+  const uploadedViewer = page.getByRole('dialog', { name: 'uploaded.txt' })
+  await expect(uploadedViewer.locator('pre')).toHaveText('uploaded to fkn')
+  await expect(uploadedViewer.getByRole('button', { name: 'Info', exact: true })).toHaveAttribute('aria-pressed', 'true')
+  await page.keyboard.press('Escape')
+  await expect(uploadedViewer).toHaveCount(0)
+
   // Uploaded file: last-provider guard -> replicate to Memory -> uncheck FKN deletes remote FKN object and keeps omit across reloads.
   const submenu = await openProvidersMenu(page, gridCard(page, 'uploaded.txt'), 'uploaded.txt')
   const fknCheck = submenu.getByRole('menuitemcheckbox', { name: /FKN Storage/ })

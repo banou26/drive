@@ -1,6 +1,8 @@
-import type { CrawledObject } from '../../backends/port'
+import type { Session } from '../../app/session'
+import type { ByteSource, CrawledObject } from '../../backends/port'
 import type { ProviderInfo } from '../../domain/providers'
-import type { Content, FileNode, Id } from '../../domain/types'
+import type { Content, FileNode, Id, LibraryView } from '../../domain/types'
+import type { InfoRow } from './info'
 
 import { css } from '@emotion/react'
 import { Download, ImagePlus, Link2, Star, Trash2 } from 'lucide-react'
@@ -38,98 +40,110 @@ const useRun = (id: Id) => {
   return { run, error: error?.id === id ? error.text : undefined }
 }
 
-const Open = ({ node, content }: { node: FileNode, content: Content }) => {
-  const session = useSession()
+/** What the viewer needs of a file. Only one that Drive stores has a `node`: one it has found on added storage can only be downloaded. */
+type Opened = {
+  id: Id
+  name: string
+  size: number
+  node?: FileNode
+  content?: Content
+  load?: () => Promise<ByteSource>
+  save: () => Promise<void>
+  info: () => readonly InfoRow[]
+}
+
+const storedFile = (session: Session, view: LibraryView, node: FileNode, content: Content): Opened => ({
+  id: node.id,
+  name: node.name,
+  size: content.size,
+  node,
+  content,
+  save: () => session.download.file(node.id),
+  info: () => infoRows(node, content, view),
+})
+
+const foundFile = (session: Session, id: Id, backendId: Id, provider: ProviderInfo, { path, size, modified }: CrawledObject): Opened => {
+  const cut = path.lastIndexOf('/')
+  const name = path.slice(cut + 1)
+  const folder = cut < 0 ? '/files' : `/files?path=${encodeURIComponent(path.slice(0, cut))}`
+  return {
+    id,
+    name,
+    size,
+    load: () => session.crawl.open(backendId, path),
+    save: () => session.crawl.download(backendId, path),
+    info: () => [
+      ...factRows({ name, size, modifiedAt: modified }),
+      { key: 'providers', text: `Stored in ${provider.name} (${provider.tag})` },
+      { key: 'folder', links: [{ text: 'Show in folder', href: folder }] },
+    ],
+  }
+}
+
+const Open = ({ id, name, size, node, content, load, save, info }: Opened) => {
+  const { actions } = useSession()
   const { view } = useLibrary()
   const viewer = useViewer()
   const [location] = useLocation()
   const [sharing, setSharing] = useState(false)
   const [adding, setAdding] = useState(false)
-  const { run, error } = useRun(node.id)
-  const ids = sequenceOf(view, node.id, rememberedSequence(), useCrawl())
+  const { run, error } = useRun(id)
+  const ids = sequenceOf(view, id, rememberedSequence(), useCrawl())
 
-  const download = () => run(session.download.file(node.id))
+  const download = () => run(save())
 
   const trash = () => {
-    const after = afterRemoval(ids, node.id)
+    const after = afterRemoval(ids, id)
     if (after) viewer.show(after)
     else viewer.close()
-    run(session.actions.trash([node.id]))
+    run(actions.trash([id]))
   }
 
   return (
     <>
       <ViewerFrame
-        name={node.name}
+        name={name}
         keys={ids}
-        shown={node.id}
+        shown={id}
         isDark={inPhotos(location)}
-        info={() => infoRows(node, content, view)}
+        info={info}
         actions={
           <>
-            {content.media ? <IconButton icon={ImagePlus} label="Add to album" onClick={() => setAdding(true)} /> : null}
+            {content?.media ? <IconButton icon={ImagePlus} label="Add to album" onClick={() => setAdding(true)} /> : null}
             <IconButton icon={Download} label="Download" onClick={download} />
-            <IconButton icon={Link2} label="Share" onClick={() => setSharing(true)} />
-            <span css={node.starred && starredStyle}>
-              <IconButton
-                icon={Star}
-                fill={node.starred}
-                label={node.starred ? 'Unstar' : 'Star'}
-                aria-pressed={node.starred}
-                onClick={() => run(session.actions.star([node.id], !node.starred))}
-              />
-            </span>
-            <IconButton icon={Trash2} label="Move to trash" onClick={trash} />
+            {node ? (
+              <>
+                <IconButton icon={Link2} label="Share" onClick={() => setSharing(true)} />
+                <span css={node.starred && starredStyle}>
+                  <IconButton
+                    icon={Star}
+                    fill={node.starred}
+                    label={node.starred ? 'Unstar' : 'Star'}
+                    aria-pressed={node.starred}
+                    onClick={() => run(actions.star([id], !node.starred))}
+                  />
+                </span>
+                <IconButton icon={Trash2} label="Move to trash" onClick={trash} />
+              </>
+            ) : null}
           </>
         }
         error={error}
         onShow={viewer.show}
         onClose={viewer.close}
       >
-        <FileBody key={node.id} id={node.id} name={node.name} size={content.size} seek={content.thumbs?.seek} onDownload={download} />
+        <FileBody key={id} id={id} name={name} size={size} seek={content?.thumbs?.seek} load={load} onDownload={download} />
       </ViewerFrame>
-      {sharing ? <ShareDialog id={node.id} onClose={() => setSharing(false)} /> : null}
-      {adding ? <AddToAlbumDialog ids={[node.id]} onClose={() => setAdding(false)} /> : null}
+      {sharing ? <ShareDialog id={id} onClose={() => setSharing(false)} /> : null}
+      {adding ? <AddToAlbumDialog ids={[id]} onClose={() => setAdding(false)} /> : null}
     </>
-  )
-}
-
-const OpenCrawled = ({ id, backendId, provider, entry }: { id: Id, backendId: Id, provider: ProviderInfo, entry: CrawledObject }) => {
-  const session = useSession()
-  const { view } = useLibrary()
-  const viewer = useViewer()
-  const { run, error } = useRun(id)
-  const ids = sequenceOf(view, id, rememberedSequence(), useCrawl())
-  const { path, size, modified } = entry
-  const cut = path.lastIndexOf('/')
-  const name = path.slice(cut + 1)
-  const folder = cut < 0 ? '/files' : `/files?path=${encodeURIComponent(path.slice(0, cut))}`
-
-  const download = () => run(session.crawl.download(backendId, path))
-
-  return (
-    <ViewerFrame
-      name={name}
-      keys={ids}
-      shown={id}
-      info={() => [
-        ...factRows({ name, size, modifiedAt: modified }),
-        { key: 'providers', text: `Stored in ${provider.name} (${provider.tag})` },
-        { key: 'folder', links: [{ text: 'Show in folder', href: folder }] },
-      ]}
-      actions={<IconButton icon={Download} label="Download" onClick={download} />}
-      error={error}
-      onShow={viewer.show}
-      onClose={viewer.close}
-    >
-      <FileBody key={id} id={id} name={name} size={size} load={() => session.crawl.open(backendId, path)} onDownload={download} />
-    </ViewerFrame>
   )
 }
 
 /** Every file opens here, over the list it was opened from, named by `?item=`. */
 const Viewer = () => {
   const item = useViewerItem()
+  const session = useSession()
   const { view } = useLibrary()
   const crawl = useCrawl()
   const latest = useLatest(useViewer())
@@ -152,10 +166,11 @@ const Viewer = () => {
 
   useEffect(() => (isOpen ? forgetOpening : undefined), [isOpen])
 
-  if (crawledSpec && crawledProvider && crawledEntry && isOpen) {
-    return <OpenCrawled id={item} backendId={crawledSpec.backendId} provider={crawledProvider} entry={crawledEntry} />
+  // One component for both, so a step from one to the other stays in the same viewer.
+  if (item !== null && crawledSpec && crawledProvider && crawledEntry) {
+    return <Open {...foundFile(session, item, crawledSpec.backendId, crawledProvider, crawledEntry)} />
   }
-  return file && content ? <Open node={file} content={content} /> : null
+  return file && content ? <Open {...storedFile(session, view, file, content)} /> : null
 }
 
 export default Viewer
