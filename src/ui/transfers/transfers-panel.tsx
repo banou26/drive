@@ -74,6 +74,7 @@ const PAUSED = {
   'quota': 'Storage is full.',
   'rate': 'Upload limit reached for this hour. Uploads resume on their own.',
   'object-cap': 'This account holds the maximum number of files.',
+  'away': 'Storage cannot be reached. Uploads resume on their own.',
 }
 
 const ACTIVE: ReadonlySet<string> = new Set(['queued', 'uploading', 'stored'])

@@ -11,7 +11,8 @@ import type { VideoThumbs } from './video-thumbs'
 
 export type { Picked }
 
-export type Pause = 'quota' | 'rate' | 'object-cap' | null
+/** `away` is a storage that does not answer. Each is looked at again by itself, and ends once nothing waits. */
+export type Pause = 'quota' | 'rate' | 'object-cap' | 'away' | null
 
 export type UploadsView = { jobs: readonly UploadJob[], pause: Pause }
 
@@ -46,6 +47,7 @@ export type UploadsOptions = {
   presence: Presence
   /** The last known quota, `null` before the first read. */
   quota: () => Quota | null
+  /** Rejects while FKN does not answer. */
   refreshQuota: () => Promise<void>
   /** Hashes and describes every file as it uploads, and makes the pictures of photos. */
   media: MediaTools

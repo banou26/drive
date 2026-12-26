@@ -26,6 +26,14 @@ const storageAnswer = (message: ConsoleMessage) => {
     && (new URL(at).origin !== new URL(page).origin || new URL(at).pathname.startsWith('/__site/api/'))
 }
 
+// A journey that cuts the network has each request to the fake service logged, in words of each browser. Playwright's
+// WebKit then cannot read the page's own files either.
+const withoutNetwork = (message: ConsoleMessage) => {
+  const at = message.location().url
+  return /^blob:|\/__site\/api\//.test(at)
+    && /^Failed to load resource: (net::ERR_INTERNET_DISCONNECTED|WebKit encountered an internal error|The Internet connection appears to be offline\.)/.test(message.text())
+}
+
 // A service's own page in a frame logs what the browser refused it, such as a sign-in redirect that its page cannot
 // read and takes for signed out. Only those, and only from a document on one of the routed service hosts.
 const SERVICE_HOSTS = ['drive.google.com', 'drive.usercontent.google.com', 'accounts.google.com', 'clients6.google.com', 'onedrive.live.com', 'login.live.com']
@@ -36,10 +44,11 @@ const serviceRefusal = (message: ConsoleMessage) => {
 }
 
 // Firefox and WebKit log each picture that left the page before the service worker answered, and WebKit each read of a
-// file that ended with its page, once in full and once without its first 18 letters.
+// file and each request to the fake service that ended with its page, once in full and once without its first letters.
 const NO_LONGER_NEEDED = [
   /The download stopped\.$/, /^page: Cannot load \.$/, /Failed to load ‘’\. A ServiceWorker intercepted the request/,
   /^console: Cannot load blob:\S+ due to access control checks\.$/, /^page: ttp:\S+ due to access control checks\.$/,
+  /^(console: Fetch API cannot load http:\/|page: )\/[\w.:]+\/__site\/api\/\S+ due to access control checks\.$/,
 ]
 
 export const test = base.extend<Options & Fixtures>({
@@ -64,7 +73,7 @@ export const test = base.extend<Options & Fixtures>({
       })
     }
     context.on('console', message => {
-      if (message.type() === 'error' && !storageAnswer(message) && !serviceRefusal(message)) problems.push(`console: ${message.text()}`)
+      if (message.type() === 'error' && ![storageAnswer, withoutNetwork, serviceRefusal].some(isKnown => isKnown(message))) problems.push(`console: ${message.text()}`)
     })
     context.on('weberror', error => problems.push(`page: ${error.error().message}`))
     context.on('page', page => {

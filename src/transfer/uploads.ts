@@ -1,5 +1,6 @@
 import type { Backend, Stored } from '../backends/port'
 import type { Id } from '../domain/types'
+import type { Quota } from '../platform/port'
 import type { JobEvent, UploadJob } from './job'
 import type { Committable } from './plan'
 import type { Pause, Uploads, UploadsOptions, UploadsView } from './upload-types'
@@ -16,7 +17,10 @@ import { isLeaving, placeFor, targetsOf } from './policy'
 export type { Pause, Picked, Presence, Uploads, UploadsOptions, UploadsView } from './upload-types'
 
 const PARALLEL = 3
-const RATE_PAUSE_MS = 5 * 60_000
+const PAUSE_MS = 5 * 60_000
+// A storage that stays away is asked less and less often, since the question can load a whole page of a service.
+const AWAY_LOOK_MS = 5_000
+const MAX_AWAY_LOOK_MS = 60_000
 const PROGRESS_MS = 100
 const PAUSES: ReadonlySet<string> = new Set(['quota', 'rate', 'object-cap'])
 const ACTIVE: ReadonlySet<string> = new Set(['queued', 'uploading', 'stored'])
@@ -40,11 +44,13 @@ export const createUploads = (options: UploadsOptions): Uploads => {
   const listeners = new Set<() => void>()
   const sources = new Map<Id, Blob>()
   const handles = new Map<Id, FileSystemFileHandle>()
-  const flights = new Map<Id, { abort: AbortController, backendId: string }>()
+  /** `quota` is the one known at its start: any read later counts its bytes already. */
+  const flights = new Map<Id, { abort: AbortController, backendId: string, quota: Quota | null }>()
   let jobs: UploadJob[] = []
   let pause: Pause = null
   let current: UploadsView = { jobs, pause }
-  let rateTimer: (() => void) | null = null
+  let pauseTimer: (() => void) | null = null
+  let looks = 0
   let progressTimer: (() => void) | null = null
   let closed = false
 
@@ -77,20 +83,37 @@ export const createUploads = (options: UploadsOptions): Uploads => {
 
   const setPause = (next: Exclude<Pause, null>) => {
     pause = next
-    rateTimer?.()
-    rateTimer = next === 'rate'
-      ? schedule(() => {
-        rateTimer = null
-        if (pause === 'rate') resume()
-      }, RATE_PAUSE_MS)
-      : null
+    pauseTimer?.()
+    pauseTimer = next === 'rate' ? schedule(resume, PAUSE_MS)
+      : schedule(look, next === 'away' ? Math.min(AWAY_LOOK_MS * 2 ** looks, MAX_AWAY_LOOK_MS) : PAUSE_MS)
     publish()
   }
 
+  const primary = () => backends().get(targetsOf(library.view())[0] ?? FKN_BACKEND)
+
+  /** Whether the storage that uploads go to answers at all, be it with a refusal. */
+  const answers = (): Promise<boolean> => {
+    const backend = primary()
+    const asked: Promise<unknown> = backend?.isThere
+      ? backend.isThere({ backendId: backend.id, locator: 'drive', encrypted: true, storedSize: 0 })
+      : options.refreshQuota()
+    return asked.then(() => true, (error: unknown) => (errorCode(error) ?? 'unavailable') !== 'unavailable')
+  }
+
+  /** Goes on if the storage answers. What still stands in the way then pauses the uploads again. */
+  const look = async () => {
+    const isBack = await answers()
+    if (closed || pause === null) return
+    if (isBack) return resume()
+    looks++
+    setPause('away')
+  }
+
   const resume = () => {
-    rateTimer?.()
-    rateTimer = null
     if (pause === null) return
+    pauseTimer?.()
+    pauseTimer = null
+    looks = 0
     pause = null
     publish()
     pump()
@@ -120,11 +143,16 @@ export const createUploads = (options: UploadsOptions): Uploads => {
     if (latest?.phase === 'stored' && latest.stored) await commit({ ...latest, stored: latest.stored })
   }
 
-  const failed = (id: Id, error: unknown, backendId: string) => {
+  const failed = async (id: Id, error: unknown, backendId: string) => {
     const code = errorCode(error) ?? 'unavailable'
-    if (backendId !== FKN_BACKEND || !PAUSES.has(code)) return void apply(id, { type: 'failed', code })
+    // Without a network every try fails at once, so none counts and all files wait, however long it takes.
+    const next = backendId === FKN_BACKEND && PAUSES.has(code) ? code as Exclude<Pause, null>
+      : code === 'unavailable' && !await answers() ? 'away' : null
+    flights.delete(id)
+    if (closed) return
+    if (!next) return void apply(id, { type: 'failed', code })
     apply(id, { type: 'held' })
-    setPause(code as Exclude<Pause, null>)
+    setPause(next)
   }
 
   /** Makes the job's file over a content already stored, or calls `store` when that one is on its way out. */
@@ -158,9 +186,9 @@ export const createUploads = (options: UploadsOptions): Uploads => {
         else if (!closed) void uploaded(job.id, stored)
         pump()
       },
-      (error: unknown) => {
-        flights.delete(job.id)
-        if (!abort.signal.aborted && !closed) failed(job.id, error, backend.id)
+      async (error: unknown) => {
+        if (abort.signal.aborted || closed) flights.delete(job.id)
+        else await failed(job.id, error, backend.id)
         pump()
       },
     )
@@ -169,7 +197,7 @@ export const createUploads = (options: UploadsOptions): Uploads => {
   // The same bytes may be stored already: then the hash decides, before anything is stored, whether to store at all.
   const start = (job: UploadJob, source: Blob, backend: Backend) => {
     const abort = new AbortController()
-    flights.set(job.id, { abort, backendId: backend.id })
+    flights.set(job.id, { abort, backendId: backend.id, quota: options.quota() })
     apply(job.id, { type: 'start' })
     const known = facts.of(job, source)
     if (!mayRepeat(library.view(), job.size)) return put(job, source, backend, abort)
@@ -186,6 +214,8 @@ export const createUploads = (options: UploadsOptions): Uploads => {
   }
 
   const pump = () => {
+    // With nothing left that waits, there is nothing to look for either.
+    if (pause !== null && !jobs.some(({ phase }) => phase === 'queued')) return resume()
     while (!closed && pause === null && flights.size < PARALLEL) {
       const job = jobs.find(candidate => candidate.phase === 'queued' && !flights.has(candidate.id))
       if (!job) return
@@ -194,10 +224,11 @@ export const createUploads = (options: UploadsOptions): Uploads => {
         apply(job.id, { type: 'lost' })
         continue
       }
-      const backend = backends().get(targetsOf(library.view())[0] ?? FKN_BACKEND)
+      const backend = primary()
       if (!backend) return
       const quota = backend.id === FKN_BACKEND ? options.quota() : null
-      const flying = [...flights].reduce((sum, [id, flight]) => sum + (flight.backendId === FKN_BACKEND ? sealedSize(find(id)?.size ?? 0) : 0), 0)
+      const flying = [...flights].reduce((sum, [id, flight]) =>
+        sum + (flight.backendId === FKN_BACKEND && flight.quota === quota ? sealedSize(find(id)?.size ?? 0) : 0), 0)
       if (quota && sealedSize(job.size) + flying > roomIn(quota)) return setPause('quota')
       start(job, source, backend)
     }
@@ -284,7 +315,7 @@ export const createUploads = (options: UploadsOptions): Uploads => {
     retry: id => {
       if (apply(id, { type: 'retry' })) pump()
     },
-    resume,
+    resume: () => (pause === 'away' ? void look() : resume()),
     provide: picked => {
       for (const { file, handle } of picked) {
         const job = jobs.find(candidate => candidate.phase === 'needs-file' && candidate.name === file.name
@@ -308,7 +339,7 @@ export const createUploads = (options: UploadsOptions): Uploads => {
       closed = true
       for (const flight of flights.values()) flight.abort.abort()
       facts.close()
-      rateTimer?.()
+      pauseTimer?.()
       progressTimer?.()
       listeners.clear()
     },

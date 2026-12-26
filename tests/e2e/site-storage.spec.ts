@@ -151,6 +151,21 @@ test('a new document in the service\'s frame in the middle of an upload leaves t
   expect(await digest(page, 'moved.bin')).toBe(sha(bytes))
 })
 
+test('without a network an upload waits, and it ends by itself once there is one again', async ({ context, page }) => {
+  await shell(page)
+  await connected(page)
+  await go(page, 'Files')
+  await uploaded(page, 'first.txt', 'first')
+  await context.setOffline(true)
+  const bytes = randomBytes(9 * MIB)
+  await upload(page, [diskFile('later.bin', bytes)])
+  await expect(page.getByRole('region', { name: 'Uploads' })).toContainText('Storage cannot be reached.')
+  await expect(uploadRow(page, 'later.bin')).toContainText('Waiting')
+  await context.setOffline(false)
+  await expect(uploadRow(page, 'later.bin')).toContainText('Done', { timeout: 30_000 })
+  expect(await digest(page, 'later.bin')).toBe(sha(bytes))
+})
+
 test('a service that keeps a copy and answers an error does not get one more each time Drive is opened', async ({ page }) => {
   const tries = async () => (await serviceState(page)).refused
   await shell(page)

@@ -3,8 +3,9 @@ import { describe, expect, test } from 'vite-plus/test'
 
 import { createFknBackend, sealedSize } from '../../src/backends/fkn'
 import { FKN_BACKEND } from '../../src/domain/types'
+import { platformError } from '../../src/platform/port'
 import { ACCOUNT, folder, gate, world } from '../library/helpers'
-import { file, named, phases, picked, rig, textOf, until } from './helpers'
+import { atRest, file, named, phases, picked, rig, textOf, until } from './helpers'
 
 const MIB = 1_048_576
 
@@ -83,7 +84,7 @@ describe('pauses', () => {
   test.for([
     ['quota', (setup: Setup) => setup.server.setQuotaLimit(setup.server.usedBytes(ACCOUNT) + 1), (setup: Setup) => setup.server.setQuotaLimit(1_000_000_000)],
     ['object-cap', (setup: Setup) => setup.server.setObjectCap(0), (setup: Setup) => setup.server.setObjectCap(10_000)],
-  ] as const)('%s holds the job and resume() continues', async ([pause, limit, lift]) => {
+  ] as const)('%s holds the job, and it goes on with resume(), or by itself within 5 minutes', async ([pause, limit, lift]) => {
     const setup = await rig()
     await limit(setup)
     const uploads = setup.start()
@@ -96,6 +97,30 @@ describe('pauses', () => {
     uploads.resume()
     expect(uploads.view().pause).toBe(null)
     await until(uploads, () => phases(uploads).every(phase => phase === 'done'))
+    await limit(setup)
+    await uploads.add(picked([file('c.txt')]), null)
+    await until(uploads, () => uploads.view().pause === pause)
+    await setup.put.settled()
+    setup.fire(300_000)
+    await until(uploads, () => setup.timers.filter(timer => timer.live && timer.ms === 300_000).length === 1)
+    expect(uploads.view()).toMatchObject({ pause, jobs: [{}, {}, { phase: 'queued', attempts: 0 }] })
+    await setup.put.settled()
+    await lift(setup)
+    setup.fire(300_000)
+    await until(uploads, () => phases(uploads)[2] === 'done')
+  })
+
+  test('ends with the last file that waits, and is not looked at any more', async () => {
+    const setup = await rig()
+    const uploads = setup.start()
+    setup.setQuota({ usedBytes: 0, limitBytes: 0, remaining: 0 })
+    await uploads.add(picked([file('a.txt'), file('b.txt')]), null)
+    const [one, other] = uploads.view().jobs
+    uploads.cancel(one!.id)
+    expect(uploads.view().pause).toBe('quota')
+    uploads.cancel(other!.id)
+    expect(uploads.view().pause).toBe(null)
+    expect(setup.timers.filter(timer => timer.live)).toEqual([])
   })
 
   test('rate clears by itself after 5 minutes', async () => {
@@ -142,6 +167,11 @@ describe('the reserve with uploads in flight', () => {
     expect(uploads.view().pause).toBe('quota')
     expect(calls).toBe(1)
     expect(phases(uploads)).toEqual(['uploading', 'queued'])
+    // FKN counts a file from its start, so what it says from now on has the first one taken off already.
+    setup.setQuota({ usedBytes: 0, limitBytes: 0, remaining: sealedSize(10) + 4 * MIB })
+    uploads.resume()
+    expect(uploads.view().pause).toBe(null)
+    expect(phases(uploads)).toEqual(['uploading', 'uploading'])
   })
 })
 
@@ -166,6 +196,122 @@ describe('failures', () => {
     uploads.retry(uploads.view().jobs[0]!.id)
     await until(uploads, () => phases(uploads)[0] === 'done')
     expect(setup.put.calls()).toBe(4)
+  })
+})
+
+describe('a storage that does not answer', () => {
+  const noNetwork = () => Promise.reject(platformError('unavailable', 'No network.'))
+
+  /** An upload runner over FKN storage behind a network that `setAway` takes away and gives back. */
+  const behindNetwork = async () => {
+    const setup = await rig()
+    let isAway = true
+    let tries = 0
+    setup.backends.set(FKN_BACKEND, {
+      ...setup.put.backend,
+      put: (...given) => {
+        tries++
+        return isAway ? noNetwork() : setup.put.backend.put(...given)
+      },
+    })
+    const uploads = setup.start({ refreshQuota: () => (isAway ? noNetwork() : Promise.resolve()) })
+    const next = () => new Promise<void>(resolve => {
+      const stop = uploads.subscribe(() => {
+        stop()
+        resolve()
+      })
+    })
+    return {
+      setup,
+      uploads,
+      tries: () => tries,
+      setAway: (next: boolean) => {
+        isAway = next
+      },
+      /** Resolves once the look that `run` starts has been answered. */
+      looked: async (run: () => void) => {
+        const answered = next()
+        run()
+        await answered
+      },
+    }
+  }
+
+  test('counts no try and holds every file, is asked less and less often, and they go on by themselves once it answers', async () => {
+    const { setup, uploads, tries, setAway, looked } = await behindNetwork()
+    const waits = { pause: 'away', jobs: Array.from({ length: 5 }, () => ({ phase: 'queued', attempts: 0 })) }
+    await uploads.add(picked(Array.from({ length: 5 }, (_, index) => file(`${index}.jpg`))), null)
+    await atRest(uploads)
+    expect(uploads.view()).toMatchObject(waits)
+    for (const wait of [5_000, 10_000, 20_000, 40_000, 60_000, 60_000]) {
+      expect(setup.timers.filter(timer => timer.live).map(timer => timer.ms)).toEqual([wait])
+      await looked(() => setup.fire(wait))
+      expect(uploads.view()).toMatchObject(waits)
+    }
+    expect(tries()).toBe(3)
+    setAway(false)
+    setup.fire(60_000)
+    await until(uploads, () => phases(uploads).every(phase => phase === 'done'))
+    expect(tries()).toBe(8)
+  })
+
+  test('is asked by resume() before any file is tried again', async () => {
+    const { uploads, tries, setAway, looked } = await behindNetwork()
+    await uploads.add(picked([file('a.txt')]), null)
+    await atRest(uploads)
+    await looked(uploads.resume)
+    expect(uploads.view()).toMatchObject({ pause: 'away', jobs: [{ phase: 'queued' }] })
+    expect(tries()).toBe(1)
+    setAway(false)
+    uploads.resume()
+    await until(uploads, () => phases(uploads)[0] === 'done')
+    expect(tries()).toBe(2)
+  })
+
+  test('is not asked again for a file cancelled while the first question was open', async () => {
+    const setup = await rig()
+    setup.backends.set(FKN_BACKEND, { ...setup.put.backend, put: noNetwork })
+    const asked = Promise.withResolvers<void>()
+    const answer = Promise.withResolvers<void>()
+    const uploads = setup.start({
+      refreshQuota: () => {
+        asked.resolve()
+        return answer.promise
+      },
+    })
+    await uploads.add(picked([file('a.txt')]), null)
+    await asked.promise
+    uploads.cancel(uploads.view().jobs[0]!.id)
+    answer.reject(platformError('unavailable', 'No network.'))
+    await new Promise(resolve => setTimeout(resolve))
+    expect(uploads.view()).toMatchObject({ pause: null, jobs: [{ phase: 'cancelled' }] })
+    expect(setup.timers.filter(timer => timer.live)).toEqual([])
+  })
+
+  test('a refusal is an answer, so the file that failed is tried three times and then failed', async () => {
+    const setup = await rig()
+    setup.backends.set(FKN_BACKEND, { ...setup.put.backend, put: noNetwork })
+    const uploads = setup.start({ refreshQuota: () => Promise.reject(platformError('not-connected', 'Signed out.')) })
+    await uploads.add(picked([file('a.txt')]), null)
+    await until(uploads, () => phases(uploads)[0] === 'failed')
+    expect(uploads.view()).toMatchObject({ pause: null, jobs: [{ error: 'unavailable' }] })
+  })
+
+  test('is not looked for any more after close()', async () => {
+    const setup = await rig()
+    setup.backends.set(FKN_BACKEND, { ...setup.put.backend, put: noNetwork })
+    const asked = Promise.withResolvers<void>()
+    let looks = 0
+    const uploads = setup.start({ refreshQuota: () => (looks++ ? asked.promise : noNetwork()) })
+    await uploads.add(picked([file('a.txt')]), null)
+    await atRest(uploads)
+    expect(uploads.view().pause).toBe('away')
+    setup.fire(5_000)
+    uploads.close()
+    asked.reject(new Error('No network.'))
+    await new Promise(resolve => setTimeout(resolve))
+    expect(looks).toBe(2)
+    expect(setup.timers.filter(timer => timer.live)).toEqual([])
   })
 })
 

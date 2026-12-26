@@ -71,6 +71,9 @@ export const until = (uploads: Uploads, check: () => boolean) =>
 
 export const phases = (uploads: Uploads) => uploads.view().jobs.map(job => job.phase)
 
+/** Resolves once no upload is under way. */
+export const atRest = (uploads: Uploads) => until(uploads, () => !phases(uploads).includes('uploading'))
+
 export const file = (name: string, text = name, lastModified = 1_700_000_000_000) =>
   new File([text], name, { type: 'text/plain', lastModified })
 

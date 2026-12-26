@@ -10,7 +10,7 @@ import { platformError } from '../../src/platform/port'
 import { createMemoryJobStore } from '../../src/transfer/journal'
 import { createUploads } from '../../src/transfer/uploads'
 import { ACCOUNT, folder } from '../library/helpers'
-import { file, nobody, phases, picked, until } from './helpers'
+import { atRest, file, nobody, phases, picked, until } from './helpers'
 import { dav, pathsOf, replicaOn, storageWorld } from './storage-rig'
 import { fakeMedia } from '../media/fake'
 
@@ -113,6 +113,27 @@ describe('uploads to the primary', () => {
     await until(uploads, () => phases(uploads)[0] === 'failed')
     expect(uploads.view().jobs[0]).toMatchObject({ error: 'quota', attempts: 2 })
     expect(uploads.view().pause).toBe(null)
+  })
+
+  test('an added primary is asked itself whether it can be reached, and holds its files until it can', async () => {
+    const w = storageWorld()
+    const d = await w.device()
+    const primary = await d.storage.add(dav('Box', true))
+    await d.storage.setPrimary(primary)
+    let isAway = true
+    const online = <T>(run: () => Promise<T>) => (isAway ? Promise.reject(platformError('unavailable', 'No network.')) : run())
+    d.wraps.set(primary, backend => ({
+      ...backend,
+      put: (...given) => online(() => backend.put(...given)),
+      isThere: replica => online(async () => await backend.isThere?.(replica) ?? false),
+    }))
+    const uploads = start(d)
+    await uploads.add(picked([file('a.txt'), file('b.txt')]), null)
+    await atRest(uploads)
+    expect(uploads.view()).toMatchObject({ pause: 'away', jobs: [{ phase: 'queued', attempts: 0 }, { phase: 'queued', attempts: 0 }] })
+    isAway = false
+    uploads.resume()
+    await until(uploads, () => phases(uploads).every(phase => phase === 'done'))
   })
 
   test('the primary is read when a job starts', async () => {

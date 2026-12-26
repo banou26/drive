@@ -231,7 +231,7 @@ export const createSession = (options: SessionOptions): Session => {
     tabId: options.tabId,
     presence: options.presence,
     quota: quota.get,
-    refreshQuota: refresh,
+    refreshQuota: quota.refresh,
     media: options.media,
     packs,
     videos,
@@ -268,7 +268,10 @@ export const createSession = (options: SessionOptions): Session => {
   let making = 0
   const isBusy = () => library.pending() || uploads.busy() || making > 0
   let idle: boolean | undefined
-  /** Said only for a person with a folder, whose Drive FKN Desktop has to open again after an update. */
+  /**
+   * Said for a person with a folder, whose Drive FKN Desktop has to open again after an update, and while uploads are
+   * paused, which it takes for a page with nothing to do.
+   */
   const sayIdle = (next?: boolean) => {
     if (next === idle) return
     idle = next
@@ -276,7 +279,7 @@ export const createSession = (options: SessionOptions): Session => {
   }
   const lookIdle = () => {
     const all = folders.view()
-    sayIdle(all.length === 0 ? undefined : !isBusy() && all.every(({ status }) => status !== 'working'))
+    sayIdle(all.length === 0 && uploads.view().pause === null ? undefined : !isBusy() && all.every(({ status }) => status !== 'working'))
   }
   const stopLooking = [folders, uploads, library].map(({ subscribe }) => subscribe(lookIdle))
   const storage = createStorage(parts, {
