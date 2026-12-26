@@ -265,6 +265,7 @@ test('very long names and a deep path leave the current folder and its actions r
 })
 
 test('the Move dialog can make a destination and the keyboard can undo the move', async ({ page }) => {
+  await page.clock.install()
   await shell(page)
   await newFolder(page, 'Projects')
   await upload(page, [diskFile('outline.txt', 'chapter')])
@@ -283,10 +284,15 @@ test('the Move dialog can make a destination and the keyboard can undo the move'
   await create.getByRole('textbox', { name: 'Name' }).fill('Work in progress')
   await create.getByRole('button', { name: 'Create' }).click()
   await expect(move.getByRole('radio', { name: 'Work in progress' })).toHaveAttribute('aria-checked', 'true')
+  // Let the move save, then press Undo before the next frame can run effects.
+  await page.clock.pauseAt(Date.now() + 1_000)
   await move.getByRole('button', { name: 'Move', exact: true }).click()
+  await page.clock.fastForward(1_000)
+  await expect(move).toHaveCount(0)
   await expect(row(page, 'outline.txt')).toHaveCount(0)
   await expect(page.getByRole('button', { name: 'Undo' })).toBeVisible()
   await page.keyboard.press('ControlOrMeta+z')
+  await page.clock.resume()
   await expect(row(page, 'outline.txt')).toBeVisible()
   await expect(page.getByRole('button', { name: 'Undo' })).toHaveCount(0)
 })

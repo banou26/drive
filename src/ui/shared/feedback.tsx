@@ -2,7 +2,7 @@ import type { ReactNode } from 'react'
 
 import { css } from '@emotion/react'
 import { X } from 'lucide-react'
-import { createContext, useCallback, useContext, useEffect, useState } from 'react'
+import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useState } from 'react'
 
 import IconButton from './icon-button'
 
@@ -82,7 +82,7 @@ const Feedback = ({ children, transfers }: { children: ReactNode, transfers?: Re
     dismiss()
     notice?.undo?.()
   }, [notice])
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!notice?.undo) return
     const key = (event: KeyboardEvent) => {
       if (event.defaultPrevented || event.repeat || event.isComposing || event.altKey || event.shiftKey) return
