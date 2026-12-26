@@ -1,5 +1,5 @@
 // A dialog and a menu hold focus while open and hand it back to the control that opened them.
-import { expect, shell, test } from './fixture'
+import { boot, expect, shell, test } from './fixture'
 
 test('a dialog keeps Tab inside, closes on Escape and returns focus to its opener', async ({ page }) => {
   await shell(page)
@@ -16,6 +16,13 @@ test('a dialog keeps Tab inside, closes on Escape and returns focus to its opene
   await page.keyboard.press('Escape')
   await expect(dialog).toHaveCount(0)
   await expect(opener).toBeFocused()
+})
+
+test('in a low window the focus starts in the first field, not on the part that scrolls', async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 600 })
+  await boot(page, '/storage')
+  await page.getByRole('button', { name: 'Add storage' }).click()
+  await expect(page.getByRole('dialog', { name: 'Add storage' }).getByRole('combobox', { name: 'Kind' })).toBeFocused()
 })
 
 test('a menu moves with the arrows, closes on Escape or a click outside, and returns focus to its opener', async ({ page }) => {

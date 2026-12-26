@@ -65,6 +65,8 @@ export const dialogError = css`
 `
 
 const FOCUSABLE = 'button:not(:disabled), input:not(:disabled), select:not(:disabled), a[href], [tabindex]:not([tabindex="-1"])'
+const controlsOf = (dialog: HTMLDialogElement) => [...dialog.querySelectorAll<HTMLElement>(FOCUSABLE)]
+  .filter(element => element.tabIndex >= 0 && element.getClientRects().length > 0)
 
 type Props = { title: string, className?: string, onClose: () => void, onOpen?: (dialog: HTMLDialogElement) => void, children: ReactNode }
 
@@ -77,7 +79,11 @@ const Dialog = ({ title, className, onClose, onOpen, children }: Props) => {
   const opened = useRef(onOpen)
 
   useLayoutEffect(() => {
-    if (ref.current) opened.current?.(ref.current)
+    if (ref.current) {
+      // Chromium gives the focus to a part that scrolls before the first field in it.
+      if (!document.activeElement?.matches(FOCUSABLE)) controlsOf(ref.current)[0]?.focus()
+      opened.current?.(ref.current)
+    }
     return () => {
       closing.current = true
     }
@@ -85,8 +91,7 @@ const Dialog = ({ title, className, onClose, onOpen, children }: Props) => {
 
   const trap = (event: KeyboardEvent<HTMLDialogElement>) => {
     if (event.key !== 'Tab' || !ref.current || event.altKey || event.ctrlKey || event.metaKey) return
-    const controls = [...ref.current.querySelectorAll<HTMLElement>(FOCUSABLE)]
-      .filter(element => element.tabIndex >= 0 && element.getClientRects().length > 0)
+    const controls = controlsOf(ref.current)
     const at = controls.indexOf(document.activeElement as HTMLElement)
     const next = event.shiftKey ? (at <= 0 ? controls.length - 1 : at - 1) : (at + 1) % controls.length
     event.preventDefault()
