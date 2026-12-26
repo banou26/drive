@@ -34,8 +34,15 @@ export const detectChromePath = (): string | undefined => {
   return undefined
 }
 
+// Chromium 159's headless shell refuses clipboard writes even on a click. The full browser also supports folder picks.
+const executablePath = detectChromePath()
+export const chromiumLaunch = {
+  ...(executablePath ? { executablePath } : { channel: 'chromium' }),
+  args: ['--mute-audio'],
+}
+
 const BROWSERS = {
-  chromium: { ...devices['Desktop Chrome'], launchOptions: { executablePath: detectChromePath(), args: ['--mute-audio'] } },
+  chromium: { ...devices['Desktop Chrome'], launchOptions: chromiumLaunch },
   firefox: { ...devices['Desktop Firefox'], launchOptions: { firefoxUserPrefs: { 'media.volume_scale': '0.0', 'dom.events.testing.asyncClipboard': true } } },
   webkit: devices['Desktop Safari'],
 }

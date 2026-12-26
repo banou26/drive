@@ -36,6 +36,22 @@ const opensImage = async (page: Page, name: string) => {
   await expect.poll(() => page.getByRole('img', { name }).evaluate((image: HTMLImageElement) => image.naturalWidth), { timeout: 10_000 }).toBe(8)
 }
 
+test('Copy works on a click and selects the whole link if the browser later refuses it', async ({ page }) => {
+  await shell(page)
+  const link = await shared(page, 'sky.png', IMAGE)
+  expect(link).toMatch(LINK)
+
+  await page.evaluate(() => {
+    navigator.clipboard.writeText = () => Promise.reject(new DOMException('Write permission denied', 'NotAllowedError'))
+  })
+  const dialog = shareDialog(page)
+  await dialog.getByRole('button', { name: 'Copy', exact: true }).click()
+  await expect(dialog.getByRole('alert')).toHaveText('Copy the selected link manually.')
+  const field = dialog.getByRole('textbox', { name: 'Link' })
+  await expect(field).toBeFocused()
+  expect(await field.evaluate((input: HTMLInputElement) => [input.selectionStart, input.selectionEnd])).toEqual([0, link.length])
+})
+
 test('a link opens the file with no account, downloads it, and its report link carries no key', async ({ page, context }) => {
   await shell(page)
   const link = await shared(page, 'sky.png', IMAGE)
