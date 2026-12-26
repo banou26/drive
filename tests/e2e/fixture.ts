@@ -4,7 +4,6 @@ import type { SeedPhotos } from '../fake/browser'
 
 import { randomUUID } from 'node:crypto'
 import { mkdtempSync, utimesSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
 import { test as base, expect } from '@playwright/test'
@@ -144,7 +143,7 @@ export const shell = async (page: Page, path = '/') => {
 
 /** A file on disk, so a picker reports the same modification time each time it is chosen. */
 export const diskFile = (name: string, content: string | Buffer, mtime = new Date('2026-01-02T03:04:05Z')) => {
-  const path = join(mkdtempSync(join(tmpdir(), 'drive-e2e-')), name)
+  const path = join(mkdtempSync(test.info().outputPath('file-')), name)
   writeFileSync(path, content)
   utimesSync(path, mtime, mtime)
   return path

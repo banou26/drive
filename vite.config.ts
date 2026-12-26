@@ -352,6 +352,14 @@ export default defineConfig(() => {
             'typescript/no-explicit-any': 'off',
           } as const,
         },
+        {
+          files: ['tests/e2e/**', 'tests/e2e-storage/**'],
+          rules: {
+            'no-restricted-imports': restrictedImports([
+              { group: ['node:os'], message: 'A journey writes its files to test.info().outputPath(), which Playwright empties.' },
+            ]),
+          },
+        },
       ],
     },
     resolve: {

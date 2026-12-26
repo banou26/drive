@@ -43,6 +43,7 @@ export default defineConfig({
   // With the time each took.
   reporter: process.env.CI ? 'list' : 'line',
   outputDir: 'test-results',
+  preserveOutput: 'failures-only',
   use: {
     baseURL: `http://127.0.0.1:${PORT}`,
     locale: 'en-US',
