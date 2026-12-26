@@ -180,6 +180,8 @@ export const onedriveAgent: SiteAgent = (port, options) => {
             if (cross || (href && href !== 'about:blank' && URL.canParse(href) && new URL(href).origin !== ORIGIN)) {
               if (crossSince === 0) crossSince = Date.now()
               if (Date.now() - crossSince >= CROSS_ORIGIN_GRACE_MS) {
+                // A frame that could not load looks the same, and then OneDrive cannot be reached for this either.
+                await probe()
                 apiBase = null
                 throw signedOut()
               }

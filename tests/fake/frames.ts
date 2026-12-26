@@ -291,7 +291,7 @@ export const createFakeFrames = (options: {
             if (network && src) {
               void load(new URL(src, url), kind).then(final => {
                 element._setHref?.(final.href)
-              }, () => {})
+              }, () => element._setHref?.('data:,'))
             }
             return element
           },

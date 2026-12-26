@@ -65,6 +65,18 @@ describe('signing in and token refresh', () => {
     expect(rig.fake.storage(ONEDRIVE_ORIGIN).has(TOKEN_KEY)).toBe(true)
   })
 
+  test('a network that goes while the token is refreshed is no sign-out', async () => {
+    const rig = await onedriveRig({ preloadToken: false })
+    let isAway = false
+    rig.onedrive.state.before = request => {
+      if (request.url === `${ONEDRIVE_ORIGIN}/`) isAway = true
+      if (isAway) throw new TypeError('Failed to fetch')
+    }
+    await expect(rig.store.size('a.txt')).rejects.toMatchObject({ code: 'unavailable' })
+    expect(isAway).toBe(true)
+    expect(rig.session.status()).not.toBe('signed-out')
+  })
+
   test('a 401 unauthenticated while still signed in clears the stale token, refreshes once via the hidden frame, and goes through', async () => {
     const rig = await onedriveRig()
     await rig.store.put('a.txt', new Blob(['abc']))
