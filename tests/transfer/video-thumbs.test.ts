@@ -9,6 +9,7 @@ import type { VideoFrames } from '../../src/transfer/video-thumbs'
 import { describe, expect, test } from 'vite-plus/test'
 
 import { FKN_BACKEND, PACK_MIME } from '../../src/domain/types'
+import { platformError } from '../../src/platform/port'
 import { createPackReader } from '../../src/transfer/packs'
 import { purge } from '../../src/transfer/purge'
 import { blobFile, createVideoThumbs } from '../../src/transfer/video-thumbs'
@@ -175,6 +176,29 @@ describe('a video\'s pictures', () => {
 })
 
 describe('a video\'s pack on storage', () => {
+  test.for([
+    ['waits out one that is away for 5 minutes', 10, true],
+    ['is given up after that', 11, false],
+  ] as const)('%s', async ([, failures, isStored]) => {
+    const w = storageWorld()
+    const device = await w.device()
+    const { library } = device
+    const waits: number[] = []
+    let puts = 0
+    const fkn = device.backends().get(FKN_BACKEND)!
+    const put: typeof fkn.put = (...given) => (++puts > failures ? fkn.put(...given) : Promise.reject(platformError('unavailable', 'No network.')))
+    const videos = createVideoThumbs({
+      parts: { library, backends: () => new Map([[FKN_BACKEND, { ...fkn, put }]]) },
+      media: fakeMedia(),
+      frames: framesOver(6_000),
+      sleep: async ms => void waits.push(ms),
+    })
+    const id = await addVideo(device, 'v1', 6_000)
+    await videos.make(id, FILE)
+    expect(waits).toEqual(Array(10).fill(30_000))
+    expect(library.view().contents.get(id)?.thumbs !== undefined).toBe(isStored)
+  })
+
   test('with a readable primary the pack sits under .drive/thumbs/', async () => {
     const rig = await setup(framesOver(6_000))
     const disk = await rig.d.storage.add(dav('Disk', false))

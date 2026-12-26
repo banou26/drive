@@ -1,9 +1,11 @@
+import type { Backend, Stored } from '../backends/port'
 import type { Draft } from '../domain/ops'
 import type { Id, PackSlice } from '../domain/types'
 import type { MediaTools } from '../media/tools'
 import type { Parts } from './purge'
 
 import { FKN_BACKEND, PACK_MIME } from '../domain/types'
+import { errorCode } from '../platform/port'
 import { placeOfPack, targetsOf } from './policy'
 
 /** A video read by range. */
@@ -35,6 +37,10 @@ const UNKNOWN_EVERY = 10_000
 const FRAME_WIDTH = 480
 const SEEK_EDGE = 160
 const SEEK_QUALITY = 0.6
+const RETRY_MS = 30_000
+const RETRIES = 10
+
+const sleep = (ms: number) => new Promise<void>(resolve => setTimeout(resolve, ms))
 
 /** The ms between two seek previews of a video `durationMs` long, 10 s when that is not known. */
 export const frameEvery = (durationMs: number | null | undefined): number =>
@@ -45,7 +51,13 @@ export const blobFile = (blob: Blob): VideoFile => ({ size: blob.size, read: (of
 const nearest = <T extends { at: number }>(list: readonly T[], at: number): T =>
   list.reduce((best, each) => (Math.abs(each.at - at) < Math.abs(best.at - at) ? each : best))
 
-export const createVideoThumbs = (options: { parts: Parts, media: MediaTools, frames: VideoFrames, newId?: () => Id }): VideoThumbs => {
+export const createVideoThumbs = (options: {
+  parts: Parts
+  media: MediaTools
+  frames: VideoFrames
+  newId?: () => Id
+  sleep?: (ms: number) => Promise<void>
+}): VideoThumbs => {
   const { parts, media } = options
   const { library } = parts
   const newId = options.newId ?? (() => crypto.randomUUID())
@@ -53,6 +65,18 @@ export const createVideoThumbs = (options: { parts: Parts, media: MediaTools, fr
   const { signal } = abort
   const tried = new Set<Id>()
   let running = Promise.resolve()
+
+  /** Waits out a storage that is away for some minutes, as nothing makes the pictures of a large video a second time. */
+  const store = async (backend: Backend, id: Id, bytes: Blob): Promise<Stored> => {
+    for (let failures = 0; ;) {
+      try {
+        return await backend.put(bytes, { place: placeOfPack(id), signal })
+      } catch (error) {
+        if (signal.aborted || errorCode(error) !== 'unavailable' || ++failures > RETRIES) throw error
+        await (options.sleep ?? sleep)(RETRY_MS)
+      }
+    }
+  }
 
   const run = async (contentId: Id, file: VideoFile) => {
     const content = library.view().contents.get(contentId)
@@ -83,7 +107,7 @@ export const createVideoThumbs = (options: { parts: Parts, media: MediaTools, fr
     const backend = parts.backends().get(targetsOf(library.view())[0] ?? FKN_BACKEND)
     if (!backend) return
     const bytes = new Blob([poster.bytes, ...shrunk.map(each => each.bytes)])
-    const stored = await backend.put(bytes, { place: placeOfPack(id), signal })
+    const stored = await store(backend, id, bytes)
     const latest = library.view().contents.get(contentId)
     if (signal.aborted || !latest || latest.thumbs) {
       await backend.remove(stored.replica).catch(() => {})
