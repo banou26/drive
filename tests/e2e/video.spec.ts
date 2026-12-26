@@ -3,7 +3,7 @@ import type { Locator, Page } from '@playwright/test'
 
 import { diskFile, expect, row, rowMenu, shell, test, upload, uploadRow } from './fixture'
 import { tile } from './photo-helpers'
-import { CLIP, libavWorkers, PLAYER, playing } from './video-helpers'
+import { CLIP, libavWorkers, PLAYER, playing, seekFrames } from './video-helpers'
 
 // Uploading a video loads libav to make its pictures, but never the player itself.
 const PLAYER_CHUNK = /^\/assets\/video-(?!frames-)[\w-]+\.js$/
@@ -110,6 +110,8 @@ test('shared ambient mode renders outer glow and matte bars with a single worker
   await expect(uploadRow(page, 'clip.mkv')).toContainText('Done', { timeout: 20_000 })
   await page.getByRole('region', { name: 'Uploads' }).getByRole('button', { name: 'Close' }).click()
 
+  // The upload has a worker of its own, which makes the previews.
+  await expect.poll(() => seekFrames(page, 'clip.mkv'), { timeout: 20_000 }).toBeGreaterThan(0)
   const beforeOpen = workers.count()
   await row(page, 'clip.mkv').dblclick()
   const dialog = page.getByRole('dialog', { name: 'clip.mkv' })

@@ -53,7 +53,7 @@ const NO_LONGER_NEEDED = [
 
 export const test = base.extend<Options & Fixtures>({
   nativePicker: [false, { option: true }],
-  problems: [async ({ baseURL, context, nativePicker }, use) => {
+  problems: [async ({ baseURL, browserName, context, nativePicker }, use) => {
     const problems: string[] = []
     // The fake service under /__site/ that the e2e server keeps for this context alone.
     await context.addCookies([{ name: 'site', value: randomUUID(), url: `${baseURL}/__site/` }])
@@ -71,6 +71,12 @@ export const test = base.extend<Options & Fixtures>({
           delete (Window.prototype as unknown as Record<string, unknown>)[name]
         }
       })
+    }
+    // Playwright's Firefox answers a file dialog it holds back with a cancel, and sets the files only after it.
+    if (browserName === 'firefox') {
+      await context.addInitScript(() => window.addEventListener('cancel', event => {
+        if (event.target instanceof HTMLInputElement) event.stopImmediatePropagation()
+      }, true))
     }
     context.on('console', message => {
       if (message.type() === 'error' && ![storageAnswer, withoutNetwork, serviceRefusal].some(isKnown => isKnown(message))) problems.push(`console: ${message.text()}`)

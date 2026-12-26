@@ -89,8 +89,9 @@ export const fits = async (page: Page, scope: Locator) => {
     const { x, y, width, height } = box ?? { x: -1, y: -1, width: 0, height: 0 }
     expect([x >= 0, y >= 0, x + width <= viewport.width, y + height <= viewport.height]).toEqual([true, true, true, true])
   }
-  const cut = await scope.locator('button, label, strong, span, p').evaluateAll(elements =>
-    elements.filter(element => element.scrollWidth > element.clientWidth + 1).map(element => element.textContent))
+  const cut = await scope.evaluate(root => [...root.querySelectorAll('button, label, strong, span, p')]
+    .filter(element => element.scrollWidth > element.clientWidth + 1)
+    .map(element => element.textContent))
   expect(cut).toEqual([])
   expect(await page.evaluate(() => document.documentElement.scrollWidth === document.documentElement.clientWidth)).toBe(true)
 }
