@@ -235,7 +235,7 @@ describe('signing in', () => {
   test('the platform is asked in the caller\'s turn, before anything is awaited, with the provider\'s sign-in', () => {
     const rig = siteRig()
     void rig.session.signIn()
-    expect(rig.fake.counts.signIns).toEqual([{ id: 'memory', url: 'https://files.example.test/sign-in', domains: ['files.example.test'], jar: 'persistent', signedIn: '#account' }])
+    expect(rig.fake.counts.signIns).toEqual([{ id: 'memory', url: 'https://files.example.test/sign-in', domains: ['files.example.test'], jar: 'persistent', signedIn: '#account', reason: 'Keep your Drive files in your Memory Files storage' }])
     rig.fake.closeWindows()
   })
 

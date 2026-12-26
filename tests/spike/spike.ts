@@ -67,6 +67,8 @@ const once = (target: MessagePort, type: string, ms = 20_000) =>
     target.addEventListener('message', hear)
   })
 
+const REASON = 'Try storing Drive files in this service'
+
 step('extension', '0 extension on this page', async () => String(frames.extension()))
 
 document.getElementById('window')?.addEventListener('click', () => {
@@ -74,7 +76,7 @@ document.getElementById('window')?.addEventListener('click', () => {
   const url = field('signin').value
   const google = URL.canParse(url) && new URL(url).host === 'accounts.google.com'
   log(`1 sign-in window: opening on jar ${jar()}${google ? ' through the Google adapter' : ''}. Sign in there.`)
-  void frames.signIn({ id: 'spike', url, domains: domains(), jar: jar(), signedIn: field('signedin').value, ...(google ? { with: 'google' as const } : {}) })
+  void frames.signIn({ id: 'spike', url, domains: domains(), jar: jar(), signedIn: field('signedin').value, reason: REASON, ...(google ? { with: 'google' as const } : {}) })
     .then(outcome => log(`1 sign-in window: ${outcome} (${Math.round(performance.now() - at)} ms)`))
 })
 
@@ -89,7 +91,7 @@ step('attach', '2 attach', async () => {
     port = null
     log('   a new document arrived in the frame')
   })
-  const allowed = await page.allow('Try storing Drive files in this service')
+  const allowed = await page.allow(REASON)
   return `backend ${page.backend}, jar ${jar()}, frame ${field('size').value}, allowed ${allowed}`
 })
 

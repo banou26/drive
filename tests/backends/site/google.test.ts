@@ -63,6 +63,7 @@ describe('signing in', () => {
       domains: GOOGLE_DRIVE.domains,
       jar: 'persistent',
       signedIn: GOOGLE_DRIVE.signedIn,
+      reason: 'Keep your Drive files in your Google Drive storage',
       with: 'google',
     }])
     expect([rig.session.status(), await rig.store.size('a.txt')]).toEqual(['ready', 3])

@@ -280,7 +280,7 @@ export const createSiteSession = (options: SiteSessionOptions): SiteSession => {
     signIn: () => {
       if (unserved) return Promise.resolve('unsupported')
       const { id, signInUrl: url, domains, signedIn, signInWith } = provider
-      const opening = frames.signIn({ id, url, domains, jar: config.jar, signedIn, ...(signInWith ? { with: signInWith } : {}) })
+      const opening = frames.signIn({ id, url, domains, jar: config.jar, signedIn, reason, ...(signInWith ? { with: signInWith } : {}) })
       return opening.then(outcome => {
         if (outcome !== 'authed' && outcome !== 'closed') return outcome
         drop()

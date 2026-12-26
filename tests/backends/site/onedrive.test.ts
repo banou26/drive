@@ -52,6 +52,7 @@ describe('signing in and token refresh', () => {
       domains: ONEDRIVE.domains,
       jar: 'persistent',
       signedIn: ONEDRIVE.signedIn,
+      reason: 'Keep your Drive files in your OneDrive storage',
     }])
     expect([rig.session.status(), await rig.store.size('a.txt')]).toEqual(['ready', 3])
   })

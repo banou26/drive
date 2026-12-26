@@ -111,9 +111,9 @@ export type SignInOutcome = 'authed' | 'closed' | 'blocked' | 'unsupported' | 'n
  * A sign-in to a service in a window. `id` names the service, `url` is its sign-in page, `domains` every host the
  * sign-in passes through, and `signedIn` a selector that matches only while the person is signed in. `with` names an
  * account system whose pages the platform knows its way around (dead ends it steers past for the person); without it
- * the window is only watched.
+ * the window is only watched. `reason` is the one Drive's pages on `domains` call `allow` with after the sign-in.
  */
-export type SignInRequest = { id: string, url: string, domains: string[], jar: FrameJar, signedIn: string, with?: 'google' }
+export type SignInRequest = { id: string, url: string, domains: string[], jar: FrameJar, signedIn: string, reason: string, with?: 'google' }
 
 /**
  * How a Social share window ended: `sent` once a friend received the link. Nothing opened when `ok` is false: `invalid`
@@ -176,7 +176,8 @@ export type Platform = {
     /**
      * Opens a window on the service's sign-in page, watches it until the person is signed in there or it ends, and
      * closes it. Called first thing in a click handler, with nothing awaited before it, or the browser refuses the
-     * window. It never rejects, and it asks to run no code on the sign-in pages.
+     * window. It never rejects, and it runs no code on the sign-in pages. The window asks the person for everything at
+     * once as it opens, so once they agreed `allow` asks nothing on the pages attached with the same `domains`.
      */
     signIn: (request: SignInRequest) => Promise<SignInOutcome>
   }

@@ -1,6 +1,6 @@
-// The sign-in window goes through @banou/fkn-3p-auth, which must open it on the click itself, ask nothing it does not
-// need (never Evaluation on Google's pages), and turn every way the window can end into one outcome. This runs the real
-// package against a mocked @fkn/lib, so what reaches attachFrame and the window is what the app would send.
+// The sign-in window goes through @banou/fkn-3p-auth, which must open it on the click itself, ask for everything on one
+// card as it opens, run nothing on the sign-in pages, and turn every way the window can end into one outcome. This runs
+// the real package against a mocked @fkn/lib, so what reaches attachFrame and the window is what the app would send.
 import type { SiteProvider } from '../../src/backends/site/agent'
 import type { SignInRequest } from '../../src/platform/port'
 
@@ -8,6 +8,7 @@ import { afterEach, beforeEach, describe, expect, test, vi } from 'vite-plus/tes
 
 import { GOOGLE_DRIVE } from '../../src/backends/site/google'
 import { ONEDRIVE } from '../../src/backends/site/onedrive'
+import { createSeen, createSiteSession } from '../../src/backends/site/session'
 
 const named = (name: string, fields: object = {}) => Object.assign(new Error(name), { name }, fields)
 
@@ -83,7 +84,13 @@ const fakeWindow = () => {
   return { frame, state, end, emitDocument }
 }
 
-const REQUEST: SignInRequest = { id: 'memory', url: 'https://files.example.test/sign-in', domains: ['files.example.test'], jar: 'persistent', signedIn: '#account' }
+const REASON = 'Keep your files there'
+
+const CLICKS = { category: 'interaction', reason: 'Help navigate Google sign-in steps' }
+
+const CODE = { category: 'evaluation', reason: REASON }
+
+const REQUEST: SignInRequest = { id: 'memory', url: 'https://files.example.test/sign-in', domains: ['files.example.test'], jar: 'persistent', signedIn: '#account', reason: REASON }
 
 const requestOf = (provider: SiteProvider, jar: SignInRequest['jar']): SignInRequest => ({
   id: provider.id,
@@ -91,6 +98,7 @@ const requestOf = (provider: SiteProvider, jar: SignInRequest['jar']): SignInReq
   domains: provider.domains,
   jar,
   signedIn: provider.signedIn,
+  reason: REASON,
   ...(provider.signInWith ? { with: provider.signInWith } : {}),
 })
 
@@ -133,17 +141,17 @@ describe('before the library has loaded', () => {
 })
 
 describe('once the library has loaded', () => {
-  test('attachFrame runs inside signIn itself, with a window, the request\'s domains and its jar', async () => {
+  test('attachFrame runs inside signIn itself, with a window, the request\'s domains, its jar and what it asks for', async () => {
     const made = await warmed()
     const { frame } = fakeWindow()
     lib.attachFrame.mockResolvedValue(frame)
     const signing = made.frames.signIn(REQUEST)
     expect(lib.attachFrame).toHaveBeenCalledTimes(1)
-    expect(lib.attachFrame.mock.calls[0]?.[0]).toEqual({ window: {}, domains: REQUEST.domains, cookies: 'persistent' })
+    expect(lib.attachFrame.mock.calls[0]?.[0]).toEqual({ window: {}, domains: REQUEST.domains, cookies: 'persistent', permissions: [CODE] })
     void signing
   })
 
-  test('the plain adapter goes to the sign-in url and only counts the selector, which asks nothing', async () => {
+  test('the plain adapter goes to the sign-in url and only counts the selector, which needs no yes', async () => {
     const made = await warmed()
     const { frame, state } = fakeWindow()
     lib.attachFrame.mockResolvedValue(frame)
@@ -155,18 +163,15 @@ describe('once the library has loaded', () => {
     expect(frame.goto).toHaveBeenCalledWith(REQUEST.url, expect.objectContaining({ waitUntil: 'commit' }))
     expect([...new Set(state.read)]).toEqual(['#account'])
     expect([frame.evaluate.mock.calls.length, frame.addStyleTag.mock.calls.length, state.clicks]).toEqual([0, 0, []])
-    expect(Object.keys(lib.attachFrame.mock.calls[0]?.[0] ?? {}).sort()).toEqual(['cookies', 'domains', 'window'])
     expect(frame.close).toHaveBeenCalled()
   })
 
-  test('Google\'s adapter asks Interaction only, clicks no login link, and keeps native with no fallback', async () => {
+  test('Google\'s adapter asks for its clicks and for Drive\'s code at once, clicks no login link, and keeps native with no fallback', async () => {
     const made = await warmed()
     const { frame, state } = fakeWindow()
     lib.attachFrame.mockResolvedValue(frame)
     const signing = made.frames.signIn(GOOGLE)
-    const options = lib.attachFrame.mock.calls[0]?.[0] as { cookies: string, domains: string[], permissions: Array<{ category: string }> }
-    expect([options.cookies, options.domains]).toEqual(['native', GOOGLE.domains])
-    expect(options.permissions.map(each => each.category)).toEqual(['interaction'])
+    expect(lib.attachFrame.mock.calls[0]?.[0]).toEqual({ window: {}, domains: GOOGLE.domains, cookies: 'native', permissions: [CLICKS, CODE] })
     await vi.advanceTimersByTimeAsync(3_500)
     expect(state.clicks).toEqual([])
     state.signedIn = true
@@ -294,7 +299,7 @@ describe('once the library has loaded', () => {
     expect(await signing).toBe('closed')
   })
 
-  test('OneDrive opens with persistent cookies, all provider domains, no extra permissions, and no style or script access', async () => {
+  test('OneDrive opens with persistent cookies and all provider domains, asks for Drive\'s code alone, and styles, runs and clicks nothing', async () => {
     const made = await warmed()
     const { frame, state } = fakeWindow()
     lib.attachFrame.mockResolvedValue(frame)
@@ -303,6 +308,7 @@ describe('once the library has loaded', () => {
       window: {},
       domains: ONEDRIVE.domains,
       cookies: 'persistent',
+      permissions: [CODE],
     })
     await vi.advanceTimersByTimeAsync(1_500)
     state.signedIn = true
@@ -314,6 +320,54 @@ describe('once the library has loaded', () => {
     expect(frame.addStyleTag).not.toHaveBeenCalled()
     expect(state.clicks).toEqual([])
     expect(frame.close).toHaveBeenCalled()
+  })
+
+  test.for([
+    { provider: GOOGLE_DRIVE, card: ['interaction', 'evaluation'] },
+    { provider: ONEDRIVE, card: ['evaluation'] },
+  ])('signing in to $provider.name shows one card, as the window opens, and the page attached after it shows none', async ({ provider, card }) => {
+    const cards: string[][] = []
+    const allowed = new Set<string>()
+    /** As FKN asks: one card for what nobody allowed on these hosts yet, and none when that is nothing. */
+    const ask = (domains: string[], requests: Array<{ category: string }>) => {
+      const open = requests.filter(({ category }) => domains.some(host => !allowed.has(`${category} ${host}`)))
+      if (open.length > 0) cards.push(open.map(({ category }) => category))
+      for (const { category } of open) for (const host of domains) allowed.add(`${category} ${host}`)
+      return requests.map(() => ({ allow: true }))
+    }
+    const { frame, state } = fakeWindow()
+    const asked = vi.fn()
+    lib.attachFrame.mockImplementation(async ({ window, domains, permissions = [] }: { window?: object, domains: string[], permissions?: Array<{ category: string }> }) => {
+      if (window) {
+        ask(domains, permissions)
+        return frame
+      }
+      return {
+        backend: () => 'cloud',
+        on: () => {},
+        evaluate: () => Promise.reject(new Error('Nothing is behind this page.')),
+        requestPermissions: async (requests: Array<{ category: string }>) => {
+          asked()
+          return ask(domains, requests)
+        },
+      }
+    })
+    const made = await warmed()
+    const session = createSiteSession({
+      frames: made.frames,
+      mount: () => ({ remove: () => {} }) as HTMLIFrameElement,
+      provider,
+      config: { jar: 'persistent', folder: 'Drive' },
+      seen: createSeen(false),
+    })
+    const signing = session.signIn()
+    expect(cards).toEqual([card])
+    state.signedIn = true
+    await vi.advanceTimersByTimeAsync(1_500)
+    await signing
+    expect(asked).toHaveBeenCalledTimes(1)
+    expect(cards).toEqual([card])
+    session.close()
   })
 
   test('a request the package refuses to build is failed, never a rejection', async () => {

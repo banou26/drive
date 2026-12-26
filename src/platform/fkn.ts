@@ -1,9 +1,9 @@
 import type { AuthAdapter } from '@banou/fkn-3p-auth'
-import type { Frame } from '@fkn/lib'
+import type { CategoryRequest, Frame } from '@fkn/lib'
 import type { AttachedPage, Platform, SignInOutcome, SignInRequest } from './port'
 
 import { openAuthWindow } from '@banou/fkn-3p-auth'
-import { createGoogleAuthAdapter } from '@banou/fkn-3p-auth/google'
+import { createGoogleAuthAdapter, DEFAULT_GOOGLE_INTERACTION_REASON } from '@banou/fkn-3p-auth/google'
 import { social } from '@banou/social'
 import { isExtensionExposed } from '@fkn/lib/extension'
 
@@ -32,6 +32,8 @@ const listening = (subscribe: (signal: AbortSignal) => void) => {
   return () => stop.abort()
 }
 
+const runningCode = (reason: string): CategoryRequest => ({ category: 'evaluation', reason })
+
 const pageOf = (frame: Frame, iframe: HTMLIFrameElement): AttachedPage => ({
   backend: frame.backend() === 'extension' ? 'extension' : 'cloud',
   goto: (url, timeout) => translate(frame.goto(url, timeout === undefined ? undefined : { timeout })),
@@ -41,18 +43,23 @@ const pageOf = (frame: Frame, iframe: HTMLIFrameElement): AttachedPage => ({
     listening(signal => frame.on('message', ({ origin, data, ports }) => listener({ origin, data, ports }), { signal })),
   onDocument: listener => listening(signal => frame.on('document', () => listener(), { signal })),
   allow: async reason => {
-    const grants = await translate(frame.requestPermissions([{ category: 'evaluation', reason }]))
+    const grants = await translate(frame.requestPermissions([runningCode(reason)]))
     return grants.length > 0 && grants.every(grant => grant.allow)
   },
   close: () => iframe.remove(),
 })
 
-// Google's adapter asks Interaction only and never Evaluation on its pages; with no login link to click, it only steers
-// past Google's own dead ends. The plain adapter's read is `count()`, Site data at severity 0, so it asks nothing.
+// `permissions` are the one card the window shows as it opens. Google's adapter needs Interaction of its own: with no login
+// link to click, it only steers past Google's dead ends. The plain adapter's read is `count()`, Site data at severity 0,
+// so it needs none. Neither runs code in the window: that is for the pages attached after the sign-in.
 const adapterOf = (request: SignInRequest): AuthAdapter => {
   const { id, url: entryUrl, domains, jar: cookies, signedIn } = request
-  if (request.with === 'google') return createGoogleAuthAdapter({ id, entryUrl, loginLinkSelector: '', domains, cookies, signedInSelector: signedIn })
-  return { id, entryUrl, domains, cookies, isSignedIn: async frame => await frame.locator(signedIn).count() > 0 }
+  const later = runningCode(request.reason)
+  if (request.with === 'google') {
+    const permissions: CategoryRequest[] = [{ category: 'interaction', reason: DEFAULT_GOOGLE_INTERACTION_REASON }, later]
+    return createGoogleAuthAdapter({ id, entryUrl, loginLinkSelector: '', domains, cookies, permissions, signedInSelector: signedIn })
+  }
+  return { id, entryUrl, domains, cookies, permissions: [later], isSignedIn: async frame => await frame.locator(signedIn).count() > 0 }
 }
 
 // Nothing is awaited before `openAuthWindow`, so with the library loaded its window opens on the click itself.
