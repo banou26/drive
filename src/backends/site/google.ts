@@ -447,7 +447,10 @@ export const googleAgent: SiteAgent = (port, options) => {
         if (response.status === 308) throw unavailable('This upload is not complete.')
         id = (await (await accepted(response, 'this upload')).json()).id as string
       }
-      await removeOlder(handle, id)
+      // The file is there by now. Where its path was free nothing older has to go, and failing would store it a second time.
+      await removeOlder(handle, id).catch((error: unknown) => {
+        if (!handle.createOnly) throw error
+      })
       if (handle.location) finished.delete(handle.location)
       return null
     },

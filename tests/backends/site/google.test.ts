@@ -184,6 +184,21 @@ describe('the path model', () => {
     expect(rig.google.bytes(`${FOLDER}/a.txt`).map(bytes => new TextDecoder().decode(bytes)).sort()).toEqual(['added by hand', 'stored'])
   })
 
+  test('a network that goes right after the last byte of a new file leaves it stored, and once', async () => {
+    const rig = await googleRig()
+    let isAway = false
+    rig.google.state.before = () => {
+      if (isAway) throw new TypeError('Failed to fetch')
+    }
+    rig.google.state.after = request => {
+      if (isChunk(request)) isAway = true
+    }
+    await rig.store.put('a.txt', new Blob(['once']), { createOnly: true })
+    expect(isAway).toBe(true)
+    isAway = false
+    expect(await rig.store.size('a.txt')).toBe(4)
+  })
+
   test('one page making many files in a new folder at once makes that folder once', async () => {
     const rig = await googleRig()
     await Promise.all(Array.from({ length: 6 }, (_, index) => rig.store.put(`burst/deeper/${index}.txt`, new Blob([String(index)]))))
