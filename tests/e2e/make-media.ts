@@ -10,12 +10,12 @@ const chunk = (type: string, data: Buffer) => {
 }
 
 /** A real PNG of one colour. */
-export const png = (width: number, height: number, [r, g, b]: [number, number, number]): Buffer => {
+export const png = (width: number, height: number, colour: [number, number, number] | [number, number, number, number]): Buffer => {
   const header = Buffer.alloc(13)
   header.writeUInt32BE(width, 0)
   header.writeUInt32BE(height, 4)
-  header.set([8, 2, 0, 0, 0], 8)
-  const line = Buffer.concat([Buffer.from([0]), Buffer.from(Array.from({ length: width }, () => [r, g, b]).flat())])
+  header.set([8, colour.length === 4 ? 6 : 2, 0, 0, 0], 8)
+  const line = Buffer.concat([Buffer.from([0]), Buffer.from(Array.from({ length: width }, () => colour).flat())])
   const pixels = deflateSync(Buffer.concat(Array.from({ length: height }, () => line)))
   return Buffer.concat([
     Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),

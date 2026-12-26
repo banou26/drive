@@ -6,6 +6,7 @@ import MediaPlayer, { usePlayer } from '@banou/media-player'
 import { css } from '@emotion/react'
 import { useCallback, useEffect, useMemo, useState } from 'react'
 
+import { sniffInline } from '../../domain/sniff'
 import { useLatest } from '../shared/use-latest'
 import { getAmbientMode, setAmbientMode } from './ambient-mode'
 import { playerAssets } from './player-assets'
@@ -46,7 +47,7 @@ const useStoredThumbnails = (seek: SeekFrames | undefined): ExternalThumbnails |
     const abort = new AbortController()
     const reads = new Map<string, Promise<Blob>>()
     const blobOf = (slice: PackSlice) => {
-      const made = reads.get(keyOf(slice)) ?? current.read(slice, abort.signal).then(bytes => new Blob([bytes]))
+      const made = reads.get(keyOf(slice)) ?? current.read(slice, abort.signal).then(bytes => new Blob([bytes], { type: sniffInline(bytes) ?? '' }))
       reads.set(keyOf(slice), made)
       return made
     }

@@ -1,3 +1,5 @@
+import { convertToBlob } from '@banou/ponyfill/canvas'
+
 import { isHeif, SNIFF_BYTES } from '../domain/sniff'
 import { decodeHeif } from './heif'
 
@@ -23,14 +25,14 @@ const scaled = (bitmap: ImageBitmap, edge: number) => {
   return canvas
 }
 
-/** A small WebP of a picture, turned as the file says, its long edge at most 512, and its average colour. Worker only. */
+/** A small picture, oriented as the file says, its long edge at most 512, and its average colour. Worker only. */
 export const makeThumb = async (file: Blob): Promise<Thumb | null> => {
   let bitmap: ImageBitmap | null = null
   try {
     bitmap = await decode(file)
     const canvas = bitmap && scaled(bitmap, EDGE)
     if (!canvas) return null
-    const blob = await canvas.convertToBlob({ type: 'image/webp', quality: QUALITY })
+    const blob = await convertToBlob(canvas, { type: 'image/webp', quality: QUALITY })
     const dot = new OffscreenCanvas(1, 1).getContext('2d', { willReadFrequently: true })
     if (!dot) return null
     dot.drawImage(canvas, 0, 0, 1, 1)
@@ -43,13 +45,13 @@ export const makeThumb = async (file: Blob): Promise<Thumb | null> => {
   }
 }
 
-/** A picture as a WebP whose long edge is at most `edge`, or `null` when it cannot be decoded. Worker only. */
+/** A picture whose long edge is at most `edge`, or `null` when it cannot be decoded. Worker only. */
 export const shrink = async (file: Blob, edge: number, quality: number): Promise<Uint8Array<ArrayBuffer> | null> => {
   let bitmap: ImageBitmap | null = null
   try {
     bitmap = await createImageBitmap(file)
     const canvas = scaled(bitmap, edge)
-    return canvas && new Uint8Array(await (await canvas.convertToBlob({ type: 'image/webp', quality })).arrayBuffer())
+    return canvas && new Uint8Array(await (await convertToBlob(canvas, { type: 'image/webp', quality })).arrayBuffer())
   } catch {
     return null
   } finally {

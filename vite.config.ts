@@ -315,7 +315,10 @@ export default defineConfig(() => {
           files: ['src/media/**'],
           rules: {
             'no-restricted-imports': restrictedImports([
-              { group: ['*', '!./**', '!../domain/**', '!../crypto/**'], message: 'src/media imports only src/media, src/domain and src/crypto.' },
+              {
+                group: ['*', '!./**', '!../domain/**', '!../crypto/**', '!@banou/ponyfill/**'],
+                message: 'src/media imports only src/media, src/domain, src/crypto and @banou/ponyfill.',
+              },
             ]),
           },
         },
