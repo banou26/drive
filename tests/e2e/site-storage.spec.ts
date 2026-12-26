@@ -3,7 +3,7 @@
 // must still arrive whole, never under its name, and never be lost when the storage is removed.
 import { createHash, randomBytes } from 'node:crypto'
 
-import { go, opensImage, storageMenu, storageRow, uploaded } from '../e2e-storage/rig'
+import { go, opensImage, storageMenu, storageRow, stored, uploaded } from '../e2e-storage/rig'
 import { diskFile, expect, fake, row, shell, test, upload, uploadRow, within } from './fixture'
 import { png } from './make-media'
 import { addSite, connected, control, digest, fits, serviceState, signIn, SITE } from './site-helpers'
@@ -175,6 +175,7 @@ test('a service that keeps a copy and answers an error does not get one more eac
   await signIn(page)
   await storageMenu(page, SITE, 'Keep a copy here')
   await expect.poll(tries, { timeout: 20_000 }).toBe(1)
+  await stored(page)
   await page.reload({ timeout: 15_000 })
   await expect.poll(tries, { timeout: 20_000 }).toBe(2)
   expect((await serviceState(page)).files).toEqual([expect.stringMatching(/^FKN Drive\/a \(f[0-9a-f]{7}\)\.txt$/), 'FKN Drive/a.txt'])
