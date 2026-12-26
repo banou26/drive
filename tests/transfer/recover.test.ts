@@ -10,6 +10,33 @@ const deadOwner = { hold: () => {}, alive: async () => false }
 const liveOwner = { hold: () => {}, alive: async (tab: string) => tab === 'tab-a' }
 
 describe('recover', () => {
+  test.for(['before', 'after'] as const)('a reselected file sent %s recovery resumes only its own waiting job', async when => {
+    const first = await rig()
+    const original = file('same.txt', 'first')
+    const other = file('same.txt', 'other')
+    const release = first.platform.hold('objects.put')
+    const a = first.start()
+    await a.add(picked([original, other]), null)
+    const jobs = a.view().jobs
+    a.close()
+    release()
+    // The tab closed before it saved that the person had picked the second file again.
+    for (const job of jobs) await first.journal.put({ job: { ...job, phase: 'needs-file' } })
+    const second = await rig({ journal: first.journal, tabId: 'hidden', presence: deadOwner })
+    const resume = second.platform.hold('objects.put')
+    const b = second.start()
+    if (when === 'after') await b.recover()
+    const files = new Map([[jobs[0]!.id, file('same.txt', 'changed')], [jobs[1]!.id, other]])
+    await b.recover(files)
+    expect(phases(b)).toEqual(['needs-file', 'uploading'])
+    await b.recover(files)
+    expect(second.put.calls()).toBe(1)
+    resume()
+    await until(b, () => !b.busy())
+    expect(phases(b)).toEqual(['needs-file', 'done'])
+    expect((await first.journal.all()).map(entry => entry.job.id)).toEqual([jobs[0]!.id])
+  })
+
   test('a closed tab left its file in memory, and the device journal still names that job', async () => {
     const first = await rig()
     const release = first.platform.hold('objects.put')

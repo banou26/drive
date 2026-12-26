@@ -238,8 +238,25 @@ export const createUploads = (options: UploadsOptions): Uploads => {
     }
   }
 
-  const insert = (added: readonly UploadJob[]) => {
+  const waitingFor = (job: UploadJob, file: File) => job.phase === 'needs-file' && job.name === file.name
+    && job.size === file.size && job.modifiedAt === file.lastModified && !sources.has(job.id)
+
+  const supply = (id: Id, file: File, handle?: FileSystemFileHandle) => {
+    sources.set(id, file)
+    options.onRecoveredFile?.(id, file)
+    if (handle) handles.set(id, handle)
+    apply(id, { type: 'found' })
+  }
+
+  const insert = (added: readonly UploadJob[], files?: ReadonlyMap<Id, File>) => {
     jobs = [...jobs, ...added].sort((a, b) => a.addedAt - b.addedAt)
+    // Closing the tab can leave 'needs-file' in the journal even after the chosen file reached this page.
+    if (files?.size) {
+      for (const job of jobs) {
+        const file = files.get(job.id)
+        if (file && waitingFor(job, file)) supply(job.id, file)
+      }
+    }
     publish()
     pump()
   }
@@ -295,7 +312,7 @@ export const createUploads = (options: UploadsOptions): Uploads => {
     }
     await Promise.all(saving)
     if (closed) return
-    insert(recovered)
+    insert(recovered, files)
     for (const job of recovered) {
       if (job.phase === 'stored' && job.stored) void commit({ ...job, stored: job.stored })
     }
@@ -329,13 +346,8 @@ export const createUploads = (options: UploadsOptions): Uploads => {
     resume: () => (pause === 'away' ? void look() : resume()),
     provide: picked => {
       for (const { file, handle } of picked) {
-        const job = jobs.find(candidate => candidate.phase === 'needs-file' && candidate.name === file.name
-          && candidate.size === file.size && candidate.modifiedAt === file.lastModified && !sources.has(candidate.id))
-        if (!job) continue
-        sources.set(job.id, file)
-        options.onRecoveredFile?.(job.id, file)
-        if (handle) handles.set(job.id, handle)
-        apply(job.id, { type: 'found' })
+        const job = jobs.find(candidate => waitingFor(candidate, file))
+        if (job) supply(job.id, file, handle)
       }
       pump()
     },
