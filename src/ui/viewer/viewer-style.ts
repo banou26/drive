@@ -3,6 +3,9 @@ import { css } from '@emotion/react'
 import { COVER } from '../theme'
 
 export const viewerStyle = css`
+  position: fixed;
+  inset: 0;
+  z-index: 30;
   width: 100vw;
   max-width: none;
   height: 100%;

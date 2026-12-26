@@ -46,6 +46,59 @@ test('images open in order, the arrows step through them, and Escape and Back cl
   await expect(page).not.toHaveURL(/item=/)
 })
 
+test('the keys still work after the button that was pressed went grey at the last file', async ({ page }) => {
+  await shell(page)
+  await uploaded(page, [['a.png', png(4, 3, [200, 0, 0])], ['b.png', png(5, 3, [0, 200, 0])]])
+  await row(page, 'a.png').dblclick()
+  await loaded(page, 'a.png').toBeGreaterThan(0)
+  await page.getByRole('button', { name: 'Next', exact: true }).click()
+  await expect(page.getByRole('button', { name: 'Next', exact: true })).toBeDisabled()
+  await loaded(page, 'b.png').toBeGreaterThan(0)
+  await page.keyboard.press('ArrowLeft')
+  await loaded(page, 'a.png').toBeGreaterThan(0)
+  await page.getByRole('button', { name: 'Next', exact: true }).click()
+  await expect(page.getByRole('button', { name: 'Next', exact: true })).toBeDisabled()
+
+  // Making a link takes its button away in the same way, in a dialog that has the keys to itself.
+  await viewer(page, 'b.png').getByRole('button', { name: 'Share' }).click()
+  const share = page.getByRole('dialog', { name: 'Share' })
+  await share.getByRole('button', { name: 'Create link' }).click()
+  await expect(share.getByRole('textbox', { name: 'Link' })).toBeVisible()
+  await page.keyboard.press('Escape')
+  await expect(share).toHaveCount(0)
+  await expect(viewer(page, 'b.png')).toBeVisible()
+  await page.keyboard.press('Escape')
+  await expect(page.getByRole('dialog')).toHaveCount(0)
+})
+
+test('a card of FKN over the viewer can be pressed, and the list behind it cannot be reached', async ({ page }) => {
+  await shell(page)
+  await upload(page, [diskFile('a.txt', 'one'), diskFile('b.txt', 'two')])
+  await expect(uploadRow(page, 'b.txt')).toContainText('Done')
+  await row(page, 'a.txt').click()
+  await page.keyboard.press('Enter')
+  const dialog = page.getByRole('dialog', { name: 'a.txt' })
+  await expect(dialog).toBeVisible()
+
+  await page.evaluate(() => {
+    const card = Object.assign(document.createElement('button'), { textContent: 'Allow', onclick: () => card.remove() })
+    card.style.cssText = 'position: fixed; right: 0; bottom: 0; z-index: 2147483647'
+    document.documentElement.append(card)
+  })
+  await page.getByRole('button', { name: 'Allow' }).click()
+  await expect(page.getByRole('button', { name: 'Allow' })).toHaveCount(0)
+
+  await dialog.getByText('one').click()
+  for (let press = 0; press < 12; press++) {
+    await page.keyboard.press('Tab')
+    expect(await page.evaluate(() => !!document.activeElement?.closest('#drive-root'))).toBe(false)
+  }
+  await dialog.getByText('one').click()
+  await page.keyboard.press('Escape')
+  await expect(page.getByRole('dialog')).toHaveCount(0)
+  await expect(page.getByRole('grid')).toBeFocused()
+})
+
 test('markup is shown as text, a document named like an image gets no preview, and nothing of it runs', async ({ page }) => {
   const media: string[] = []
   page.on('request', request => {

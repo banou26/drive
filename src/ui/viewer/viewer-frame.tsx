@@ -1,11 +1,12 @@
-import type { KeyboardEvent, ReactNode } from 'react'
+import type { ReactNode } from 'react'
 import type { InfoRow } from './info'
 
 import { ChevronLeft, ChevronRight, Info, X } from 'lucide-react'
-import { useState } from 'react'
+import { useLayoutEffect, useState } from 'react'
 import { createPortal } from 'react-dom'
 
 import IconButton from '../shared/icon-button'
+import { useLatest } from '../shared/use-latest'
 import { useModal } from '../shared/use-modal'
 import InfoPanel from './info-panel'
 import { actionsStyle, bodyStyle, countStyle, darkStyle, edgeStyle, errorStyle, headStyle, mainStyle, nameStyle, OWN_KEYS, viewerStyle } from './viewer-style'
@@ -27,7 +28,7 @@ type Props<Key> = {
 
 /** What every viewer has around its file, over the list it was opened from. */
 const ViewerFrame = <Key extends string | number>({ name, keys, shown, isDark, info, actions, error, onShow, onClose, children }: Props<Key>) => {
-  const ref = useModal()
+  const ref = useModal('cover')
   const [hasInfo, setHasInfo] = useState(false)
   const at = keys.indexOf(shown)
   const previous = at < 0 ? undefined : keys[at - 1]
@@ -37,24 +38,28 @@ const ViewerFrame = <Key extends string | number>({ name, keys, shown, isDark, i
     if (key !== undefined) onShow(key)
   }
 
-  const onKeyDown = (event: KeyboardEvent<HTMLDialogElement>) => {
+  const onKey = useLatest((event: KeyboardEvent) => {
+    // A dialog over the viewer, such as Share, has the keys to itself.
+    if (document.querySelector('dialog:modal')) return
+    if (event.key === 'Escape') {
+      event.preventDefault()
+      return onClose()
+    }
     if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return
     if ((event.target as HTMLElement).closest(OWN_KEYS) || ref.current?.querySelector('[data-zoomed]')) return
     event.preventDefault()
     show(event.key === 'ArrowLeft' ? previous : next)
-  }
+  })
+
+  // Not on the dialog: the focus falls to the page when the button that has it greys out at the last file.
+  useLayoutEffect(() => {
+    const listen = (event: KeyboardEvent) => onKey.current(event)
+    document.addEventListener('keydown', listen)
+    return () => document.removeEventListener('keydown', listen)
+  }, [onKey])
 
   return createPortal(
-    <dialog
-      ref={ref}
-      css={[viewerStyle, isDark && darkStyle]}
-      aria-label={name}
-      onKeyDown={onKeyDown}
-      onCancel={event => {
-        event.preventDefault()
-        onClose()
-      }}
-    >
+    <dialog ref={ref} css={[viewerStyle, isDark && darkStyle]} aria-label={name}>
       <header css={headStyle}>
         <IconButton icon={X} label="Close" onClick={onClose} />
         <h2 css={nameStyle} title={name}>{name}</h2>
