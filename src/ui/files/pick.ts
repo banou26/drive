@@ -2,11 +2,11 @@ import type { Picked } from '../../transfer/uploads'
 
 import { showDirectoryPicker, showOpenFilePicker } from '@banou/ponyfill'
 
+import { cancelled } from '../shared/picker'
+
 type Directory = FileSystemDirectoryHandle & { values: () => AsyncIterable<FileSystemHandle> }
 
 type DropItem = DataTransferItem & { getAsFileSystemHandle?: () => Promise<FileSystemHandle | null> }
-
-const cancelled = (error: unknown) => error instanceof DOMException && error.name === 'AbortError'
 
 const orNothing = async (pick: () => Promise<Picked[]>): Promise<Picked[]> => {
   try {

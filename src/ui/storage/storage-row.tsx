@@ -16,6 +16,7 @@ import Menu from '../shared/menu'
 import MenuItem from '../shared/menu-item'
 import { messageOf } from '../shared/message'
 import Meter from '../shared/meter'
+import { cancelled } from '../shared/picker'
 import { describeStorage, signInLine, testLine } from './describe'
 
 export const rowStyle = css`
@@ -61,9 +62,6 @@ export const lineStyle = css`
   font-size: 13px;
   font-variant-numeric: tabular-nums;
 `
-
-/** Whether a person closed the window for choosing a folder. */
-export const cancelled = (error: unknown) => error instanceof DOMException && error.name === 'AbortError'
 
 type Confirm = 'remove' | 'evacuate'
 

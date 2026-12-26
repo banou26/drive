@@ -12,9 +12,10 @@ import IconButton from '../shared/icon-button'
 import Menu from '../shared/menu'
 import MenuItem from '../shared/menu-item'
 import { messageOf } from '../shared/message'
+import { cancelled } from '../shared/picker'
 import { describeFolder, FOLDER_DETAILS } from './describe'
 import SkippedDialog from './skipped-dialog'
-import { cancelled, lineStyle, mainStyle, nameStyle, rowStyle } from './storage-row'
+import { lineStyle, mainStyle, nameStyle, rowStyle } from './storage-row'
 
 /** A folder on this device that is kept like Drive: how it stands, and what a person can do about it. */
 const FolderRow = ({ folder }: { folder: FolderView }) => {

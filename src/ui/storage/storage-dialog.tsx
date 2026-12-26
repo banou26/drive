@@ -12,10 +12,10 @@ import Checkbox from '../shared/checkbox'
 import ConfirmDialog from '../shared/confirm-dialog'
 import Dialog, { dialogActions, dialogError } from '../shared/dialog'
 import { messageOf } from '../shared/message'
+import { cancelled } from '../shared/picker'
 import { amountsLine, testLine } from './describe'
 import { fieldsStyle, noteStyle, ProblemLine, SelectField, TextField } from './fields'
 import { checkForm, emptyForm, formOf } from './form'
-import { cancelled } from './storage-row'
 
 const frameStyle = css`
   &[open] {
