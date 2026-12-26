@@ -48,6 +48,8 @@ export type UploadsOptions = {
   journal: JobStore
   /** Resolves true only when another page has the files and owns the journal entries. */
   handOff?: (planned: readonly Planned[]) => Promise<boolean>
+  /** A file reopened or supplied for a job that was already in the journal. */
+  onRecoveredFile?: (id: Id, file: File) => void
   tabId: string
   presence: Presence
   /** The last known quota, `null` before the first read. */

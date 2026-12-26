@@ -285,7 +285,10 @@ export const createUploads = (options: UploadsOptions): Uploads => {
       }
       if (job.phase !== 'done' && job.phase !== 'cancelled') {
         if (handle) handles.set(job.id, handle)
-        if (file) sources.set(job.id, file)
+        if (file) {
+          sources.set(job.id, file)
+          options.onRecoveredFile?.(job.id, file)
+        }
         recovered.push(job)
       }
       saving.push(save(job))
@@ -330,6 +333,7 @@ export const createUploads = (options: UploadsOptions): Uploads => {
           && candidate.size === file.size && candidate.modifiedAt === file.lastModified && !sources.has(candidate.id))
         if (!job) continue
         sources.set(job.id, file)
+        options.onRecoveredFile?.(job.id, file)
         if (handle) handles.set(job.id, handle)
         apply(job.id, { type: 'found' })
       }

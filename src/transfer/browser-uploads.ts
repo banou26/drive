@@ -14,7 +14,7 @@ type Message =
   | { watching: string }
   | { owner: string, view: UploadsView }
   | Offer
-  | { forTab: string, copies: Files }
+  | { forTab?: string, copies: Files }
   | { received: string, by: string }
   | { forget: Id[] }
   | { to: string, command: Command | 'recover' }
@@ -139,7 +139,16 @@ export const browserUploads = (options: UploadsOptions, background: boolean): Up
     }
   }
 
-  const local = createUploads({ ...options, handOff: background ? undefined : handOff })
+  const local = createUploads({
+    ...options,
+    handOff: background ? undefined : handOff,
+    onRecoveredFile: (id, file) => {
+      if (files.has(id)) return
+      files.set(id, file)
+      if (background) post({ copies: [[id, file]] })
+      else if (owner && canUpload()) offer([[id, file]])
+    },
+  })
   local.subscribe(publish)
   const receive = (message: Message) => {
     if (signal.aborted) return
@@ -148,6 +157,7 @@ export const browserUploads = (options: UploadsOptions, background: boolean): Up
       if (owner !== message.owner) {
         owner = message.owner
         watch(owner)
+        post({ watching: tabId })
         if (files.size && canUpload()) offer([...files])
       }
       const done = (view: UploadsView) => view.jobs.filter(job => job.phase === 'done').length
@@ -155,7 +165,7 @@ export const browserUploads = (options: UploadsOptions, background: boolean): Up
       remote = message.view
       publish()
     } else if ('copies' in message) {
-      if (message.forTab === tabId) for (const [id, file] of message.copies) files.set(id, file)
+      if (!message.forTab || message.forTab === tabId) for (const [id, file] of message.copies) files.set(id, file)
     } else if ('received' in message) {
       receipts.get(message.received)?.(message.by)
     } else if ('forget' in message) {
@@ -164,6 +174,7 @@ export const browserUploads = (options: UploadsOptions, background: boolean): Up
       for (const [id, file] of message.files) files.set(id, file)
     } else if (background) {
       if ('watching' in message) {
+        if (watching.has(message.watching)) return
         watch(message.watching)
         if (files.size) post({ forTab: message.watching, copies: [...files] })
         report()
