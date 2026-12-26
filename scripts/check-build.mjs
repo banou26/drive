@@ -26,9 +26,11 @@ const hash = `'sha256-${createHash('sha256').update(brokerFrameScript).digest('b
 
 check(html !== '', 'index.html is missing')
 // Strings only the site mocks and the e2e routes' eval channel carry; neither belongs in a build.
-for (const marker of ['rootFolder0', 'perm-0123', 'can\'t scan this file', 'od-drive-0123', 'odtok-']) check(!text.includes(marker), `the site mock (${marker}) is in the build`)
-check(text.includes('drive.usercontent.google.com'), 'the Google Drive provider is missing')
-check(text.includes('onedrive.live.com'), 'the OneDrive provider is missing')
+for (const marker of ['rootFolder0', 'perm-0123', 'can\'t scan this file', 'od-drive-0123', 'odtok-', 'boq_photosuiserver']) check(!text.includes(marker), `the site mock (${marker}) is in the build`)
+// With the scheme, as the privacy page names the same hosts without it.
+check(text.includes('https://drive.usercontent.google.com'), 'the Google Drive provider is missing')
+check(text.includes('https://onedrive.live.com'), 'the OneDrive provider is missing')
+check(text.includes('https://video-downloads.googleusercontent.com'), 'the Google Photos source is missing')
 if (fake) {
   check(text.includes('__driveFake'), 'the fake marker __driveFake is missing')
   check(text.includes('__driveApp'), 'the test hook __driveApp is missing')
@@ -54,7 +56,7 @@ const CONNECT = 'connect-src \'self\' https: http://127.0.0.1:* http://localhost
 check(directives.includes(CONNECT), `the policy does not have ${CONNECT}`)
 check(!directives.some(directive => directive !== CONNECT && directive.includes(' http:')), 'the policy allows an http: source elsewhere')
 const FRAMES = fake
-  ? 'frame-src \'self\' https://fkn.app https://drive.google.com https://accounts.google.com https://drive.usercontent.google.com https://onedrive.live.com https://login.live.com'
+  ? 'frame-src \'self\' https://fkn.app https://drive.google.com https://accounts.google.com https://drive.usercontent.google.com https://photos.google.com https://video-downloads.googleusercontent.com https://onedrive.live.com https://login.live.com'
   : 'frame-src \'self\' https://fkn.app'
 check(directives.filter(directive => directive.startsWith('frame-src ')).join() === FRAMES, `the policy does not have exactly ${FRAMES}`)
 check(worker.includes('/__dl/') && worker.includes('/__media/'), 'sw.js does not carry the worker protocol')

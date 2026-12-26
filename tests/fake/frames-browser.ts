@@ -168,6 +168,16 @@ export const createBrowserFrames = () => {
         setTimeout(look, pollMs)
       })
     },
+    // FKN clears a jar of its own. Here the browser holds the cookies, so the services this build knows are asked to.
+    signOut: async domains => {
+      if (domains.includes(location.hostname)) await fetch('/__site/control/sign-out', { method: 'POST' })
+      if (!domains.includes('accounts.google.com')) return
+      const iframe = Object.assign(document.createElement('iframe'), { hidden: true, src: 'https://accounts.google.com/Logout' })
+      const done = loaded(iframe)
+      document.body.append(iframe)
+      await done
+      iframe.remove()
+    },
   }
 
   return {

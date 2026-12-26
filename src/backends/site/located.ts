@@ -15,7 +15,8 @@ const isAbort = (error: unknown, signal?: AbortSignal) =>
 /**
  * Reads a file the agent only locates. The range is clamped to the file's size, and an empty one asks nothing. When the
  * first request fails before any byte arrived, the agent's `unlock` is asked once for a reference to read instead; a
- * second such failure rejects `unavailable`. A failed `unlock` rejects as it failed.
+ * second such failure rejects `unavailable`. A failed `unlock` rejects as it failed. A file read whole, to Infinity, has
+ * one address only, so its request rejects as it failed.
  */
 export const locatedRead = (located: Located, start: number, end: number, signal?: AbortSignal): ReadableStream<Uint8Array> => {
   let reader: ReadableStreamDefaultReader<Uint8Array> | null = null
@@ -49,7 +50,7 @@ export const locatedRead = (located: Located, start: number, end: number, signal
           delivered = true
           return controller.enqueue(next.value)
         } catch (error) {
-          if (delivered || isAbort(error, signal) || isPageLost(error)) throw error
+          if (delivered || to === Infinity || isAbort(error, signal) || isPageLost(error)) throw error
           if (unlocked) throw siteError('unavailable', 'The file could not be read.')
           unlocked = true
           reader = null

@@ -4,7 +4,8 @@ import type { SiteAgent, SiteProvider } from './agent'
  * The agent in an empty page at onedrive.live.com. Personal OneDrive runs on SharePoint/ODSP on the same origin, so
  * reads (`open`) fetch directly from `@content.downloadUrl` with no separate reader page. Cookie-only requests identify
  * the signed-in account and personal site base; writes, listings and session reads send the OAuth Bearer token cached
- * in `localStorage`, silently refreshing it through a hidden child frame on `onedrive.live.com` when missing or expired.
+ * in `localStorage`, silently refreshing it through a hidden child frame on `onedrive.live.com` when it is missing,
+ * expired or another account's.
  */
 export const onedriveAgent: SiteAgent = (port, options) => {
   type Item = {
@@ -39,6 +40,8 @@ export const onedriveAgent: SiteAgent = (port, options) => {
   const rawFetch = (url: string, init?: RequestInit) => fetch(url, init)
 
   let apiBase: Promise<string> | null = null
+  let owner = options.account
+  let used: string | null = null
   let refreshing: Promise<string> | null = null
   const finished = new Set<string>()
   const reads = new Map<number, { opening: Promise<{ reader: ReadableStreamDefaultReader<Uint8Array>, left: number } | null>, rest: Uint8Array | null }>()
@@ -136,6 +139,8 @@ export const onedriveAgent: SiteAgent = (port, options) => {
       throw unavailable('OneDrive answered something Drive does not read.')
     }
     if (typeof data.id !== 'string' || data.id.length === 0) throw unavailable('OneDrive answered something Drive does not read.')
+    owner ??= data.id
+    if (data.id !== owner) throw signedOut()
     const base = deriveBase(data.webUrl)
     apiBase = Promise.resolve(base)
     return { id: data.id, base }
@@ -221,10 +226,20 @@ export const onedriveAgent: SiteAgent = (port, options) => {
     }
   }
 
+  // The web app keeps a token per person and signing out leaves it there, so one not used here before may be another
+  // account's. The service is asked with it, at this drive's own address, where every other request goes.
+  const isMine = async (token: string) => {
+    const response = await sessionFetch(`${await baseOf()}/drive?$select=id`, { headers: { authorization: `Bearer ${token}` } })
+    if (response.status === 429 || response.status >= 500) throw await refusal(response, 'the account')
+    return response.ok && (await response.json() as Item).id === owner
+  }
+
   // SharePoint answers 401 with `code: "invalidRequest"` on disallowed path characters (such as `?`); only
   // `unauthenticated` / `InvalidAuthenticationToken` (or an unparsed 401) indicates a stale or missing token.
   const send = async (url: string, init: RequestInit = {}, again = true): Promise<Response> => {
-    const token = await tokenOf(false)
+    let token = await tokenOf(false)
+    if (used !== token && !await isMine(token)) token = await tokenOf(true, token)
+    used = token
     let response: Response
     try {
       response = await rawFetch(url, {

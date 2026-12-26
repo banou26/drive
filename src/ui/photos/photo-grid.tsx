@@ -41,7 +41,7 @@ const rowStyle = css`
   left: 0;
 `
 
-const emptyStyle = css`
+export const emptyStyle = css`
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -58,6 +58,8 @@ type Props = {
   items: readonly GridItem[]
   groups: readonly Group[]
   thumbs: ThumbSource
+  /** The note of the item at an index. Asked only for those drawn, so what it goes by may change often. */
+  noteOf?: (index: number) => string | undefined
   /** Without them the grid only opens items: no checks, no selection. */
   selection?: Selection
   dispatch?: (action: SelectionAction) => void
@@ -69,7 +71,7 @@ type Props = {
 }
 
 /** Justified rows of photos under day headers, drawn only near the viewport, as one focusable grid. */
-const PhotoGrid = ({ label, items, groups, thumbs, selection = emptySelection, dispatch, onOpen, onDelete, onDrop, scrubber, empty }: Props) => {
+const PhotoGrid = ({ label, items, groups, thumbs, noteOf, selection = emptySelection, dispatch, onOpen, onDelete, onDrop, scrubber, empty }: Props) => {
   const { ref, frame } = useViewport()
   const [cursor, setCursor] = useState<number | null>(null)
   const [dropping, setDropping] = useState(false)
@@ -155,6 +157,7 @@ const PhotoGrid = ({ label, items, groups, thumbs, selection = emptySelection, d
           <Tile
             key={item.id}
             item={item}
+            note={noteOf?.(index)}
             index={index}
             box={box}
             thumbs={thumbs}

@@ -21,7 +21,7 @@ export const fakeIndexedDB = (): IDBFactory => {
     createObjectStore: (name: string) => stores.set(name, new Map()),
     transaction: (name: string) => {
       const store = stores.get(name) ?? new Map()
-      const transaction = { oncomplete: null as null | (() => void), onerror: null, onabort: null, objectStore: () => objectStore }
+      const transaction = { oncomplete: null as null | (() => void), onerror: null, onabort: null, commit: () => {}, objectStore: () => objectStore }
       const objectStore = {
         put: (value: unknown, key: IDBValidKey) => {
           const copy = structuredClone(value)

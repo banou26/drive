@@ -73,7 +73,7 @@ const csp = (scriptHash: string | null, mock: boolean) =>
     'img-src \'self\' data:',
     'media-src \'self\' blob:',
     'connect-src \'self\' https: http://127.0.0.1:* http://localhost:*',
-    `frame-src 'self' https://fkn.app${mock ? ' https://drive.google.com https://accounts.google.com https://drive.usercontent.google.com https://onedrive.live.com https://login.live.com' : ''}`,
+    `frame-src 'self' https://fkn.app${mock ? ' https://drive.google.com https://accounts.google.com https://drive.usercontent.google.com https://photos.google.com https://video-downloads.googleusercontent.com https://onedrive.live.com https://login.live.com' : ''}`,
     'worker-src \'self\'',
     'manifest-src \'self\'',
     'object-src \'none\'',

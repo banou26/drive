@@ -2,12 +2,13 @@ import type { Place, Stored } from '../backends/port'
 import type { CrawledFile } from '../domain/crawl'
 import type { Draft } from '../domain/ops'
 import type { BackendEntry, Content, Id, LibraryView, Media, Replica } from '../domain/types'
-import type { UploadJob } from './job'
+import type { JobOrigin, UploadJob } from './job'
 
 import { tagOf } from '../backends/place'
 import { derivedKey, newKey } from '../crypto/dkc1'
+import { isBetween } from '../domain/check'
 import { crawlPathOf, onlyReadable } from '../domain/crawl'
-import { isPack } from '../domain/photos'
+import { isPack, photoInDrive } from '../domain/photos'
 import { changedId } from '../domain/share-manifest'
 import { childrenOf, isTrashed, pathOf } from '../domain/tree'
 import { FKN_BACKEND, isFile, PACK_MIME } from '../domain/types'
@@ -16,7 +17,19 @@ import { hasCopy, isHere, isLeaving, lastingMarks, leave } from './policy'
 /** A file the person picked or dropped. `path` names the folders under the target that hold it, outermost first. */
 export type Picked = { file: File, handle?: FileSystemFileHandle, path: string[] }
 
-export type Planned = { job: UploadJob, file: File, handle?: FileSystemFileHandle }
+/** A file of another service to import. `name` is one Drive accepts as it is, `zone` as in `Media`, `path` as in `Picked`. */
+export type Remote = {
+  origin: JobOrigin
+  name: string
+  size: number
+  modifiedAt: number
+  zone?: number
+  starred?: true
+  album?: Id
+  path: string[]
+}
+
+export type Planned = { job: UploadJob, file?: File, handle?: FileSystemFileHandle }
 
 const IGNORED = new Set(['.ds_store', 'thumbs.db', 'desktop.ini'])
 
@@ -25,6 +38,9 @@ const MAX_MIME = 255
 /** The type a file is stored as. Another app can hand over anything, also what marks Drive's own packs of small pictures. */
 export const mimeOf = ({ type }: { type?: unknown }): string =>
   (typeof type === 'string' && type !== '' && type.length <= MAX_MIME && type !== PACK_MIME ? type : 'application/octet-stream')
+
+// The library refuses a whole commit over a zone outside these, see `isMedia`.
+const isZone = (zone: unknown) => Number.isInteger(zone) && isBetween(-840, 840)(zone)
 
 export const newFolder = (id: Id, name: string, parent: Id | null, born: number): Draft[] => [
   { e: 'folder', id, g: 'born', v: born },
@@ -59,33 +75,34 @@ export const foldersUnder = (view: LibraryView, parentId: Id | null, context: { 
 /** The folders `picked` needs under `parentId` (an existing live folder of the same name is reused) and one job per file. */
 export const planAdd = (
   view: LibraryView,
-  picked: readonly Picked[],
+  picked: readonly (Picked | Remote)[],
   parentId: Id | null,
   context: { owner: string, now: number, newId: () => Id },
 ): { drafts: Draft[], planned: Planned[] } => {
   const folders = foldersUnder(view, parentId, context)
   const planned = picked
-    .filter(pick => !IGNORED.has(pick.file.name.toLowerCase()))
+    .filter(pick => 'origin' in pick || !IGNORED.has(pick.file.name.toLowerCase()))
     .map((pick): Planned => {
-      const { file } = pick
-      const job: UploadJob = {
+      const fresh = {
         id: context.newId(),
         owner: context.owner,
         nodeId: context.newId(),
         contentId: context.newId(),
         parentId: folders.at(pick.path),
-        name: file.name,
-        size: file.size,
-        mime: mimeOf(file),
-        modifiedAt: file.lastModified,
         addedAt: context.now,
-        phase: 'queued',
+        phase: 'queued' as const,
         loaded: 0,
         attempts: 0,
         error: null,
         stored: null,
       }
-      return pick.handle ? { job, file, handle: pick.handle } : { job, file }
+      if ('origin' in pick) {
+        const { origin, name, size, modifiedAt, zone, starred, album } = pick
+        return { job: { ...fresh, origin, name, size, mime: '', modifiedAt, zone: isZone(zone) ? zone : undefined, starred, album } }
+      }
+      const { file, handle } = pick
+      const job = { ...fresh, name: file.name, size: file.size, mime: mimeOf(file), modifiedAt: file.lastModified }
+      return handle ? { job, file, handle } : { job, file }
     })
   return { drafts: folders.drafts, planned }
 }
@@ -115,8 +132,17 @@ export const newFile = ({ id, contentId, name, parentId, modifiedAt, addedAt }: 
   { e: 'file', id, g: 'body', v: { contentId, modifiedAt } },
 ]
 
-const fileDrafts = (job: UploadJob, view: LibraryView, contentId: Id): Draft[] =>
-  newFile({ ...job, id: job.nodeId, contentId, parentId: folderOf(view, job) })
+/** The draft that puts a file in the job's album, none when it has no album, that is gone or the file is in it already. */
+export const joining = (job: UploadJob, view: LibraryView, fileId: Id): Draft[] => {
+  const album = job.album === undefined ? undefined : view.albums.get(job.album)
+  return album && !album.items.has(fileId) ? [{ e: 'album', id: album.id, g: 'item', k: fileId, v: job.addedAt }] : []
+}
+
+const fileDrafts = (job: UploadJob, view: LibraryView, contentId: Id): Draft[] => [
+  ...newFile({ ...job, id: job.nodeId, contentId, parentId: folderOf(view, job) }),
+  ...(job.starred ? [{ e: 'file', id: job.nodeId, g: 'star', v: true } as Draft] : []),
+  ...joining(job, view, job.nodeId),
+]
 
 /** What the upload learned about its file. Either may be missing. */
 export type Facts = { sha256: string | null, media: Media | null }
@@ -139,10 +165,10 @@ export const mayRepeat = (view: LibraryView, size: number): boolean =>
 
 /**
  * The stored content with the same bytes, if any, and never one that is leaving: its copies may be gone, though a file
- * uses it, even that of this job. `duplicate` when an untrashed file of the same name in the job's folder already
- * references it, so the upload adds nothing.
+ * uses it, even that of this job. `fileId` is an untrashed file of the same name in the job's folder that already
+ * references it, so the upload adds none, or for an import the one `photoInDrive` answers.
  */
-export const repeatOf = (view: LibraryView, job: Pick<UploadJob, 'name' | 'size' | 'parentId'>, sha256: string): { contentId: Id, duplicate: boolean } | null => {
+export const repeatOf = (view: LibraryView, job: Pick<UploadJob, 'name' | 'size' | 'parentId' | 'origin'>, sha256: string): { contentId: Id, fileId: Id | null } | null => {
   // A copy in a folder on one device cannot be read from another, so it alone does not stand in for an upload.
   const reachable = (replica: Replica) => replica.backendId === FKN_BACKEND || view.backends.get(replica.backendId)?.kind !== 'local'
   const same = [...view.contents.values()]
@@ -150,9 +176,10 @@ export const repeatOf = (view: LibraryView, job: Pick<UploadJob, 'name' | 'size'
     .map(content => content.id)
     .sort()
   if (same.length === 0) return null
-  const existing = childrenOf(view, folderOf(view, job))
+  const photo = job.origin ? photoInDrive(view, job.name, job.size) : null
+  const existing = photo !== null && !isTrashed(view, photo) ? view.nodes.get(photo) : childrenOf(view, folderOf(view, job))
     .find(node => isFile(node) && node.name === job.name && same.includes(node.contentId) && node.trashedAt === null)
-  return existing && isFile(existing) ? { contentId: existing.contentId, duplicate: true } : { contentId: same[0] as Id, duplicate: false }
+  return existing && isFile(existing) ? { contentId: existing.contentId, fileId: existing.id } : { contentId: same[0] as Id, fileId: null }
 }
 
 /** A new content whose only copy is on storage a person added: a file as they can read it, unless `copy` says otherwise. */

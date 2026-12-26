@@ -19,6 +19,7 @@ type Row = [event: JobEvent, from: Phase, extra: Partial<UploadJob>, expected: P
 const ROWS: Row[] = [
   [{ type: 'start' }, 'queued', {}, { phase: 'uploading', loaded: 0 }],
   [{ type: 'progress', loaded: 7 }, 'uploading', {}, { loaded: 7 }],
+  [{ type: 'fetched', size: 24, mime: 'image/jpeg' }, 'uploading', {}, { phase: 'uploading', size: 24, mime: 'image/jpeg', loaded: 12 }],
   [{ type: 'stored', stored: STORED }, 'uploading', {}, { phase: 'stored', stored: STORED }],
   [{ type: 'committed' }, 'stored', { stored: STORED }, { phase: 'done' }],
   [{ type: 'failed', code: 'unavailable' }, 'uploading', { attempts: 0 }, { phase: 'queued', attempts: 1 }],
@@ -48,7 +49,8 @@ describe('transition', () => {
   })
 
   const EVENTS: JobEvent[] = [
-    { type: 'start' }, { type: 'progress', loaded: 7 }, { type: 'stored', stored: STORED }, { type: 'committed' },
+    { type: 'start' }, { type: 'progress', loaded: 7 }, { type: 'fetched', size: 24, mime: 'image/jpeg' },
+    { type: 'stored', stored: STORED }, { type: 'committed' },
     { type: 'failed', code: 'unavailable' }, { type: 'held' }, { type: 'cancel' }, { type: 'retry' }, { type: 'lost' },
     { type: 'found' }, { type: 'adopt', owner: 'tab-b' },
   ]
@@ -63,6 +65,13 @@ describe('transition', () => {
   test('failed never applies to a stored job', () => {
     const before = job('stored', { stored: STORED })
     expect(transition(before, { type: 'failed', code: 'unavailable' })).toBe(before)
+  })
+
+  test('an import never needs a file from this device', () => {
+    for (const from of ['queued', 'uploading'] as const) {
+      const before = job(from, { origin: { source: 'google-photos', key: 'k' } })
+      expect(transition(before, { type: 'lost' })).toBe(before)
+    }
   })
 
   test('done and cancelled are never adopted', () => {

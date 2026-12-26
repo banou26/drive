@@ -19,6 +19,7 @@ import { open } from '../fake/directory'
 import { createDisk } from '../fake/disk'
 import { createFakePlatform } from '../fake/platform'
 import { createFakeServer } from '../fake/server'
+import { webLocks } from '../library/helpers'
 import { fakeMedia } from '../media/fake'
 import { turns } from '../transfer/random'
 import { storageWorld } from '../transfer/storage-rig'
@@ -83,7 +84,7 @@ const memoryStore = (): FolderStore & { rows: (id: Id) => string[] } => {
 
 const memoryLocks = () => {
   const held = new Set<string>()
-  const locks: Locks = { tryRun: async (name, run) => {
+  const locks: Locks = { ...webLocks(), tryRun: async (name, run) => {
     if (held.has(name)) return null
     held.add(name)
     return run().finally(() => held.delete(name))

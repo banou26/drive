@@ -21,6 +21,7 @@ test('everything Drive keeps in localStorage is named on the page', () => {
     .flatMap(text => [...text.matchAll(/(?<!pageChannel\()['`](drive:[\w:-]+)/g)].map(match => match[1]))
   expect(new Set(keys)).toEqual(new Set(['drive:theme', 'drive:files-view', 'drive:ambient-mode', 'drive:seed', 'drive:site:']))
   expect(page).toContain('Your choice of theme, of list or grid, and of ambient mode for videos is kept in this browser, and so is a random value')
+  expect(page).toContain('Drive keeps on it only a one-way hash of the account')
 })
 
 test('the times on the page are those of the code', () => {

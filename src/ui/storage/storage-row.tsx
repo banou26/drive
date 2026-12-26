@@ -170,6 +170,9 @@ const StorageRow = ({ entry, status, onEdit, onStatus }: Props) => {
           {entry ? <MenuItem onSelect={() => onEdit(entry)}>Edit</MenuItem> : null}
           {entry ? <MenuItem onSelect={() => test(entry)}>Test</MenuItem> : null}
           {entry ? <MenuItem onSelect={scan}>Scan files</MenuItem> : null}
+          {entry?.kind === 'site' && entry.jar === 'persistent' && status !== 'no-service' && status !== 'needs-sign-in' ? (
+            <MenuItem onSelect={() => run(storage.signOut(id).then(onStatus))}>Sign out</MenuItem>
+          ) : null}
           {reconcile.backends.has(id) ? null : <MenuItem onSelect={() => setConfirm('evacuate')}>Remove copies</MenuItem>}
           {entry ? <MenuItem onSelect={() => setConfirm('remove')}>Remove</MenuItem> : null}
         </Menu>

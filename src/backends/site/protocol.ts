@@ -1,7 +1,10 @@
 import type { RawEntry, RawError } from '../raw'
 
-/** Every rejection the agent answers: a `RawError` code, or `signed-out` when the service has no session. */
-export type SiteCode = RawError['code'] | 'signed-out'
+/**
+ * Every rejection of a page: a `RawError` code, `signed-out` when the service has no session, or `busy` when it serves
+ * nobody just now or could not be reached, which says nothing about the item asked for.
+ */
+export type SiteCode = RawError['code'] | 'signed-out' | 'busy'
 
 export type SiteError = Error & { code: SiteCode }
 
@@ -16,7 +19,33 @@ export const pageLost = (message: string) => Object.assign(siteError('unavailabl
 export const isPageLost = (error: unknown) => (error as { lost?: unknown } | null)?.lost === true
 
 /**
- * What each operation takes and answers. `open` answers no value: it starts a ranged read that each `pull` advances.
+ * A picture or a video of a photo service's library, as its listing tells it. Times are in ms and `zone` in minutes
+ * east of UTC. `picture` is the address `picture` takes a size for. A video has `durationMs`, 0 when the service does
+ * not say, and `live` marks a picture that carries a short video.
+ */
+export type PhotoItem = {
+  key: string
+  takenAt: number
+  zone: number
+  width: number
+  height: number
+  picture: string
+  durationMs?: number
+  live?: true
+  favorite?: true
+}
+
+/** One page of a listing. `next` asks for the one after it and is `null` on the last; a page before it may be empty. */
+export type PhotoPage = { items: PhotoItem[], next: string | null }
+
+export type PhotoAlbum = { key: string, title: string, count: number, picture: string | null }
+
+export type PhotoDetails = { key: string, name: string, size: number }
+
+/**
+ * What each operation takes and answers. `whoami` answers an id of the account that stays the same for good, the same
+ * word for every account where it is not to be known, or '' when the service did not say, and then nothing is checked.
+ * `open` answers no value: it starts a ranged read that each `pull` advances.
  * `removeFile` removes the newest file of `size` bytes at `path`, for good or into the service's own trash, and does
  * nothing when there is none. `move` and `moveFolder` keep the promises of `RawStore`, also when they are asked twice.
  * `begin` answers the service's upload handle, which `write`, `commit`, `abort` and `offset` name. With `createOnly` the
@@ -25,9 +54,12 @@ export const isPageLost = (error: unknown) => (error as { lost?: unknown } | nul
  * answers at once, to tell a page that still runs the agent from one that was replaced.
  * An upload handle is all an agent has to go on after its page was replaced, so it carries whatever `offset`, `write`
  * and `commit` need: a fresh agent knows nothing of the one before it.
- * `locate` and `unlock` exist only on an agent whose provider has a `reader`: `locate` answers a reference to a file
- * (it must carry `size`) or `null`, and `unlock` answers a reference to read instead when the first was refused.
+ * `locate` and `unlock` exist only on an agent whose provider has a `reader`: `locate` answers a reference to a file or
+ * `null`, and `unlock` a reference to read instead when the first was refused. A reference must carry `size`, which is
+ * Infinity for a file only ever read whole; an agent that has no others needs no `unlock`.
  * The reader agent knows one operation beside `ping`: `open` with an address in place of a path.
+ * `timeline` to `picture` exist only on the agent of a photo service, whose paths are the keys of its items; it stores
+ * nothing, so it has none of the operations that write.
  */
 export type SiteOps = {
   whoami: { args: [], value: string }
@@ -47,6 +79,11 @@ export type SiteOps = {
   ping: { args: [], value: null }
   locate: { args: [path: string], value: { size: number } | null }
   unlock: { args: [reference: unknown], value: { size: number } }
+  timeline: { args: [cursor: string | null], value: PhotoPage }
+  albums: { args: [cursor: string | null], value: { albums: PhotoAlbum[], next: string | null } }
+  album: { args: [key: string, cursor: string | null], value: PhotoPage }
+  details: { args: [keys: string[]], value: PhotoDetails[] }
+  picture: { args: [picture: string, width: number, height: number], value: Uint8Array }
 }
 
 export type SiteOp = keyof SiteOps

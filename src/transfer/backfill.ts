@@ -52,13 +52,14 @@ const wanted = (view: LibraryView, content: Content, videos: boolean) =>
  * One content at a time, under a lock so one context of the library does it: a live photo with no pictures gets them,
  * and an image stored with no media (at most 64 MiB), or a file named `.heic` or `.heif`, gets its media first. A live
  * video of at most 200 MiB with no pictures gets them from ranged reads when `videos` is given. A content that fails is
- * not tried again in this session, nor one already handed to the pack writer.
+ * not tried again in this session, nor one already handed to the pack writer, and one that `skip` names not at all.
  */
 export const createBackfill = (options: {
   parts: Parts
   media: MediaTools
   packs: PackWriter
   videos?: VideoThumbs
+  skip?: (contentId: Id) => boolean
   locks?: Locks
   health?: Health
   deviceZone?: () => number
@@ -94,7 +95,7 @@ export const createBackfill = (options: {
     for (;;) {
       if (closed || library.status() !== 'ready') return
       const view = library.view()
-      const next = liveContents(view).find(content => !tried.has(content.id) && wanted(view, content, !!options.videos))
+      const next = liveContents(view).find(content => !tried.has(content.id) && !options.skip?.(content.id) && wanted(view, content, !!options.videos))
       if (!next) return
       tried.add(next.id)
       await fill(next).catch(() => {})

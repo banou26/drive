@@ -39,6 +39,31 @@ export const inPhotosFolder = (view: LibraryView, id: Id): boolean => {
   return chain.length >= 2 && top !== undefined && top.parentId === null && !isFile(top) && top.name.toLowerCase() === 'photos'
 }
 
+// An untrashed file stands for a photo before one in the trash, then the smaller id does, so every device picks the same.
+const standsBefore = (view: LibraryView, a: Id, b: Id) => {
+  const trashed = isTrashed(view, a)
+  return trashed === isTrashed(view, b) ? a < b : !trashed
+}
+
+const photoFiles = memo((view): Map<string, Id> => {
+  const files = new Map<string, Id>()
+  for (const node of view.nodes.values()) {
+    const content = isFile(node) ? view.contents.get(node.contentId) : undefined
+    if (!content || !inPhotosFolder(view, node.id)) continue
+    const key = `${content.size}/${node.name}`
+    const other = files.get(key)
+    if (other === undefined || standsBefore(view, node.id, other)) files.set(key, node.id)
+  }
+  return files
+})
+
+/**
+ * The file of this name and size inside a root `Photos` folder, at any depth, in the trash or not. It decides alone what
+ * counts as imported, so what is marked and what is skipped always agree. An untrashed match wins over one in the trash.
+ */
+export const photoInDrive = (view: LibraryView, name: string, size: number): Id | null =>
+  photoFiles(view).get(`${size}/${name}`) ?? null
+
 /**
  * Every untrashed file inside a root `Photos` folder whose content has media, newest first, ties by node id.
  * The same bytes kept as two files inside `Photos` are one photo: only the file with the smallest id stands for them.

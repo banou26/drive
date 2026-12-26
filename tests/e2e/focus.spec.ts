@@ -30,7 +30,7 @@ test('a menu moves with the arrows, closes on Escape or a click outside, and ret
   const opener = page.getByRole('button', { name: 'New', exact: true })
   await opener.click()
   const menu = page.getByRole('menu', { name: 'New' })
-  for (const name of ['New folder', 'File upload', 'Folder upload']) {
+  for (const name of ['New folder', 'File upload', 'Folder upload', 'Import from Google Photos']) {
     await expect(menu.getByRole('menuitem', { name, exact: true })).toBeFocused()
     await page.keyboard.press('ArrowDown')
   }

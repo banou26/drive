@@ -9,7 +9,7 @@ import { field, go, storageMenu, storageRow } from '../e2e-storage/rig'
 import { createGoogleService, DRIVE, USERCONTENT } from '../fake/google-service'
 import { createOnedriveService, ONEDRIVE_ORIGIN } from '../fake/onedrive-service'
 import { diskFile, expect, fake, newFolder, row, rowMenu, shell, test, upload, uploadRow, within } from './fixture'
-import { addGoogle, makeDefault, signInGoogle } from './google-helpers'
+import { addGoogle, GOOGLE, makeDefault, signInGoogle } from './google-helpers'
 import { routeGoogle } from './google-routes'
 import { addOnedrive, signInOnedrive } from './onedrive-helpers'
 import { routeOnedrive } from './onedrive-routes'
@@ -94,6 +94,25 @@ test('files go to Google Drive and come back whole, also through its confirmatio
   await goThrough(page, { label: 'Google Drive', origin: DRIVE, service: google, add: addGoogle, signIn: signInGoogle, before: google.gate })
   expect(google.state.log.filter(line => line === 'POST drive.usercontent.google.com/uc')).toHaveLength(1)
   expect(framesAt(page, USERCONTENT).length).toBeGreaterThan(0)
+})
+
+test('a storage first signed in to the wrong account takes the right one after Sign out', async ({ browserName, context, page }) => {
+  test.skip(browserName !== 'chromium', 'only Chromium gives a frame the cookies of its service, as FKN does')
+  const google = createGoogleService()
+  await routeGoogle(context, google)
+  const right = google.state.account
+  google.state.account = 'somebody-else'
+  await shell(page)
+  await addGoogle(page)
+  await signInGoogle(page)
+  await makeDefault(page)
+  await storageMenu(page, GOOGLE, 'Sign out')
+  await expect(storageRow(page, GOOGLE)).toContainText('Not signed in on this device')
+  google.state.account = right
+  await signInGoogle(page)
+  await go(page, 'Files')
+  await uploaded(page, 'mine.txt', Buffer.from('mine'))
+  expect(google.files()).toHaveLength(1)
 })
 
 test('files go to OneDrive and come back whole, also once its token has expired and after a sign-out', async ({ browserName, context, page }) => {

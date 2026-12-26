@@ -27,16 +27,21 @@ export const useLibraryThumbs = (): ThumbSource => {
   }, [session])
 }
 
-/** A url for one small picture, served by the media route while the caller is mounted. */
+/**
+ * A url for one small picture, served by the media route while the caller is mounted. Another `source` is asked for a
+ * picture that is not here yet, and leaves one that is.
+ */
 export const useThumb = (key: string | undefined, source: ThumbSource): string | null => {
   const [url, setUrl] = useState<string | null>(null)
+  const [asked, setAsked] = useState(() => source)
+  if (url === null && asked !== source) setAsked(() => source)
 
   useEffect(() => {
     if (key === undefined) return
     const abort = new AbortController()
     let media: Media | null = null
     void (async () => {
-      const bytes = await source(key, abort.signal)
+      const bytes = await asked(key, abort.signal)
       const mime = sniffInline(bytes.subarray(0, 64))
       if (!mime?.startsWith('image/') || abort.signal.aborted) return
       media = await openMedia(sourceOf(bytes), mime)
@@ -48,7 +53,7 @@ export const useThumb = (key: string | undefined, source: ThumbSource): string |
       media?.close()
       setUrl(null)
     }
-  }, [source, key])
+  }, [asked, key])
 
   return url
 }

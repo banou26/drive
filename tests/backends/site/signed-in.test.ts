@@ -4,9 +4,10 @@
 import { expect, test } from 'vite-plus/test'
 
 import { GOOGLE_DRIVE } from '../../../src/backends/site/google'
+import { GOOGLE_PHOTOS } from '../../../src/backends/site/google-photos'
 import { PROVIDERS } from '../../../src/backends/site/providers'
 
-test.for([...PROVIDERS.values()].map(({ name, signedIn }) => [name, signedIn] as const))('%s is asked only whether an element is there', ([, signedIn]) => {
+test.for([...PROVIDERS.values(), GOOGLE_PHOTOS].map(({ name, signedIn }) => [name, signedIn] as const))('%s is asked only whether an element is there', ([, signedIn]) => {
   expect(signedIn).not.toMatch(/[*^$~|]=|text/)
 })
 

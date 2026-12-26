@@ -136,6 +136,17 @@ describe('signing in and token refresh', () => {
     expect(rig.session.status()).toBe('signed-out')
   })
 
+  test('a busy answer to whose a token is says nothing of the token, which is kept and asked again', async () => {
+    const rig = await onedriveRig()
+    rig.onedrive.state.after = (request, response) => {
+      if (request.headers.authorization && new URL(request.url).pathname.endsWith('/drive')) refuse(503, 'serviceNotAvailable')(request, response)
+    }
+    await expect(rig.store.size('a.txt')).rejects.toMatchObject({ code: 'unavailable', message: 'OneDrive is busy (503).' })
+    rig.onedrive.state.after = null
+    expect(await rig.store.size('a.txt')).toBe(null)
+    expect(rig.fake.counts.childIframes).toEqual([])
+  })
+
   test('only one blank frame is attached at onedrive.live.com and no reader frame is attached for reads', async () => {
     const rig = await onedriveRig()
     await rig.store.put('a.txt', new Blob(['abc']))

@@ -1,7 +1,7 @@
 // The bridge carries every byte of a site storage over one port into the service's page, and that page can be replaced,
 // stall or die at any moment: each operation must still deliver exact bytes, in order, a bounded amount at a time,
 // send no byte the service already took, and give up rather than wait or loop when the page is gone for good.
-import type { SiteProvider } from '../../../src/backends/site/agent'
+import type { SiteAgent, SiteProvider } from '../../../src/backends/site/agent'
 import type { AttachedPage } from '../../../src/platform/port'
 import type { BridgeRig } from './rig'
 
@@ -250,6 +250,56 @@ describe('deadlines', () => {
     const { error } = await settle(rig.bridge.call('size', ['none.txt']), rig.timers, DEADLINE)
     expect(error).toMatchObject({ code: 'unavailable', lost: true })
     expect(rig.service.state.stalled).toBe(2)
+  })
+
+  test('a ranged read that stops counts as a lost page too, and goes on from where it stopped on a new install', async () => {
+    const rig = await setup()
+    await rig.bridge.upload('stops.bin', new Blob([patterned(MIB)]))
+    const evaluates = rig.fake.counts.evaluates
+    let stalls = 0
+    rig.service.state.stall = request => new URL(request.url).pathname.startsWith('/api/files/') && stalls++ === 0
+    const { value } = await settle(readAll(rig.bridge.read('stops.bin', 0, MIB)), rig.timers, DEADLINE, 1)
+    expect([value?.byteLength, firstDifference(value!)]).toEqual([MIB, -1])
+    expect(rig.fake.counts.evaluates).toBe(evaluates + 1)
+  })
+
+  /** Its one chunk comes only once the page is pinged, just before it answers the ping. */
+  const lateAgent: SiteAgent = port => {
+    let waiting = 0
+    let pulls = 0
+    port.onmessage = event => {
+      const { id, type, op } = event.data
+      if (op === 'whoami') port.postMessage({ id, ok: true, value: 'me' })
+      if (type === 'pull' && pulls++ === 0) waiting = id
+      else if (type === 'pull') port.postMessage({ id, type: 'end' })
+      if (op !== 'ping') return
+      port.postMessage({ id: waiting, type: 'chunk', data: new Uint8Array([7]) })
+      port.postMessage({ id, ok: true, value: null })
+    }
+  }
+
+  const silentAgent: SiteAgent = port => {
+    port.onmessage = event => {
+      if (event.data.op === 'whoami') port.postMessage({ id: event.data.id, ok: true, value: 'me' })
+    }
+  }
+
+  test('a whole read whose chunk comes while its page is asked whether it is there goes on', async () => {
+    const rig = await bridgeRig({ provider: { ...MEMORY_PROVIDER, agent: lateAgent } })
+    const { value } = await settle(readAll(rig.bridge.read('late.bin', 0, Infinity)), rig.timers, DEADLINE, 1)
+    expect(value).toEqual(new Uint8Array([7]))
+  })
+
+  test('a whole read on a page that answers nothing counts as a lost page', async () => {
+    const rig = await bridgeRig({ provider: { ...MEMORY_PROVIDER, agent: silentAgent } })
+    const evaluates = rig.fake.counts.evaluates
+    const reading = settle(readAll(rig.bridge.read('gone.bin', 0, Infinity)), rig.timers, DEADLINE, 2)
+    for (let round = 0; round < 2; round++) {
+      expect(await until(() => rig.timers.live().some(timer => timer.ms === PING), 20_000)).toBe(true)
+      rig.timers.fire(PING)
+    }
+    expect((await reading).error).toMatchObject({ code: 'unavailable', lost: true })
+    expect(rig.fake.counts.evaluates).toBe(evaluates + 1)
   })
 })
 

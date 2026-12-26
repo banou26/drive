@@ -13,5 +13,12 @@ export type App = Following<Session>
 
 export const createApp = (platform: Platform, env: AppEnv): App => {
   env.presence.hold(env.tabId)
-  return followAccount(platform, account => createSession({ ...env, platform, account }))
+  const app = followAccount(platform, account => createSession({ ...env, platform, account }))
+  return {
+    ...app,
+    sync: async () => {
+      await app.sync()
+      await app.state().session?.takeOver()
+    },
+  }
 }

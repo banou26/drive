@@ -3,7 +3,7 @@ import type { Album, Content, LibraryView, Media, Node } from '../../src/domain/
 
 import { describe, expect, test } from 'vite-plus/test'
 
-import { albumCover, albumItems, dayKey, groupByDay, isPack, packsInUse, searchPhotos, timeline } from '../../src/domain/photos'
+import { albumCover, albumItems, dayKey, groupByDay, isPack, packsInUse, photoInDrive, searchPhotos, timeline } from '../../src/domain/photos'
 import { PACK_MIME } from '../../src/domain/types'
 import { emptyView } from '../../src/domain/view'
 import { file, folder } from '../ui/view'
@@ -118,6 +118,67 @@ describe('timeline', () => {
       ],
     )
     expect(ids(timeline(scoped))).toEqual(['in-photos', 'in-sub', 'in-lower', 'in-upper', 'dup-b-inside'])
+  })
+})
+
+describe('photoInDrive', () => {
+  const library = viewOf(
+    [
+      folder('photos', 'photos'),
+      folder('trip', 'Trip', 'photos'),
+      folder('box', 'Box', 'photos', { trashedAt: 5 }),
+      folder('docs', 'Docs'),
+      folder('inner', 'Photos', 'docs'),
+      file('top', 'top.jpg', 'photos'),
+      file('deep', 'deep.jpg', 'trip'),
+      file('binned', 'binned.jpg', 'photos', { trashedAt: 5 }),
+      file('boxed', 'boxed.jpg', 'box'),
+      file('root', 'root.jpg'),
+      file('elsewhere', 'elsewhere.jpg', 'docs'),
+      file('nested', 'nested.jpg', 'inner'),
+      file('empty', 'empty.jpg', 'photos'),
+      file('a-binned', 'twice.jpg', 'photos', { trashedAt: 5 }),
+      file('b-live', 'twice.jpg', 'trip'),
+      file('c-live', 'again.jpg', 'trip'),
+      file('d-binned', 'again.jpg', 'photos', { trashedAt: 5 }),
+      file('f-same', 'same.jpg', 'photos'),
+      file('e-same', 'same.jpg', 'trip'),
+    ],
+    ['top', 'deep', 'binned', 'boxed', 'root', 'elsewhere', 'nested', 'a-binned', 'b-live', 'c-live', 'd-binned', 'e-same', 'f-same']
+      .map(id => content(`c-${id}`, { size: 7 })),
+  )
+
+  test.for([
+    ['straight in Photos, whatever the case of its name', 'top.jpg', 7, 'top'],
+    ['at any depth under it', 'deep.jpg', 7, 'deep'],
+    ['in the trash', 'binned.jpg', 7, 'binned'],
+    ['in a folder in the trash', 'boxed.jpg', 7, 'boxed'],
+    ['of another size', 'top.jpg', 8, null],
+    ['of another name', 'Top.jpg', 7, null],
+    ['at the root', 'root.jpg', 7, null],
+    ['in another folder', 'elsewhere.jpg', 7, null],
+    ['in a Photos folder that is not at the root', 'nested.jpg', 7, null],
+    ['whose content is not there', 'empty.jpg', 1, null],
+    ['untrashed, over an older one in the trash', 'twice.jpg', 7, 'b-live'],
+    ['untrashed, over a newer one in the trash', 'again.jpg', 7, 'c-live'],
+    ['twice, the smaller id', 'same.jpg', 7, 'e-same'],
+  ] as const)('a file %s', ([, name, size, expected]) => {
+    expect(photoInDrive(library, name, size)).toBe(expected)
+  })
+
+  test('the files are gone through once per view', () => {
+    let walks = 0
+    const nodes = new Map(library.nodes)
+    const values = nodes.values.bind(nodes)
+    nodes.values = () => {
+      walks++
+      return values()
+    }
+    const view = { ...library, nodes }
+    expect([photoInDrive(view, 'top.jpg', 7), photoInDrive(view, 'deep.jpg', 7), photoInDrive(view, 'none.jpg', 7)]).toEqual(['top', 'deep', null])
+    expect(walks).toBe(1)
+    expect(photoInDrive({ ...view }, 'top.jpg', 7)).toBe('top')
+    expect(walks).toBe(2)
   })
 })
 

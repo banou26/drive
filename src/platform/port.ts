@@ -180,6 +180,12 @@ export type Platform = {
      * once as it opens, so once they agreed `allow` asks nothing on the pages attached with the same `domains`.
      */
     signIn: (request: SignInRequest) => Promise<SignInOutcome>
+    /**
+     * Removes every cookie FKN's jar holds for the sites `domains` are on, whichever of their hosts set it (any host of
+     * google.com stands for all of them), so the person is signed out there in every FKN app: the jar is one for all.
+     * Their own browser session is never touched. Rejects when the jar did not take it.
+     */
+    signOut: (domains: string[]) => Promise<void>
   }
   /**
    * `shell.setIdle`: whether FKN Desktop may restart into an update while its window is hidden. After `true` it opens this

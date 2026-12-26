@@ -23,18 +23,24 @@ export const browserChannel = (libraryId: string): Channel => {
 
 const SYNC_MS = 30_000
 
-/** Runs `sync` once the page is seen again or back online, and now and then while it is seen: nothing tells it what other devices store. */
-export const keepSynced = (sync: () => Promise<unknown>) => {
+/**
+ * Runs `sync` once the page is seen again or back online, and now and then while it is seen or `isBusy`: nothing tells it
+ * what other devices store.
+ */
+export const keepSynced = (sync: () => Promise<unknown>, isBusy = () => false) => {
+  const isSeen = () => document.visibilityState === 'visible'
   const run = () => void sync().catch(() => {})
-  const runSeen = () => {
-    if (document.visibilityState === 'visible') run()
-  }
-  document.addEventListener('visibilitychange', runSeen)
+  document.addEventListener('visibilitychange', () => {
+    if (isSeen()) run()
+  })
   window.addEventListener('online', run)
-  setInterval(runSeen, SYNC_MS)
+  setInterval(() => {
+    if (isSeen() || isBusy()) run()
+  }, SYNC_MS)
 }
 
 export const browserLocks: Locks = {
   tryRun: (name, run) =>
     navigator.locks.request(name, { ifAvailable: true }, lock => (lock ? run() : null)),
+  run: (name, run) => navigator.locks.request(name, run),
 }

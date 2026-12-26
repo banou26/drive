@@ -19,8 +19,11 @@ export type { LibraryStatus } from './state'
 /** Same-origin delivery of stored ops between contexts of one library. What arrives is checked like a decoded segment. */
 export type Channel = { post: (ops: readonly Op[]) => void, listen: (receive: (message: unknown) => void) => () => void }
 
-/** `tryRun` answers `null` without running when another context holds the lock. */
-export type Locks = { tryRun: <T>(name: string, run: () => Promise<T>) => Promise<T | null> }
+/** `tryRun` answers `null` without running when another context holds the lock, and `run` waits for its turn. */
+export type Locks = {
+  tryRun: <T>(name: string, run: () => Promise<T>) => Promise<T | null>
+  run: <T>(name: string, run: () => Promise<T>) => Promise<T>
+}
 
 export type Library = {
   subscribe: (listener: () => void) => () => void

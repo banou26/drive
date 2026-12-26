@@ -30,7 +30,8 @@ export const googleAgent: SiteAgent = (port, options) => {
   const unavailable = (message: string) => failure('unavailable', message)
 
   let key: Promise<string> | null = null
-  let root: Promise<string> | null = null
+  let account: { session: string | undefined, asked: Promise<{ id: string, root: string }> } | null = null
+  let owner = options.account
   const folders = new Map<string, Promise<string[]>>()
   const finished = new Map<string, string>()
 
@@ -39,12 +40,16 @@ export const googleAgent: SiteAgent = (port, options) => {
     return [pair.slice(0, at), pair.slice(at + 1)]
   }))
 
+  const sessionCookie = () => {
+    const jar = cookies()
+    return jar.SAPISID || jar['__Secure-3PAPISID']
+  }
+
   const myDrive = (redirect: RequestRedirect) => fetch(`${DRIVE}/drive/my-drive`, { credentials: 'include', redirect })
 
   // The page holds eight keys; only the one Drive's web app uses for its own API is accepted by it.
   const loadKey = async () => {
-    const jar = cookies()
-    if (!jar.SAPISID && !jar['__Secure-3PAPISID']) throw signedOut()
+    if (!sessionCookie()) throw signedOut()
     let response: Response
     try {
       response = await myDrive('follow')
@@ -91,12 +96,13 @@ export const googleAgent: SiteAgent = (port, options) => {
   const send = async (url: string, init: RequestInit, keyed: boolean, again = true): Promise<Response> => {
     const target = new URL(url)
     if (keyed) target.searchParams.set('key', await keyOf())
+    const signature = await authorization()
     let response: Response
     try {
       response = await fetch(target.href, {
         ...init,
         credentials: 'include',
-        headers: { ...init.headers as Record<string, string>, authorization: await authorization(), 'x-goog-authuser': '0' },
+        headers: { ...init.headers as Record<string, string>, authorization: signature, 'x-goog-authuser': '0' },
       })
     } catch {
       throw unavailable('Google Drive could not be reached.')
@@ -150,22 +156,21 @@ export const googleAgent: SiteAgent = (port, options) => {
     return items
   }
 
-  const account = () => api(`/about?fields=${encodeURIComponent('user(permissionId),rootFolderId')}`, 'the account')
-
-  const whoami = async () => {
-    const answer = await account()
-    root = Promise.resolve(answer.rootFolderId ?? 'root')
-    return answer.user.permissionId as string
-  }
-
-  const rootOf = () => {
-    if (root) return root
-    const asking = account().then(answer => (answer.rootFolderId ?? 'root') as string)
-    root = asking
-    asking.catch(() => {
-      if (root === asking) root = null
+  // Asked again once the session's cookie changed, which is how another sign-in on this jar shows.
+  const accountOf = () => {
+    const session = sessionCookie()
+    if (account && account.session === session) return account.asked
+    const asked = api(`/about?fields=${encodeURIComponent('user(permissionId),rootFolderId')}`, 'the account').then(answer => {
+      const id = (answer.user?.permissionId ?? '') as string
+      owner ||= id
+      if (id && id !== owner) throw signedOut()
+      return { id, root: (answer.rootFolderId ?? 'root') as string }
     })
-    return asking
+    account = { session, asked }
+    asked.catch(() => {
+      if (account?.asked === asked) account = null
+    })
+    return asked
   }
 
   const split = (path: string) => (path === '' ? [] : path.split('/').filter(Boolean))
@@ -186,7 +191,7 @@ export const googleAgent: SiteAgent = (port, options) => {
 
   // Asked again on every lookup, so a folder another device made since is seen.
   const folderSet = async (segments: string[]) => {
-    let parents = [await rootOf()]
+    let parents = [(await accountOf()).root]
     for (const title of segments) {
       parents = await foldersIn(parents, title)
       if (parents.length === 0) break
@@ -195,12 +200,13 @@ export const googleAgent: SiteAgent = (port, options) => {
   }
 
   // Remembered, and one creation shared by concurrent calls, so this page never makes one folder twice.
-  const ensure = (segments: string[]): Promise<string[]> => {
+  const ensure = async (segments: string[]): Promise<string[]> => {
+    const { root } = await accountOf()
+    if (segments.length === 0) return [root]
     const id = `/${segments.join('/')}`
     const known = folders.get(id)
     if (known) return known
     const making = (async () => {
-      if (segments.length === 0) return [await rootOf()]
       const parents = await ensure(segments.slice(0, -1))
       const title = segments[segments.length - 1] ?? ''
       const found = await foldersIn(parents, title)
@@ -321,7 +327,7 @@ export const googleAgent: SiteAgent = (port, options) => {
     send(handle.location, { method: 'PUT', headers: { 'content-range': `bytes */${handle.total}` } }, false)
 
   const ops: Record<string, (...args: never[]) => Promise<unknown>> = {
-    whoami,
+    whoami: async () => (await accountOf()).id,
     size: async (path: string) => {
       const [newest] = await filesAt(path)
       return newest ? Number(newest.fileSize) : null
@@ -331,8 +337,7 @@ export const googleAgent: SiteAgent = (port, options) => {
       return newest ? { id: newest.id, size: Number(newest.fileSize) } : null
     },
     unlock: async (reference: { id: string, size: number }) => {
-      const jar = cookies()
-      if (!jar.SAPISID && !jar['__Secure-3PAPISID']) throw signedOut()
+      if (!sessionCookie()) throw signedOut()
       let response: Response
       try {
         response = await fetch(`${UC}?id=${encodeURIComponent(reference.id)}&authuser=0&export=download`, {

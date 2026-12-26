@@ -7,6 +7,7 @@ import { describe, expect, test } from 'vite-plus/test'
 import { FKN_BACKEND } from '../../src/domain/types'
 import { createBackfill } from '../../src/transfer/backfill'
 import { createVideoThumbs } from '../../src/transfer/video-thumbs'
+import { webLocks } from '../library/helpers'
 import { png } from '../media/bytes'
 import { fakeMedia } from '../media/fake'
 import { addPhoto, addVideo, framesOver, manualPacks } from './photo-rig'
@@ -110,6 +111,7 @@ describe('the backfill', () => {
     const held = new Set<string>()
     const names: string[] = []
     const locks: Locks = {
+      ...webLocks(),
       tryRun: async (name, run) => {
         names.push(name)
         if (held.has(name)) return null

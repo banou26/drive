@@ -3,6 +3,7 @@ import type { FileNode } from '../../src/domain/types'
 import type { MediaTools } from '../../src/media/tools'
 import type { Platform } from '../../src/platform/port'
 import type { PackWriter } from '../../src/transfer/packs'
+import type { Uploads } from '../../src/transfer/uploads'
 
 import { createHash } from 'node:crypto'
 import { readFileSync } from 'node:fs'
@@ -10,6 +11,7 @@ import { readFileSync } from 'node:fs'
 import { describe, expect, test, vi } from 'vite-plus/test'
 
 import { createFknBackend } from '../../src/backends/fkn'
+import { dayKey } from '../../src/domain/photos'
 import { FKN_BACKEND, isFile } from '../../src/domain/types'
 import { platformError } from '../../src/platform/port'
 import { createMemoryJobStore } from '../../src/transfer/journal'
@@ -17,9 +19,10 @@ import { createPackReader, createPackWriter } from '../../src/transfer/packs'
 import { purge } from '../../src/transfer/purge'
 import { createVideoThumbs } from '../../src/transfer/video-thumbs'
 import { ACCOUNT, folder, gate, world } from '../library/helpers'
-import { png } from '../media/bytes'
+import { asciiTag, jpeg, png, tiff } from '../media/bytes'
 import { fakeMedia, PICTURE } from '../media/fake'
 import { named, phases, picked, rig, until } from './helpers'
+import { bytesOf, photo as remote, service } from './import-rig'
 import { framesOver } from './photo-rig'
 
 const MODIFIED = 1_700_000_000_000
@@ -83,6 +86,32 @@ describe('what an upload commits', () => {
     finish()
     await done(uploads)
     expect(contentOf(setup, 'a.txt')?.sha256).toBe(sha256('abc'))
+  })
+})
+
+describe('the zone an import comes with', () => {
+  const CALIFORNIA = -420
+  const TOKYO = 540
+  const taken = (offset: string[] = []) => jpeg(tiff(true, { root: [], exif: [asciiTag(0x9003, '2018:05:01 10:00:00'), ...offset.map(text => asciiTag(0x9011, text))] }))
+  const at = Date.UTC(2018, 4, 1, 17)
+
+  test.for([
+    ['a photo that says when but not where', taken(), CALIFORNIA, { takenAt: at, zone: CALIFORNIA }, '2018-05-01'],
+    ['a photo from where UTC is the time', taken(), 0, { takenAt: Date.UTC(2018, 4, 1, 10), zone: 0 }, '2018-05-01'],
+    ['a photo that says both keeps its own', taken(['+02:00']), CALIFORNIA, { takenAt: Date.UTC(2018, 4, 1, 8), zone: 120 }, '2018-05-01'],
+    ['a picture that says neither', png(640, 480), CALIFORNIA, { takenAt: at, zone: CALIFORNIA }, '2018-05-01'],
+    ['a video', new Uint8Array([0x1a, 0x45, 0xdf, 0xa3, 1, 2, 3]), CALIFORNIA, { kind: 'video', takenAt: at, zone: CALIFORNIA }, '2018-05-01'],
+    ['a photo of an import with no zone, as an upload', taken(), undefined, { takenAt: Date.UTC(2018, 4, 1, 1) }, '2018-05-01'],
+    ['a zone the library refuses', png(640, 480), 900, { takenAt: at }, '2018-05-02'],
+  ] as const)('%s', async ([, bytes, zone, expected, day]) => {
+    const setup = await rig()
+    const uploads = setup.start({ remote: service(() => new Blob([bytes])).remote, deviceZone: () => TOKYO })
+    await uploads.add([remote('a', { zone, modifiedAt: at })], null)
+    await done(uploads)
+    const media = contentOf(setup, 'a.png')?.media
+    expect(media).toMatchObject(expected)
+    expect(media?.zone).toBe('zone' in expected ? expected.zone : undefined)
+    expect(dayKey(media!, TOKYO)).toBe(day)
   })
 })
 
@@ -215,7 +244,10 @@ describe('the same bytes again', () => {
       expect(content?.id).not.toBe(contentId)
     })
 
-    test('and that is cancelled then: no file stays', async () => {
+    test.for([
+      ['by itself', (uploads: Uploads) => uploads.cancel(uploads.view().jobs[0]!.id)],
+      ['with all others', (uploads: Uploads) => uploads.cancelAll()],
+    ] as const)('and that is cancelled then, %s: no file stays', async ([, cancel]) => {
       let begin: (() => Promise<void>) | null = null
       const { second, purging } = await setups(files => ({ ...files, write: async (path, data) => {
         const deleting = path.startsWith('v2/log/') && begin
@@ -234,9 +266,20 @@ describe('the same bytes again', () => {
       await uploads.add(picked([text('b.txt', 'same bytes')]), null)
       await storing
       expect(named(second.library, 'b.txt')).toHaveLength(1)
-      uploads.cancel(uploads.view().jobs[0]!.id)
+      cancel(uploads)
       expect(phases(uploads)).toEqual(['cancelled'])
       expect(named(second.library, 'b.txt')).toEqual([])
+    })
+
+    test('and it cannot be told whether it does, under the same name in the same folder: not stored again', async () => {
+      let lost = false
+      const { second } = await setups(files => ({
+        ...files,
+        list: () => (lost ? Promise.reject(platformError('unavailable', 'offline')) : files.list()),
+      }))
+      lost = true
+      await again(second, 'a.txt')
+      expect([second.put.calls(), named(second.library, 'a.txt').length]).toEqual([0, 1])
     })
 
     test('and it cannot be told whether it does: stored again', async () => {
@@ -356,22 +399,50 @@ describe('pictures', () => {
     expect(media.calls.thumb).toBe(1)
   })
 
-  test('a recovered stored job with no source still commits, without media', async () => {
+})
+
+describe('a stored job after a reload', () => {
+  test('commits with what the upload had learned, however often it is reloaded', async () => {
     const shared = world()
     const journal = createMemoryJobStore()
-    let writes: ReturnType<typeof gate> | null = null
-    const first = await rig({
-      shared,
-      journal,
-      files: files => {
-        writes = gate(files, 'write', path => path.startsWith('v2/log/'))
-        return writes.files
-      },
+    const bytes = png(640, 480, 32)
+    for (const tabId of ['tab-a', 'tab-b']) {
+      let writes: ReturnType<typeof gate> | null = null
+      const setup = await rig({
+        shared,
+        journal,
+        tabId,
+        files: files => {
+          writes = gate(files, 'write', path => path.startsWith('v2/log/'))
+          return writes.files
+        },
+      })
+      const uploads = setup.start()
+      if (tabId === 'tab-a') await uploads.add(picked([photo('photo.png', bytes)]), null)
+      else await uploads.recover()
+      await writes!.arrived
+      expect(phases(uploads)).toEqual(['stored'])
+      uploads.close()
+    }
+    const last = await rig({ shared, journal, tabId: 'tab-c' })
+    const uploads = last.start()
+    await uploads.recover()
+    await done(uploads)
+    expect(last.put.calls()).toBe(0)
+    expect(contentOf(last, 'photo.png')).toMatchObject({
+      sha256: sha256(bytes),
+      media: { kind: 'image', takenAt: MODIFIED, width: 640, height: 480 },
+      replicas: [{ backendId: FKN_BACKEND }],
     })
-    const a = first.start()
+  })
+
+  test('that had learned nothing yet still commits, without media', async () => {
+    const shared = world()
+    const journal = createMemoryJobStore()
+    const first = await rig({ shared, journal })
+    const a = first.start({ media: fakeMedia({ hash: () => new Promise(() => {}) }) })
     await a.add(picked([photo('photo.png')]), null)
     await until(a, () => phases(a)[0] === 'stored')
-    await writes!.arrived
     a.close()
     const second = await rig({ shared, journal, tabId: 'tab-b' })
     const b = second.start()
@@ -382,5 +453,21 @@ describe('pictures', () => {
     expect(content?.replicas.map(replica => replica.backendId)).toEqual([FKN_BACKEND])
     expect(content?.media).toBeUndefined()
     expect(content?.sha256).toBeUndefined()
+  })
+
+  test('of an import that had learned nothing yet fetches it again, so its media is never lost', async () => {
+    const shared = world()
+    const journal = createMemoryJobStore()
+    const first = await rig({ shared, journal })
+    const a = first.start({ remote: service(bytesOf).remote, media: fakeMedia({ hash: () => new Promise(() => {}) }) })
+    await a.add([remote('a')], null)
+    await until(a, () => phases(a)[0] === 'stored')
+    a.close()
+    const second = await rig({ shared, journal, tabId: 'tab-b' })
+    const b = second.start({ remote: service(bytesOf).remote })
+    await b.recover()
+    await done(b)
+    expect(named(second.library, 'a.png')).toHaveLength(1)
+    expect(contentOf(second, 'a.png')).toMatchObject({ sha256: expect.any(String), media: { kind: 'image' } })
   })
 })

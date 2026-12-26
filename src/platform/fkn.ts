@@ -2,7 +2,7 @@ import type { AuthAdapter } from '@banou/fkn-3p-auth'
 import type { CategoryRequest, Frame } from '@fkn/lib'
 import type { AttachedPage, Platform, SignInOutcome, SignInRequest } from './port'
 
-import { openAuthWindow } from '@banou/fkn-3p-auth'
+import { clearThirdPartyCookies, openAuthWindow } from '@banou/fkn-3p-auth'
 import { createGoogleAuthAdapter, DEFAULT_GOOGLE_INTERACTION_REASON } from '@banou/fkn-3p-auth/google'
 import { social } from '@banou/social'
 import { isExtensionExposed } from '@fkn/lib/extension'
@@ -83,6 +83,10 @@ export const createFknPlatform = (): Platform => ({
       return pageOf(await translate(attachFrame(options)), iframe)
     },
     signIn,
+    signOut: async domains => {
+      const client = await translate(root())
+      await translate(clearThirdPartyCookies({ client, domains, cookies: 'persistent', throwOnError: true }))
+    },
   },
   setIdle: idle => void root().then(({ shell }) => shell.setIdle(idle)).catch(() => {}),
   social: {
