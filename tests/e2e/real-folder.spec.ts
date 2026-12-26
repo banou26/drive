@@ -15,6 +15,8 @@ import { addFolder, folderRow } from './folder-helpers'
 
 const SLOW = { timeout: 60_000 }
 
+base.skip(({ browserName }) => browserName !== 'chromium', 'only Chromium hands a page a folder')
+
 /** Writes into a new profile what Chrome keeps of a folder that a person allowed "on every visit". */
 const allow = (profile: string, origin: string, folder: string) => {
   const now = String((Date.now() + 11_644_473_600_000) * 1000)

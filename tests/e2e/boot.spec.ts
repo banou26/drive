@@ -38,13 +38,14 @@ test('the service worker controls the page and /sw.js is never cached', async ({
   expect(response.headers()['cache-control']).toBe('no-store')
 })
 
-test('the worker answers 404 under /__media/ and /__dl/', async ({ page, problems }) => {
+test('the worker answers 404 under /__media/ and /__dl/', async ({ browserName, page, problems }) => {
   await boot(page)
   const status = (path: string) => within(page.evaluate(async url => (await fetch(url)).status, path), `fetch ${path}`)
   expect(await status('/__media/x')).toBe(404)
   expect(await status('/__dl/x')).toBe(404)
   expect((await page.request.get('/__media/x', { timeout: 10_000 })).status()).toBe(200)
-  expect(problems).toEqual(Array(2).fill('console: Failed to load resource: the server responded with a status of 404 ()'))
+  // Firefox logs none.
+  expect(problems).toEqual(Array(browserName === 'firefox' ? 0 : 2).fill('console: Failed to load resource: the server responded with a status of 404 ()'))
   problems.length = 0
 })
 

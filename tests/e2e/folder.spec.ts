@@ -6,6 +6,8 @@ import { go, storageMenu } from '../e2e-storage/rig'
 import { diskFile, expect, row, rowMenu, shell, test, upload, uploadRow, within } from './fixture'
 import { addFolder, folderRow } from './folder-helpers'
 
+test.skip(({ browserName }) => browserName !== 'chromium', 'only Chromium hands a page a folder')
+
 /** What a person's own programs do in the folder: a text for each path, `null` to remove it. */
 const change = (page: Page, files: Record<string, string | null>) =>
   within(page.evaluate(async changes => {

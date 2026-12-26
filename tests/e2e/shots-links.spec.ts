@@ -2,8 +2,8 @@
 // pages, in both themes and at desktop and phone width. Runs only on request.
 import type { Page } from '@playwright/test'
 
-import { barAction, boot, expect, fake, grid, row, rowMenu, shell, test, within } from './fixture'
-import { crumb, folderWith, linkDialog, listed } from './link-helpers'
+import { barAction, boot, expect, fake, grid, row, rowMenu, shell, test } from './fixture'
+import { copyLink, crumb, folderWith, linkDialog, listed } from './link-helpers'
 import { png } from './make-media'
 import { daysFrom, tile } from './photo-helpers'
 
@@ -23,11 +23,6 @@ const loaded = (page: Page, count: number) =>
   expect.poll(() => page.locator('[role="gridcell"] img').evaluateAll(images =>
     (images as HTMLImageElement[]).filter(image => image.naturalWidth > 0).length), { timeout: 20_000 }).toBeGreaterThanOrEqual(count)
 
-const copied = async (page: Page) => {
-  await linkDialog(page).getByRole('button', { name: 'Copy' }).click({ timeout: 20_000 })
-  return within(page.evaluate(() => navigator.clipboard.readText()), 'clipboard')
-}
-
 for (const theme of ['light', 'dark'] as const) {
   for (const [width, height] of [[1280, 800], [390, 800]] as const) {
     test(`folder and album links in ${theme} at ${width}`, async ({ page, context }) => {
@@ -36,7 +31,6 @@ for (const theme of ['light', 'dark'] as const) {
       await page.setViewportSize({ width, height })
       await page.emulateMedia({ colorScheme: theme })
       await shell(page)
-      await context.grantPermissions(['clipboard-read', 'clipboard-write'], { origin: new URL(page.url()).origin })
       await fake(page, 'seedPhotos', 40, { days: daysFrom('2025-10-18', 6), originals: 6 })
       await shell(page)
 
@@ -55,7 +49,7 @@ for (const theme of ['light', 'dark'] as const) {
       await expect(linkDialog(page).getByRole('button', { name: 'Create link' })).toBeVisible()
       await shoot(page, `link-dialog-new-${tag}`)
       await linkDialog(page).getByRole('button', { name: 'Create link' }).click()
-      const folder = await copied(page)
+      const folder = await copyLink(linkDialog(page))
       await shoot(page, `link-dialog-shared-${tag}`)
       await page.keyboard.press('Escape')
 
@@ -72,7 +66,7 @@ for (const theme of ['light', 'dark'] as const) {
       await expect(page.getByText('10 items', { exact: true })).toBeVisible()
       await page.getByRole('button', { name: 'Share', exact: true }).click()
       await linkDialog(page).getByRole('button', { name: 'Create link' }).click()
-      const album = await copied(page)
+      const album = await copyLink(linkDialog(page))
       await page.keyboard.press('Escape')
 
       await go(page, 'Shared')

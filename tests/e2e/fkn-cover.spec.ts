@@ -50,7 +50,7 @@ for (const size of [PHONE, DESKTOP]) {
     await folderWith(page, 'Trip', [['notes.txt', 'packing list']])
     await crumb(page, 'Files').click()
     await rowMenu(page, 'Trip', 'Share')
-    const link = await createLink(page, context, 'folder')
+    const link = await createLink(page, 'folder')
     const other = await signedOut(page, context)
     await other.setViewportSize(size)
     await other.goto(link)

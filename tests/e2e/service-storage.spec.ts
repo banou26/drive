@@ -87,7 +87,8 @@ const goThrough = async (page: Page, { label, origin, service, add, signIn, befo
   expect(await digest(page, 'notes.txt')).toBe(sha(notes))
 }
 
-test('files go to Google Drive and come back whole, also through its confirmation page and after a sign-out', async ({ context, page }) => {
+test('files go to Google Drive and come back whole, also through its confirmation page and after a sign-out', async ({ browserName, context, page }) => {
+  test.skip(browserName !== 'chromium', 'only Chromium gives a frame the cookies of its service, as FKN does')
   const google = createGoogleService()
   await routeGoogle(context, google)
   await goThrough(page, { label: 'Google Drive', origin: DRIVE, service: google, add: addGoogle, signIn: signInGoogle, before: google.gate })
@@ -95,7 +96,8 @@ test('files go to Google Drive and come back whole, also through its confirmatio
   expect(framesAt(page, USERCONTENT).length).toBeGreaterThan(0)
 })
 
-test('files go to OneDrive and come back whole, also once its token has expired and after a sign-out', async ({ context, page }) => {
+test('files go to OneDrive and come back whole, also once its token has expired and after a sign-out', async ({ browserName, context, page }) => {
+  test.skip(browserName !== 'chromium', 'only Chromium gives a frame the cookies of its service, as FKN does')
   const onedrive = createOnedriveService()
   await routeOnedrive(context, onedrive)
   const refreshes = () => onedrive.state.log.filter(line => line === 'GET onedrive.live.com/').length

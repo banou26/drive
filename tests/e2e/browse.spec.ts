@@ -79,6 +79,7 @@ test('undo puts a trashed selection back without leaving the folder', async ({ p
 
 test.describe('touch', () => {
   test.use({ hasTouch: true, isMobile: true, viewport: { width: 360, height: 740 } })
+  test.skip(({ browserName }) => browserName === 'firefox', 'Playwright has no phone of Firefox')
 
   test('a visible menu and single-tap open in both layouts, with multi-selection by icon', async ({ page }) => {
     await shell(page)

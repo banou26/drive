@@ -31,7 +31,7 @@ const natural = (page: Page, name: string) =>
 const sources = (page: Page) =>
   within(page.locator('img').evaluateAll(images => images.map(image => image.getAttribute('src') ?? '')), 'image sources')
 
-test('a HEIC uploaded from Photos lands flat in Photos, under its day, with a thumbnail, and opens in the lightbox', async ({ page, context }) => {
+test('a HEIC uploaded from Photos lands flat in Photos, under its day, with a thumbnail, and opens in the lightbox', async ({ browserName, page, context }) => {
   test.setTimeout(90_000)
   const urls = requests(context)
   await shell(page, '/photos')
@@ -49,7 +49,8 @@ test('a HEIC uploaded from Photos lands flat in Photos, under its day, with a th
   expect(await thumbWidth(page, 'harbour.heic')).toBe(64)
   expect(await thumbWidth(page, 'turned.heic')).toBe(48)
   const decoder = urls.filter(url => DECODER.test(url))
-  expect(decoder.length).toBeGreaterThan(0)
+  // Firefox does not tell what a worker asks for, and Safari's engine decodes HEIC itself.
+  if (browserName === 'chromium') expect(decoder.length).toBeGreaterThan(0)
   expect(decoder.every(url => new URL(url).origin === new URL(page.url()).origin)).toBe(true)
   expect((await sources(page)).filter(src => /^(blob|data):/.test(src))).toEqual([])
 
@@ -81,7 +82,7 @@ test('a HEIC uploaded from Photos lands flat in Photos, under its day, with a th
   await expect(page.getByRole('row')).toHaveCount(4)
 })
 
-test('a HEIC in a folder link opens for anyone, and a link with none loads neither the media worker nor the decoder', async ({ page, context }) => {
+test('a HEIC in a folder link opens for anyone, and a link with none loads neither the media worker nor the decoder', async ({ browserName, page, context }) => {
   test.setTimeout(120_000)
   await shell(page)
   await folderWith(page, 'Harbour', [['harbour.heic', HARBOUR]])
@@ -91,7 +92,7 @@ test('a HEIC in a folder link opens for anyone, and a link with none loads neith
   const links: Record<string, string> = {}
   for (const name of ['Harbour', 'Beach']) {
     await rowMenu(page, name, 'Share')
-    links[name] = await createLink(page, context, 'folder')
+    links[name] = await createLink(page, 'folder')
     await page.keyboard.press('Escape')
     await expect(linkDialog(page)).toBeHidden()
   }
@@ -106,18 +107,19 @@ test('a HEIC in a folder link opens for anyone, and a link with none loads neith
   await boot(other, links.Harbour ?? '')
   await listed(other).filter({ hasText: 'harbour.heic' }).click()
   await expect.poll(() => natural(other, 'harbour.heic'), { timeout: 20_000 }).toBe(64)
-  expect(urls.some(url => WORKER.test(url)) && urls.some(url => DECODER.test(url))).toBe(true)
+  if (browserName === 'chromium') expect(urls.some(url => WORKER.test(url)) && urls.some(url => DECODER.test(url))).toBe(true)
   const file = await saved(other, () => lightbox(other, 'harbour.heic').getByRole('button', { name: 'Download' }).click())
   expect(file.bytes).toEqual(HARBOUR)
 })
 
-test('the bytes decide: a .heic that is not HEIF has no preview, and a cut HEIC cannot be opened', async ({ page }) => {
+test('the bytes decide: a .heic that is not HEIF has no preview, and a cut HEIC cannot be opened', async ({ browserName, page }) => {
   await shell(page)
   await upload(page, [diskFile('notes.heic', 'just some words'), diskFile('cut.heic', HARBOUR.subarray(0, 700))])
   for (const name of ['notes.heic', 'cut.heic']) await expect(uploadRow(page, name)).toContainText('Done', { timeout: 20_000 })
 
   await row(page, 'notes.heic').dblclick()
   await expect(lightbox(page, 'notes.heic')).toContainText('No preview for this file.')
+  test.skip(browserName === 'webkit' && process.platform === 'darwin', 'macOS shows what is left of a cut HEIC')
   await page.keyboard.press('Escape')
   await row(page, 'cut.heic').dblclick()
   await expect(lightbox(page, 'cut.heic')).toContainText('This file cannot be opened.', { timeout: 20_000 })

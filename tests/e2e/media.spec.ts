@@ -57,7 +57,7 @@ test('an uploaded PNG is served inline to this page with its exact bytes and hea
   expect(width).toBeGreaterThan(0)
 })
 
-test('a range far into a 3 GiB file is exact, also after the browser stopped the worker', async ({ page }) => {
+test('a range far into a 3 GiB file is exact, also after the browser stopped the worker', async ({ browserName, page }) => {
   await shell(page)
   await fake(page, 'seedSynthetic', 'long.wav', SIZE, WAV_HEAD.toString('hex'), false)
   await shell(page)
@@ -76,6 +76,7 @@ test('a range far into a 3 GiB file is exact, also after the browser stopped the
     expect(answer.bytes).toHaveLength(100)
   }
   await check()
+  test.skip(browserName !== 'chromium', 'only Chromium stops a worker on demand')
 
   await page.evaluate(() => {
     const counted = globalThis as unknown as { lostCount: number }

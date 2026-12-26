@@ -1,4 +1,4 @@
-import type { BrowserContext, Page } from '@playwright/test'
+import type { BrowserContext, Locator, Page } from '@playwright/test'
 
 import { readFileSync } from 'node:fs'
 
@@ -8,16 +8,19 @@ export const LINK = /^http:\/\/127\.0\.0\.1:\d+\/s\/([0-9a-f-]{36})#([A-Za-z0-9_
 
 export const linkDialog = (page: Page) => page.getByRole('dialog', { name: 'Share' })
 
+/** Copies the link of the Share dialog `dialog`, and answers it. */
+export const copyLink = async (dialog: Locator) => {
+  await dialog.getByRole('button', { name: 'Copy' }).click({ timeout: 20_000 })
+  await expect(dialog.getByRole('button', { name: 'Copied' })).toBeVisible()
+  return dialog.getByRole('textbox', { name: 'Link' }).inputValue()
+}
+
 /** Makes the link from the open Share dialog of a folder or an album, copies it, and answers it. */
-export const createLink = async (page: Page, context: BrowserContext, what: 'folder' | 'album') => {
-  await context.grantPermissions(['clipboard-read', 'clipboard-write'], { origin: new URL(page.url()).origin })
+export const createLink = async (page: Page, what: 'folder' | 'album') => {
   const dialog = linkDialog(page)
   await expect(dialog).toContainText(`Anyone with the link can open this ${what}.`)
   await dialog.getByRole('button', { name: 'Create link' }).click()
-  await dialog.getByRole('button', { name: 'Copy' }).click({ timeout: 20_000 })
-  await expect(dialog.getByRole('button', { name: 'Copied' })).toBeVisible()
-  const link = await within(page.evaluate(() => navigator.clipboard.readText()), 'clipboard')
-  await expect(dialog.getByRole('textbox', { name: 'Link' })).toHaveValue(link)
+  const link = await copyLink(dialog)
   expect(link).toMatch(LINK)
   return link
 }

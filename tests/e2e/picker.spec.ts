@@ -153,7 +153,9 @@ test('it says that storage is full while the links wait for room', async ({ page
   expect(await told(page)).toEqual([])
 })
 
-test('the list is one stop for the keyboard, which keeps its place in and out of a folder and after a refusal', async ({ page }) => {
+test('the list is one stop for the keyboard, which keeps its place in and out of a folder and after a refusal', async ({ browserName, page }) => {
+  // On a Mac, Safari's Tab alone goes to text fields only.
+  const tab = browserName === 'webkit' && process.platform === 'darwin' ? 'Alt+Tab' : 'Tab'
   await stock(page)
   await page.goto('/files')
   await newFolder(page, 'Boat')
@@ -168,7 +170,7 @@ test('the list is one stop for the keyboard, which keeps its place in and out of
     for (const key of keys) await page.keyboard.press(key)
   }
   await page.getByRole('button', { name: 'Files' }).click()
-  await press('Tab', 'Tab')
+  await press(tab, tab)
   await on('Boat')
   await press('ArrowDown')
   await on('Trip')
@@ -178,10 +180,10 @@ test('the list is one stop for the keyboard, which keeps its place in and out of
   await press('End', 'ArrowUp', ' ')
   await on('a.txt')
   await expect(tick(page, 'a.txt')).toBeChecked()
-  await press('Tab', 'Enter')
+  await press(tab, 'Enter')
   await expect(page.getByRole('alert')).toBeVisible()
   await expect(attach(page)).toBeFocused()
-  await press('Shift+Tab', 'Shift+Tab', 'Enter')
+  await press(`Shift+${tab}`, `Shift+${tab}`, 'Enter')
   await on('Trip')
 })
 
@@ -359,7 +361,8 @@ test('files of one name say where they are, and an older link what it opens, in 
     range.setStart(text, 0)
     range.setEnd(text, text.data.indexOf(' · 1 item'))
     const [words, box] = [range.getBoundingClientRect(), line.getBoundingClientRect()]
-    return words.right <= box.right && words.bottom <= box.bottom
+    // Firefox puts words half a pixel below their line.
+    return words.right <= box.right && words.bottom <= box.bottom + 1
   })).toBe(true)
 })
 

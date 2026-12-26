@@ -6,7 +6,7 @@ import { png } from './make-media'
 
 type Found = { sha256?: string, media?: { kind: string, width: number, height: number }, tint: string, head: number[] } | null
 
-test('an uploaded photo gets its hash, its media and a picture made by the worker', async ({ page }) => {
+test('an uploaded photo gets its hash, its media and a picture made by the worker', async ({ browserName, page }) => {
   await shell(page)
   const bytes = png(40, 30, [200, 0, 0])
   await upload(page, [diskFile('red.png', bytes)])
@@ -28,5 +28,6 @@ test('an uploaded photo gets its hash, its media and a picture made by the worke
   expect(found?.sha256).toBe(createHash('sha256').update(bytes).digest('hex'))
   expect(found?.media).toMatchObject({ kind: 'image', width: 40, height: 30 })
   expect(found?.tint).toMatch(/^#[0-9a-f]{6}$/)
+  test.fixme(browserName === 'webkit' && process.platform === 'darwin', 'Safari writes no WebP, so its pictures are PNGs')
   expect(String.fromCharCode(...found!.head.slice(8, 12))).toBe('WEBP')
 })

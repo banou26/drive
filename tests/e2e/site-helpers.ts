@@ -13,10 +13,11 @@ export type ServiceState = {
   writing: number
   uploads: number
   reads: Array<{ path: string, start: number, end: number, served: number }>
+  refused: number | null
 }
 
 /** Calls one of the fake service's controls under /__site/control/. */
-export const control = async (page: Page, name: 'sign-out' | 'forget' | 'hold' | 'release') => {
+export const control = async (page: Page, name: 'sign-out' | 'forget' | 'hold' | 'release' | 'refuse-commits') => {
   const response = await page.request.post(`/__site/control/${name}`, { timeout: 10_000 })
   expect(response.ok()).toBe(true)
 }

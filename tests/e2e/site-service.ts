@@ -27,6 +27,8 @@ export const createSiteService = () => {
   const service = createMemoryService()
   const sessions = new Set<string>()
   let release = () => {}
+  /** How many uploads were kept but answered with an error, `null` while each gets its real answer. */
+  let refused: number | null = null
 
   const signedIn = (req: IncomingMessage) => sessions.has(new RegExp(`(?:^|;\\s*)${COOKIE}=([\\w-]+)`).exec(req.headers.cookie ?? '')?.[1] ?? '')
 
@@ -54,6 +56,7 @@ export const createSiteService = () => {
       writing: service.state.writing,
       uploads: service.uploads(),
       reads: service.state.reads,
+      refused,
     }),
     'POST /seed': async req => {
       const chunks: Buffer[] = []
@@ -66,6 +69,9 @@ export const createSiteService = () => {
     'POST /forget': () => service.forget(),
     'POST /hold': hold,
     'POST /release': free,
+    'POST /refuse-commits': () => {
+      refused = 0
+    },
   }
 
   const api = async (req: IncomingMessage, res: ServerResponse, path: string) => {
@@ -73,6 +79,10 @@ export const createSiteService = () => {
     const body = req.method === 'GET' || req.method === 'HEAD' ? undefined : Readable.toWeb(req) as ReadableStream<Uint8Array>
     const request = new Request(new URL(path, 'http://site.test'), { method: req.method, headers, body, duplex: 'half' } as RequestInit)
     const response = await service.fetch(request, { signedIn: signedIn(req) })
+    if (refused !== null && path.endsWith('/commit')) {
+      refused++
+      return reply(res, 409, '')
+    }
     res.writeHead(response.status, { 'content-type': response.headers.get('content-type') ?? 'application/octet-stream', 'cache-control': 'no-store' })
     if (!response.body) return void res.end()
     Readable.fromWeb(response.body as NodeStream<Uint8Array>).pipe(res)

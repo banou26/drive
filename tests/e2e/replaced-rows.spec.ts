@@ -3,6 +3,8 @@ import { expect, fake, grid, shell, test } from './fixture'
 
 const FILES = 120
 
+test.skip(({ browserName }) => browserName !== 'chromium', 'only Chromium says what is in its memory')
+
 test('a list keeps none of the rows it has replaced in memory', async ({ page }) => {
   await shell(page)
   await fake(page, 'seed', FILES)

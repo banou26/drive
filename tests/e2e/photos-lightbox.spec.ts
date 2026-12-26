@@ -37,7 +37,7 @@ test('the lightbox: dark, the timeline\'s order, Info, Show in folder, zoom held
   const camera = lightbox(page, 'camera.jpg')
   await camera.getByRole('button', { name: 'Info' }).click()
   const info = camera.getByRole('complementary', { name: 'Info' })
-  await expect(info.locator('[data-info="date"]')).toHaveText('Wed, Jul 14, 2021, 10:30')
+  await expect(info.locator('[data-info="date"]')).toHaveText(/^Wed, Jul 14, 2021(,| at) 10:30$/)
   await expect(info.locator('[data-info="size"]')).toHaveText(/^\d+(\.\d)? K?B · 64 × 48$/)
   await expect(info.locator('[data-info="camera"]')).toHaveText('Google Pixel 8')
   await expect(info.locator('[data-info="place"]')).toHaveText('35.6812, 139.7671')

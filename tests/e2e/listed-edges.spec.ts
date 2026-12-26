@@ -4,6 +4,8 @@ import type { Page } from '@playwright/test'
 import { field, go, save } from '../e2e-storage/rig'
 import { barAction, expect, grid, newFolder, row, rowMenu, shell, test, within } from './fixture'
 
+test.skip(({ browserName }) => browserName !== 'chromium', 'only Chromium hands a page a folder')
+
 /** What lies in the folder that the picker answers, by path. A file can go while it is read, and is not there then. */
 const onDisk = (page: Page) => within(page.evaluate(async () => {
   const found: Record<string, string> = {}

@@ -29,15 +29,15 @@ const colours = async (page: Page) => {
   await expect(page.getByText('2 items', { exact: true })).toBeVisible()
 }
 
-const shareAlbum = async (page: Page, context: BrowserContext) => {
+const shareAlbum = async (page: Page) => {
   await page.getByRole('button', { name: 'Share', exact: true }).click()
-  return createLink(page, context, 'album')
+  return createLink(page, 'album')
 }
 
 test('an album link shows its photos by day with their own pictures, and the lightbox steps, zooms, tells and downloads', async ({ page, context }) => {
   test.setTimeout(120_000)
   await colours(page)
-  const link = await shareAlbum(page, context)
+  const link = await shareAlbum(page)
   const other = await signedOut(page, context)
   await boot(other, link)
 
@@ -76,7 +76,7 @@ test('an album link shows its photos by day with their own pictures, and the lig
 test('stopping an album link: the link opens nothing, the Shared section drops it, the photos still open, no old object stays', async ({ page, context }) => {
   test.setTimeout(120_000)
   await colours(page)
-  const link = await shareAlbum(page, context)
+  const link = await shareAlbum(page)
   const old = await linkObjects(page)
   expect(old).toHaveLength(4)
   await linkDialog(page).getByRole('button', { name: 'Stop sharing' }).click()
@@ -96,23 +96,25 @@ test('stopping an album link: the link opens nothing, the Shared section drops i
   for (const address of old) expect(urls).not.toContain(address)
 })
 
-test('the Shared section lists folder and album links with their counts, and copies the same link the dialog does', async ({ page, context }) => {
+test('the Shared section lists folder and album links with their counts, and copies the same link the dialog does', async ({ browserName, page, context }) => {
   test.setTimeout(120_000)
+  // Firefox's configuration lets a page read what was copied, and WebKit lets none.
+  if (browserName === 'chromium') await context.grantPermissions(['clipboard-read', 'clipboard-write'])
   await colours(page)
-  const album = await shareAlbum(page, context)
+  const album = await shareAlbum(page)
   await page.keyboard.press('Escape')
   await section(page, 'Files')
   await rowMenu(page, 'Photos', 'Share')
-  const folder = await createLink(page, context, 'folder')
+  const folder = await createLink(page, 'folder')
   await page.keyboard.press('Escape')
 
   await section(page, 'Shared')
   await expect(row(page, 'Colours')).toContainText('2 items')
   await expect(row(page, 'Photos')).toContainText('3 items')
-  await rowMenu(page, 'Colours', 'Copy link')
-  await expect.poll(() => within(page.evaluate(() => navigator.clipboard.readText()), 'clipboard')).toBe(album)
-  await rowMenu(page, 'Photos', 'Copy link')
-  await expect.poll(() => within(page.evaluate(() => navigator.clipboard.readText()), 'clipboard')).toBe(folder)
+  for (const [name, link] of [['Colours', album], ['Photos', folder]] as const) {
+    await rowMenu(page, name, 'Copy link')
+    if (browserName !== 'webkit') await expect.poll(() => within(page.evaluate(() => navigator.clipboard.readText()), 'clipboard')).toBe(link)
+  }
   await rowMenu(page, 'Colours', 'Open')
   await expect(page.getByRole('heading', { name: 'Colours', level: 1 })).toBeVisible()
 

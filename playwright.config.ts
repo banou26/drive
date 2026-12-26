@@ -34,6 +34,13 @@ export const detectChromePath = (): string | undefined => {
   return undefined
 }
 
+const BROWSERS = {
+  chromium: { ...devices['Desktop Chrome'], launchOptions: { executablePath: detectChromePath(), args: ['--mute-audio'] } },
+  firefox: { ...devices['Desktop Firefox'], launchOptions: { firefoxUserPrefs: { 'media.volume_scale': '0.0', 'dom.events.testing.asyncClipboard': true } } },
+  webkit: devices['Desktop Safari'],
+}
+const BROWSER = (process.env.DRIVE_BROWSER || 'chromium') as keyof typeof BROWSERS
+
 export default defineConfig({
   testDir: './tests/e2e',
   testMatch: '**/*.spec.ts',
@@ -51,17 +58,5 @@ export default defineConfig({
     navigationTimeout: 15_000,
   },
   webServer: [testServer, prodServer],
-  projects: [
-    {
-      name: 'chromium',
-      use: {
-        ...devices['Desktop Chrome'],
-        headless: true,
-        launchOptions: {
-          executablePath: detectChromePath(),
-          args: ['--mute-audio'],
-        },
-      },
-    },
-  ],
+  projects: [{ name: BROWSER, use: BROWSERS[BROWSER] }],
 })

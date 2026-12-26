@@ -35,6 +35,13 @@ const serviceRefusal = (message: ConsoleMessage) => {
     && /has been blocked by CORS policy|^Failed to load resource: (net::ERR_FAILED|the server responded with a status of (40\d|50\d))/.test(message.text())
 }
 
+// Firefox and WebKit log each picture that left the page before the service worker answered, and WebKit each read of a
+// file that ended with its page, once in full and once without its first 18 letters.
+const NO_LONGER_NEEDED = [
+  /The download stopped\.$/, /^page: Cannot load \.$/, /Failed to load ‘’\. A ServiceWorker intercepted the request/,
+  /^console: Cannot load blob:\S+ due to access control checks\.$/, /^page: ttp:\S+ due to access control checks\.$/,
+]
+
 export const test = base.extend<Options & Fixtures>({
   nativePicker: [false, { option: true }],
   problems: [async ({ baseURL, context, nativePicker }, use) => {
@@ -64,7 +71,7 @@ export const test = base.extend<Options & Fixtures>({
       page.on('dialog', dialog => void (dialog.type() === 'beforeunload' ? dialog.accept() : dialog.dismiss()))
     })
     await use(problems)
-    expect(problems).toEqual([])
+    expect(problems.filter(line => !NO_LONGER_NEEDED.some(harmless => harmless.test(line)))).toEqual([])
   }, { auto: true }],
 })
 

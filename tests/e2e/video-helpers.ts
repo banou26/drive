@@ -20,7 +20,7 @@ const LIBAV = '/player/libav-worker.js'
 export const libavWorkers = (page: Page) => {
   const started: { closed: boolean }[] = []
   page.on('worker', worker => {
-    if (new URL(worker.url()).pathname !== LIBAV) return
+    if (!worker.url().endsWith(LIBAV)) return
     const entry = { closed: false }
     started.push(entry)
     worker.on('close', () => {
@@ -55,11 +55,15 @@ export const dropThumbs = (page: Page, name: string) => within(page.evaluate(asy
 export const imageSources = (page: Page) =>
   within(page.locator('img').evaluateAll(images => images.map(image => image.getAttribute('src') ?? '')), 'image sources')
 
+/** Resolves once `video` plays, which takes a slow machine a while, as the player is fetched first. */
+export const playing = (video: Locator) =>
+  expect.poll(() => video.evaluate((element: HTMLVideoElement) => element.currentTime, null, { timeout: 20_000 }), { timeout: 20_000 }).toBeGreaterThan(0.2)
+
 /** Opens the video tile `tile` and waits until it plays. */
 export const play = async (page: Page, tile: Locator, name: string) => {
   await tile.click()
   const player = page.getByRole('dialog', { name }).locator('[data-player]')
-  await expect.poll(() => player.locator('video').evaluate((element: HTMLVideoElement) => element.currentTime), { timeout: 20_000 }).toBeGreaterThan(0.2)
+  await playing(player.locator('video'))
   return player
 }
 

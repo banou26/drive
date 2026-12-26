@@ -27,6 +27,7 @@ test('after a reload an upload needs its file, and only the same file completes 
 
 test.describe('with the platform picker', () => {
   test.use({ nativePicker: true })
+  test.skip(({ browserName }) => browserName !== 'chromium', 'only Chromium hands a page a file it can open again')
 
   test('an upload with a stored handle resumes after a reload with no picker', async ({ page }) => {
     await page.addInitScript(() => {

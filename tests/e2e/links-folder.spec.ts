@@ -25,15 +25,15 @@ const buildTrip = async (page: Page) => {
   await toFiles(page)
 }
 
-const shareFolder = async (page: Page, context: Parameters<typeof createLink>[1], name: string) => {
+const shareFolder = async (page: Page, name: string) => {
   await rowMenu(page, name, 'Share')
-  return createLink(page, context, 'folder')
+  return createLink(page, 'folder')
 }
 
 test('a folder link shows the folder as it was, keeps its place across a reload, and downloads exactly its files', async ({ page, context }) => {
   test.setTimeout(120_000)
   await buildTrip(page)
-  const link = await shareFolder(page, context, 'Trip')
+  const link = await shareFolder(page, 'Trip')
   await expect(linkDialog(page)).toContainText(/3 items · \w{3} \d{1,2}, \d{4}/)
   const other = await signedOut(page, context)
   await boot(other, link)
@@ -52,7 +52,8 @@ test('a folder link shows the folder as it was, keeps its place across a reload,
   await expect(listed(other)).toHaveText(['Day 1', 'notes.txt'])
   await other.goForward()
   await expect(listed(other)).toHaveText(['a.png', 'b.png'])
-  await other.reload()
+  // Playwright's own reload is a new visit in Firefox, which has no place yet.
+  await Promise.all([other.waitForEvent('load'), other.evaluate(() => location.reload())])
   await expect(listed(other)).toHaveText(['a.png', 'b.png'])
   expect(other.url()).toBe(link)
 
@@ -88,7 +89,7 @@ test('the link viewer shows markup as text and runs none of it', async ({ page, 
   const html = '<!doctype html><title>page</title><b id="bold">hi</b><img src="x" onerror="window.__ran = 1"><script>window.__ran = 2</script>'
   await folderWith(page, 'Pages', [['page.html', html]])
   await toFiles(page)
-  const link = await shareFolder(page, context, 'Pages')
+  const link = await shareFolder(page, 'Pages')
   const other = await signedOut(page, context)
   await boot(other, link)
   await listed(other).filter({ hasText: 'page.html' }).click()
@@ -103,7 +104,7 @@ test('stopping a folder link: the link opens nothing, the Shared section drops i
   await shell(page)
   await folderWith(page, 'Trip', [['a.png', A], ['notes.txt', NOTES]])
   await toFiles(page)
-  const link = await shareFolder(page, context, 'Trip')
+  const link = await shareFolder(page, 'Trip')
   const old = await linkObjects(page)
   expect(old).toHaveLength(4)
   await linkDialog(page).getByRole('button', { name: 'Stop sharing' }).click()
@@ -125,11 +126,11 @@ test('stopping a folder link: the link opens nothing, the Shared section drops i
   await expect.poll(() => page.getByRole('dialog', { name: 'a.png' }).getByRole('img').evaluate((image: HTMLImageElement) => image.naturalWidth), { timeout: 10_000 }).toBe(8)
 })
 
-test('a stop that fails half way leaves the link ending with Try again, which finishes it', async ({ page, context }) => {
+test('a stop that fails half way leaves the link ending with Try again, which finishes it', async ({ page }) => {
   await shell(page)
   await folderWith(page, 'Trip', [['a.png', A], ['notes.txt', NOTES]])
   await toFiles(page)
-  await shareFolder(page, context, 'Trip')
+  await shareFolder(page, 'Trip')
   await fake(page, 'failNext', 'objects.put', 'quota')
   await linkDialog(page).getByRole('button', { name: 'Stop sharing' }).click()
   await expect(linkDialog(page).getByRole('alert')).toHaveText('Not enough storage to finish stopping.', { timeout: 20_000 })
@@ -157,7 +158,6 @@ test('an unknown kind, and a folder link to an ordinary file, are not valid', as
   await expect(page.getByText('This link is not valid.')).toBeVisible()
 
   await shell(page)
-  await context.grantPermissions(['clipboard-read', 'clipboard-write'], { origin: new URL(page.url()).origin })
   await upload(page, [diskFile('a.png', A)])
   await expect(uploadRow(page, 'a.png')).toContainText('Done')
   await rowMenu(page, 'a.png', 'Share')
@@ -173,7 +173,7 @@ test('a file deleted for good after the link was made is still listed, and openi
   await shell(page)
   await folderWith(page, 'Trip', [['a.png', A], ['b.png', B]])
   await toFiles(page)
-  const link = await shareFolder(page, context, 'Trip')
+  const link = await shareFolder(page, 'Trip')
   await page.keyboard.press('Escape')
   await row(page, 'Trip').dblclick()
   await rowMenu(page, 'b.png', 'Move to trash')

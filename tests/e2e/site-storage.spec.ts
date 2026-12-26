@@ -152,20 +152,16 @@ test('a new document in the service\'s frame in the middle of an upload leaves t
 })
 
 test('a service that keeps a copy and answers an error does not get one more each time Drive is opened', async ({ page }) => {
-  let tries = 0
-  await page.route('**/__site/api/uploads/*/commit', async route => {
-    await route.fetch()
-    await route.fulfill({ status: 409 })
-    tries++
-  })
+  const tries = async () => (await serviceState(page)).refused
   await shell(page)
+  await control(page, 'refuse-commits')
   await uploaded(page, 'a.txt', 'one')
   await addSite(page, SITE, dialog => dialog.getByLabel('Encrypt files', { exact: true }).uncheck())
   await signIn(page)
   await storageMenu(page, SITE, 'Keep a copy here')
-  await expect.poll(() => tries, { timeout: 20_000 }).toBe(1)
+  await expect.poll(tries, { timeout: 20_000 }).toBe(1)
   await page.reload({ timeout: 15_000 })
-  await expect.poll(() => tries, { timeout: 20_000 }).toBe(2)
+  await expect.poll(tries, { timeout: 20_000 }).toBe(2)
   expect((await serviceState(page)).files).toEqual([expect.stringMatching(/^FKN Drive\/a \(f[0-9a-f]{7}\)\.txt$/), 'FKN Drive/a.txt'])
 })
 

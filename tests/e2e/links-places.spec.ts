@@ -69,7 +69,7 @@ test('an album link says where its photos were taken only when asked to, on its 
 
   const places = linkDialog(page).getByRole('checkbox', { name: 'Include places' })
   await expect(places).not.toBeChecked()
-  const without = await received(context, await createLink(page, context, 'album'))
+  const without = await received(context, await createLink(page, 'album'))
   expect(without.told).not.toMatch(WHERE)
   expect(without.bytes).toHaveLength(PLACED.length)
   expect(await placeIn(without.bytes)).toBeUndefined()
@@ -79,7 +79,7 @@ test('an album link says where its photos were taken only when asked to, on its 
 
   await linkDialog(page).getByRole('button', { name: 'Stop sharing' }).click()
   await places.check({ timeout: 20_000 })
-  const link = await createLink(page, context, 'album')
+  const link = await createLink(page, 'album')
   const included = await received(context, link)
   expect(included.told).toMatch(WHERE)
   expect(included.bytes).toEqual(PLACED)

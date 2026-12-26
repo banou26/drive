@@ -5,6 +5,7 @@ import type { BrowserContext, Page } from '@playwright/test'
 import { readFileSync } from 'node:fs'
 
 import { boot, diskFile, expect, fake, row, rowMenu, shell, test, upload, uploadRow } from './fixture'
+import { copyLink } from './link-helpers'
 import { png } from './make-media'
 
 const LINK = /^http:\/\/127\.0\.0\.1:\d+\/s\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})#([A-Za-z0-9_-]{43})\.[A-Za-z0-9_-]+$/
@@ -21,18 +22,13 @@ const objects = async (page: Page, link: string) => {
 const shareDialog = (page: Page) => page.getByRole('dialog', { name: 'Share' })
 
 /** Uploads `name` and creates its link from the row menu, leaving the Share dialog open. Answers the link. */
-const shared = async (page: Page, context: BrowserContext, name: string, content: Buffer) => {
-  await context.grantPermissions(['clipboard-read', 'clipboard-write'], { origin: new URL(page.url()).origin })
+const shared = async (page: Page, name: string, content: Buffer) => {
   await upload(page, [diskFile(name, content)])
   await expect(uploadRow(page, name)).toContainText('Done')
   await rowMenu(page, name, 'Share')
   await expect(shareDialog(page)).toContainText('Anyone with the link can open this file.')
   await shareDialog(page).getByRole('button', { name: 'Create link' }).click()
-  await shareDialog(page).getByRole('button', { name: 'Copy' }).click()
-  await expect(shareDialog(page).getByRole('button', { name: 'Copied' })).toBeVisible()
-  const link = await page.evaluate(() => navigator.clipboard.readText())
-  await expect(shareDialog(page).getByRole('textbox', { name: 'Link' })).toHaveValue(link)
-  return link
+  return copyLink(shareDialog(page))
 }
 
 const opensImage = async (page: Page, name: string) => {
@@ -42,7 +38,7 @@ const opensImage = async (page: Page, name: string) => {
 
 test('a link opens the file with no account, downloads it, and its report link carries no key', async ({ page, context }) => {
   await shell(page)
-  const link = await shared(page, context, 'sky.png', IMAGE)
+  const link = await shared(page, 'sky.png', IMAGE)
   const [, uuid, key] = LINK.exec(link) ?? []
   expect(uuid).toBeDefined()
   await fake(page, 'signOut')
@@ -74,7 +70,7 @@ test('the share page never starts the app, so no library is created', async ({ p
 
 test('stopping a share stores the file again, and the old link opens nothing', async ({ page, context }) => {
   await shell(page)
-  const link = await shared(page, context, 'sky.png', IMAGE)
+  const link = await shared(page, 'sky.png', IMAGE)
   const { linked, others: [thumbnail] } = await objects(page, link)
   expect(linked).toHaveLength(1)
   await shareDialog(page).getByRole('button', { name: 'Stop sharing' }).click()
@@ -96,7 +92,7 @@ test('stopping a share stores the file again, and the old link opens nothing', a
 
 test('deleting a shared file for good closes its link, though another file has the same bytes', async ({ page, context }) => {
   await shell(page)
-  const link = await shared(page, context, 'sky.png', IMAGE)
+  const link = await shared(page, 'sky.png', IMAGE)
   const before = await objects(page, link)
   expect(before.linked).toHaveLength(1)
   await page.keyboard.press('Escape')
@@ -117,9 +113,9 @@ test('deleting a shared file for good closes its link, though another file has t
   await expect.poll(() => page.getByRole('dialog', { name: 'same.png' }).getByRole('img').evaluate((image: HTMLImageElement) => image.naturalWidth)).toBe(8)
 })
 
-test('the Shared section lists a shared file until its link is stopped from the row menu', async ({ page, context }) => {
+test('the Shared section lists a shared file until its link is stopped from the row menu', async ({ page }) => {
   await shell(page)
-  await shared(page, context, 'sky.png', IMAGE)
+  await shared(page, 'sky.png', IMAGE)
   await page.keyboard.press('Escape')
   await page.getByRole('navigation', { name: 'Sections' }).getByRole('link', { name: 'Shared' }).click()
   await expect(page).toHaveTitle('Shared - Drive')
@@ -129,7 +125,7 @@ test('the Shared section lists a shared file until its link is stopped from the 
 
 test('with too little room, stopping fails and the old link keeps working', async ({ page, context }) => {
   await shell(page)
-  const link = await shared(page, context, 'sky.png', Buffer.concat([IMAGE, Buffer.alloc(20_000)]))
+  const link = await shared(page, 'sky.png', Buffer.concat([IMAGE, Buffer.alloc(20_000)]))
   await fake(page, 'setQuotaLimit', 25_000)
   await shareDialog(page).getByRole('button', { name: 'Stop sharing' }).click()
   await expect(shareDialog(page).getByRole('alert')).toHaveText('Not enough storage to stop sharing.')

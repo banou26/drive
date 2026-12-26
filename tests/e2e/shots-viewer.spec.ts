@@ -53,7 +53,6 @@ for (const theme of ['light', 'dark'] as const) {
       await shoot(page, `viewer-text-${tag}`)
       await page.keyboard.press('Escape')
 
-      await context.grantPermissions(['clipboard-read', 'clipboard-write'], { origin: new URL(page.url()).origin })
       await rowMenu(page, 'harbour.png', 'Share')
       const share = page.getByRole('dialog', { name: 'Share' })
       await expect(share.getByRole('button', { name: 'Create link' })).toBeVisible()
@@ -62,7 +61,7 @@ for (const theme of ['light', 'dark'] as const) {
       await expect(share.getByRole('textbox', { name: 'Link' })).toBeVisible()
       await share.getByRole('button', { name: 'Copy' }).click()
       await shoot(page, `share-dialog-shared-${tag}`)
-      const link = await page.evaluate(() => navigator.clipboard.readText())
+      const link = await share.getByRole('textbox', { name: 'Link' }).inputValue()
       await page.keyboard.press('Escape')
 
       const menu = page.getByRole('button', { name: 'Menu' })

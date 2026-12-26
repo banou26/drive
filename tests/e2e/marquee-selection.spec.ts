@@ -10,6 +10,10 @@ const boxOf = async (locator: ReturnType<typeof row>) => {
 }
 
 const toolbar = (page: Page) => page.getByRole('toolbar', { name: 'Selection' })
+/** Turns the wheel by `rows` of that height, a few at a time: Firefox goes a page at most with each turn. */
+const turnWheel = async (page: Page, rows: number, height: number) => {
+  for (let turned = 0; turned < Math.abs(rows); turned += 5) await page.mouse.wheel(0, Math.sign(rows) * 5 * height)
+}
 const gridCard = (page: Page, name: string) => grid(page).getByRole('gridcell', { name, exact: true })
 
 test('list view drag selection selects, shrinks live, keeps selection on mouseup, and chains into keyboard navigation', async ({ page }) => {
@@ -95,7 +99,8 @@ test('list view supports Shift+drag, Ctrl/Meta+drag, star buttons, and double-cl
   await expect(page.getByRole('navigation', { name: 'Folder path' })).toContainText('Docs')
 })
 
-test('virtualized list view keeps off-screen top rows selected when scrolling mid-drag', async ({ page }) => {
+test('virtualized list view keeps off-screen top rows selected when scrolling mid-drag', async ({ browserName, page }) => {
+  test.skip(browserName === 'webkit' && process.platform === 'linux', 'WebKit on Linux scrolls nothing while a button is held')
   await shell(page)
   await fake(page, 'seed', 60)
   await shell(page)
@@ -109,7 +114,7 @@ test('virtualized list view keeps off-screen top rows selected when scrolling mi
   await expect(row(page, 'file-00002.txt')).toHaveAttribute('aria-selected', 'true')
 
   // Keep the release row clear of the edge auto-scroll zone at any row height.
-  await page.mouse.wheel(0, 30 * b2.height)
+  await turnWheel(page, 30, b2.height)
   await expect.poll(() => grid(page).evaluate(element => element.scrollTop)).toBeGreaterThan(800)
   await expect(row(page, 'file-00035.txt')).toBeVisible()
   const b35 = await boxOf(row(page, 'file-00035.txt'))
@@ -190,7 +195,8 @@ test('grid view 2D rectangular drag selects across rows and columns, supports Sh
   await expect(toolbar(page)).toHaveCount(0)
 })
 
-test('upward drag keeps scroll position, sets active to topmost hit, and Escape cancels mid-drag', async ({ page }) => {
+test('upward drag keeps scroll position, sets active to topmost hit, and Escape cancels mid-drag', async ({ browserName, page }) => {
+  test.skip(browserName === 'webkit' && process.platform === 'linux', 'WebKit on Linux scrolls nothing while a button is held')
   await shell(page)
   await fake(page, 'seed', 60)
   await shell(page)
@@ -210,7 +216,7 @@ test('upward drag keeps scroll position, sets active to topmost hit, and Escape 
   await page.mouse.move(dragX, b35.y - 8, { steps: 4 })
   await expect(grid(page).locator('[data-marquee]')).toBeVisible()
 
-  await page.mouse.wheel(0, -15 * rowHeight)
+  await turnWheel(page, -15, rowHeight)
   await expect.poll(() => grid(page).evaluate(element => element.scrollTop)).toBeLessThanOrEqual(15 * rowHeight)
   await expect(row(page, 'file-00020.txt')).toBeVisible()
   await expect(row(page, 'file-00035.txt')).toHaveCount(0)
