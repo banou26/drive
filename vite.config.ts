@@ -264,8 +264,8 @@ export default defineConfig(() => {
           rules: {
             'no-restricted-imports': restrictedImports([
               {
-                group: ['*', '!./**', '!../*', '!../../domain/**', '!../../crypto/**', '!../../platform/port'],
-                message: 'src/backends imports only src/backends, src/domain, src/crypto and src/platform/port.',
+                group: ['*', '!./**', '!../*', '!../../domain/**', '!../../crypto/**', '!../../platform/port', '!@banou/ponyfill/fetch'],
+                message: 'src/backends/raw imports only src/backends, src/domain, src/crypto, src/platform/port and the fetch ponyfill.',
               },
             ]),
           },

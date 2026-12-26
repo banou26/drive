@@ -102,8 +102,8 @@ test('src/site.ts imports nothing', () => {
   expect(show(edges.filter(edge => edge.file === 'src/site.ts'))).toEqual([])
 })
 
-test('src/backends imports only src/backends, src/domain, src/crypto and src/platform/port', () => {
-  expect(leaving('src/backends', ['src/backends', 'src/domain', 'src/crypto'], ['src/platform/port'])).toEqual([])
+test('src/backends imports only src/backends, src/domain, src/crypto, src/platform/port and the fetch ponyfill', () => {
+  expect(leaving('src/backends', ['src/backends', 'src/domain', 'src/crypto'], ['src/platform/port', '@banou/ponyfill/fetch'])).toEqual([])
 })
 
 test('src/backends/site imports only src/backends, src/domain, src/crypto and src/platform/port', () => {
@@ -116,7 +116,7 @@ test('outside src/platform, only src/backends/relay-read.ts calls the relay, onl
     [...readFileSync(join(ROOT, file), 'utf8').matchAll(/([\w.]*)\bfetch\(/g)].map(match => `${file}: ${match[1]}fetch(`))
   calls.sort()
   expect(calls).toEqual([
-    'src/backends/raw/http.ts: globalThis.fetch(',
+    'src/backends/raw/http.ts: fetch(',
     'src/backends/relay-read.ts: allowed.fetch(',
     ...Array(3).fill('src/backends/site/google.ts: fetch('),
     'src/backends/site/onedrive.ts: fetch(',

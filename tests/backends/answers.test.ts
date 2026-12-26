@@ -17,6 +17,27 @@ const stores = {
   WebDAV: () => createWebDavStore({ kind: 'webdav', name: 'Nas', url: 'https://dav.example.test/files/', auth: null }),
 }
 
+test('a WebDAV redirect keeps the byte range and leaves the sign-in with the first server', async () => {
+  vi.stubGlobal('navigator', { vendor: 'Apple Computer, Inc.' })
+  const store = createWebDavStore({ kind: 'webdav', name: 'Nas', url: 'https://dav.example.test/files/', auth: { token: 'local-test' } })
+  const destination = 'https://files.example.test/movie'
+  const seen: Request[] = []
+  vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
+    const request = new Request(input, init)
+    seen.push(request)
+    if (request.url === destination) return new Response('abcd', { status: 206 })
+    return Object.defineProperties(new Response('whole', { headers: { 'content-length': String(512 * 1_048_576) } }), {
+      redirected: { value: true },
+      url: { value: destination },
+    })
+  })
+  expect(await new Response(store.read('movie', 1024, 1028)).text()).toBe('abcd')
+  expect(seen.map(request => [request.url, request.headers.get('range'), request.headers.get('authorization')])).toEqual([
+    ['https://dav.example.test/files/movie', 'bytes=1024-1027', 'Bearer local-test'],
+    [destination, 'bytes=1024-1027', null],
+  ])
+})
+
 describe('a host that never answers', () => {
   test.for(['S3', 'WebDAV'] as const)('%s: looking for a file and removing one are given up', async kind => {
     const limits: number[] = []

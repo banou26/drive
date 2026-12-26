@@ -1,5 +1,7 @@
 import type { RawError } from '../raw'
 
+import { fetch } from '@banou/ponyfill/fetch'
+
 import { concat, createQueue } from '../../crypto/bytes'
 import { rawError } from '../raw'
 
@@ -14,7 +16,7 @@ export const brief = () => AbortSignal.timeout(60_000)
 /** A browser fetch. A `TypeError` is the browser refusing the request (CORS, or no route), so it rejects `blocked`. */
 export const send = async (url: string, init: RequestInit): Promise<Response> => {
   try {
-    return await globalThis.fetch(url, init)
+    return await fetch(url, init)
   } catch (error) {
     if (init.signal?.aborted) throw init.signal.reason
     throw rawError(error instanceof TypeError ? 'blocked' : 'unavailable', `${init.method ?? 'GET'} ${url}: ${String(error)}`)
