@@ -10,6 +10,24 @@ const deadOwner = { hold: () => {}, alive: async () => false }
 const liveOwner = { hold: () => {}, alive: async (tab: string) => tab === 'tab-a' }
 
 describe('recover', () => {
+  test('a closed tab left its file in memory, and the device journal still names that job', async () => {
+    const first = await rig()
+    const release = first.platform.hold('objects.put')
+    const original = file('here.txt')
+    const a = first.start()
+    await a.add(picked([original]), null)
+    const id = a.view().jobs[0]!.id
+    a.close()
+    release()
+    const second = await rig({ journal: first.journal, tabId: 'hidden', presence: deadOwner })
+    const b = second.start()
+    await b.recover(new Map([[id, original]]))
+    await until(b, () => !b.busy())
+    expect(phases(b)).toEqual(['done'])
+    expect(second.put.calls()).toBe(1)
+    expect(await first.journal.all()).toEqual([])
+  })
+
   test('a stored job of a closed tab commits once', async () => {
     const shared = world()
     const journal = createMemoryJobStore()

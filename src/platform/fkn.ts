@@ -5,7 +5,7 @@ import type { AttachedPage, Platform, SignInOutcome, SignInRequest } from './por
 import { openAuthWindow } from '@banou/fkn-3p-auth'
 import { createGoogleAuthAdapter, DEFAULT_GOOGLE_INTERACTION_REASON } from '@banou/fkn-3p-auth/google'
 import { social } from '@banou/social'
-import { isExtensionExposed } from '@fkn/lib/extension'
+import { getBackgroundRun, isExtensionExposed, readExtensionHandshake, requestBackgroundRun, stopBackgroundRun } from '@fkn/lib/extension'
 
 import { createFknFiles, translate } from './fkn-files'
 
@@ -74,6 +74,15 @@ const signIn = (request: SignInRequest): Promise<SignInOutcome> => {
 
 export const createFknPlatform = (): Platform => ({
   ...createFknFiles(),
+  background: {
+    supported: () => {
+      const handshake = readExtensionHandshake()
+      return handshake.status === 'ok' && !!handshake.operations?.includes('backgroundRun')
+    },
+    running: getBackgroundRun,
+    start: reason => requestBackgroundRun({ reason }),
+    stop: stopBackgroundRun,
+  },
   frames: {
     extension: () => isExtensionExposed(),
     warm: () => void root().catch(() => {}),

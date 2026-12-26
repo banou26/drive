@@ -3,7 +3,8 @@
 import type { BrowserContext, Page } from '@playwright/test'
 
 import { go, storageMenu } from '../e2e-storage/rig'
-import { diskFile, expect, row, rowMenu, shell, test, upload, uploadRow, within } from './fixture'
+import { enableBackground, openBackground } from './background-helpers'
+import { diskFile, expect, fake, row, rowMenu, shell, test, upload, uploadRow, within } from './fixture'
 import { addFolder, folderRow } from './folder-helpers'
 
 test.skip(({ browserName }) => browserName !== 'chromium', 'only Chromium hands a page a folder')
@@ -109,6 +110,39 @@ test('one of two tabs keeps the folder, the other shows how it stands and goes o
   await change(other, { 'b.txt': 'two' })
   await go(other, 'Files')
   await expect(row(other, 'b.txt')).toBeVisible({ timeout: 40_000 })
+})
+
+test('the background page syncs a file added after the last tab closes, and Stop returns the folder to Drive', async ({ context, page }) => {
+  test.setTimeout(90_000)
+  await pickDisk(context)
+  await enableBackground(context)
+  await shell(page)
+  await change(page, { 'a.txt': 'one' })
+  await (await addFolder(page)).getByRole('button', { name: 'Add' }).click()
+  await expect(folderRow(page)).toContainText('Up to date', { timeout: 20_000 })
+  await expect(page.getByRole('switch', { name: 'Sync and upload with this tab closed' })).toBeChecked()
+  const hidden = await openBackground(context)
+  const owner = (tab: Page) => tab.evaluate(async () => {
+    const { held } = await navigator.locks.query()
+    const folder = held?.filter(lock => lock.name?.startsWith('drive:folder:')) ?? []
+    return folder.length === 1 ? folder[0]?.clientId : null
+  })
+  const first = await owner(page)
+  expect(first).toBeTruthy()
+  await page.close()
+  await change(hidden, { 'b.txt': 'two' })
+  await expect.poll(async () => (await fake(hidden, 'objectUrls')).length, { timeout: 40_000 }).toBe(2)
+  const second = await owner(hidden)
+  expect(second).toBeTruthy()
+  expect(second).not.toEqual(first)
+  const again = await context.newPage()
+  await shell(again)
+  await expect(row(again, 'b.txt')).toHaveCount(1)
+  expect(await owner(again)).toBe(second)
+  await hidden.close()
+  await change(again, { 'c.txt': 'three' })
+  await expect(row(again, 'c.txt')).toBeVisible({ timeout: 40_000 })
+  expect(await disk(again)).toEqual({ 'a.txt': 'one', 'b.txt': 'two', 'c.txt': 'three' })
 })
 
 test('a folder that is emptied at once is asked about, and one that is removed stays as it is', async ({ context, page }) => {

@@ -14,6 +14,7 @@ import { createStorage } from '../../src/app/storage'
 import { createMemoryLocalHandles } from '../../src/backends/local-handles'
 import { agree } from '../../src/domain/folder-agreed'
 import { childrenOf } from '../../src/domain/tree'
+import { FKN_BACKEND } from '../../src/domain/types'
 import { createMemoryJobStore } from '../../src/transfer/journal'
 import { open } from '../fake/directory'
 import { createDisk } from '../fake/disk'
@@ -98,10 +99,11 @@ const setup = async () => {
   const { held, locks } = memoryLocks()
   const handles = createMemoryLocalHandles()
   const tabs = new Set<(message: FolderMessage) => void>()
-  const tab = async () => {
+  const tab = async (inBackground = false) => {
     const device = await world.device()
     let own: ((message: FolderMessage) => void) | null = null
     const folders = createFolders(device.parts, {
+      inBackground,
       store: async () => store,
       handles,
       media: fakeMedia(),
@@ -180,6 +182,27 @@ test('another tab goes on once the one that did it is closed', async () => {
   await pass(MINUTE)
   expect(await inDrive()).toEqual(['b.txt'])
   expect(states(two)).toEqual([['My files', 'same', 0]])
+})
+
+test('the background page lets go of a folder when the default storage needs a service page', async () => {
+  const { held, tab } = await setup()
+  const hidden = await tab(true)
+  await hidden.folders.add(disk({}).handle, 'Local')
+  await pass(5_000)
+  expect(held.size).toBe(1)
+  const site = await hidden.storage.add({ kind: 'site', name: 'Service', provider: 'google-drive', jar: 'persistent', folder: 'FKN Drive', encrypted: true, mirror: false })
+  await hidden.storage.setPrimary(site)
+  await pass(10_000)
+  expect(held.size).toBe(0)
+  const visible = await tab()
+  await pass(5_000)
+  expect(held.size).toBe(1)
+  visible.close()
+  await pass(10_000)
+  expect(held.size).toBe(0)
+  await hidden.storage.setPrimary(FKN_BACKEND)
+  await pass(5_000)
+  expect(held.size).toBe(1)
 })
 
 test('what broke off when a tab was closed is gone from the folder once another one goes on', async () => {

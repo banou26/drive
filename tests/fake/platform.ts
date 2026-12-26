@@ -223,6 +223,7 @@ export const createFakePlatform = (server: FakeServer, options: FakeDeviceOption
   }
 
   const platform: Platform = {
+    background: { supported: () => false, running: async () => false, start: async () => 'unsupported', stop: async () => {} },
     account: {
       info: () =>
         call('account.info', false, account =>

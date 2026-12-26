@@ -10,6 +10,7 @@ import Button from '../shared/button'
 import ConfirmDialog from '../shared/confirm-dialog'
 import { formatSize } from '../shared/format'
 import AllowedApps from './allowed-apps'
+import BackgroundRun from './background-run'
 import FolderRow from './folder-row'
 import StorageDialog from './storage-dialog'
 import StorageRow from './storage-row'
@@ -125,6 +126,7 @@ const StoragePage = () => {
         ))}
         {folders.map(folder => <FolderRow key={folder.id} folder={folder} />)}
       </ul>
+      <BackgroundRun />
       <AllowedApps />
       <dl css={listStyle}>
         <dt>Files</dt>

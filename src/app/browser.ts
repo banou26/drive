@@ -9,6 +9,7 @@ import { clearSpool } from '../backends/raw/spool'
 import { browserChannel, browserLocks, keepSynced, pageChannel } from '../library/browser'
 import { createMediaWorker } from '../media/client'
 import { browserPresence } from '../transfer/browser'
+import { browserUploads } from '../transfer/browser-uploads'
 import { createIdbJobStore } from '../transfer/journal'
 import { createApp } from './app'
 
@@ -63,27 +64,28 @@ const seed = (): string => {
 }
 
 /** The one place the app meets the DOM: tab identity, cross-tab delivery, and when to sync. */
-export const startApp = (platform: Platform, providers: ReadonlyMap<string, SiteProvider>, frames: VideoFrames): App => {
+export const startApp = (platform: Platform, videoFrames: VideoFrames, providers?: ReadonlyMap<string, SiteProvider>): App => {
   const app = createApp(platform, {
     now: Date.now,
     origin: location.origin,
-    tabId: crypto.randomUUID(),
     channel: 'BroadcastChannel' in globalThis ? browserChannel : undefined,
     locks: navigator.locks ? browserLocks : undefined,
     presence: browserPresence(),
+    uploads: options => browserUploads(options, !providers),
     jobs: createIdbJobStore,
     handles: createIdbLocalHandles,
     folderChannel: 'BroadcastChannel' in globalThis ? libraryId => pageChannel(`drive:folders:${libraryId}`) : undefined,
     media: createMediaWorker(),
-    frames,
-    mount,
-    seen,
     seed: seed(),
-    providers,
+    frames: videoFrames,
+    ...(providers ? { providers, mount, seen } : { inBackground: true }),
   })
-  keepSynced(app.sync)
+  keepSynced(app.sync, providers ? undefined : () => {
+    const session = app.state().session
+    return !!session && (session.library.status() !== 'ready' || session.busy())
+  })
   void clearSpool()
-  window.addEventListener('beforeunload', event => {
+  if (providers) window.addEventListener('beforeunload', event => {
     if (app.state().session?.busy()) event.preventDefault()
   })
   return app

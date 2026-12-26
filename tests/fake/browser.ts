@@ -232,6 +232,7 @@ export const createBrowserPlatform = async (): Promise<Platform> => {
       setHourlyCreates: server.setHourlyCreates,
       failNext: (member: Member, code: PlatformErrorCode) => device.failNext(member, code),
       hold: device.hold,
+      held: device.held,
       advance: server.advance,
       filePaths: () => server.filePaths(current()),
       objectUrls: () => server.objectUrls(current()),
@@ -271,5 +272,6 @@ export const createBrowserPlatform = async (): Promise<Platform> => {
       },
     },
   })
-  return device
+  const background = (globalThis as { __background?: Platform['background'] }).__background
+  return background ? { ...device, background } : device
 }

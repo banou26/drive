@@ -53,4 +53,16 @@ describe('createIdbJobStore', () => {
     await store.remove('a')
     expect(await createIdbJobStore('lib', factory).all()).toEqual([{ job: job('b') }])
   })
+
+  test('a handoff saves the whole selection, never the bytes or an input handle', async () => {
+    const factory = fakeIndexedDB()
+    const journal = createIdbJobStore('lib', factory)
+    const selection = [
+      { job: job('a'), file: new File(['abc'], 'a.txt'), handle: uncloneable() },
+      { job: job('b'), file: new File(['def'], 'b.txt') },
+    ]
+    expect(await journal.assign(selection, 'hidden')).toBe(true)
+    expect(await createIdbJobStore('lib', factory).all()).toEqual(selection.map(({ job }) => ({ job: { ...job, owner: 'hidden' } })))
+    expect(await createIdbJobStore('lib', undefined).assign(selection, 'other')).toBe(false)
+  })
 })

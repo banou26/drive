@@ -24,10 +24,10 @@ export const browserChannel = (libraryId: string): Channel => {
 const SYNC_MS = 30_000
 
 /** Runs `sync` once the page is seen again or back online, and now and then while it is seen: nothing tells it what other devices store. */
-export const keepSynced = (sync: () => Promise<unknown>) => {
+export const keepSynced = (sync: () => Promise<unknown>, shouldPoll = () => document.visibilityState === 'visible') => {
   const run = () => void sync().catch(() => {})
   const runSeen = () => {
-    if (document.visibilityState === 'visible') run()
+    if (shouldPoll()) run()
   }
   document.addEventListener('visibilitychange', runSeen)
   window.addEventListener('online', run)

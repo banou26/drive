@@ -42,7 +42,7 @@ export const createUploads = (options: UploadsOptions): Uploads => {
     deviceZone: options.deviceZone ?? (() => -new Date(now()).getTimezoneOffset()),
   })
   const listeners = new Set<() => void>()
-  const sources = new Map<Id, Blob>()
+  const sources = new Map<Id, File>()
   const handles = new Map<Id, FileSystemFileHandle>()
   /** `quota` is the one known at its start: any read later counts its bytes already. */
   const flights = new Map<Id, { abort: AbortController, backendId: string, quota: Quota | null }>()
@@ -75,6 +75,10 @@ export const createUploads = (options: UploadsOptions): Uploads => {
     if (!job) return null
     const next = transition(job, event)
     if (next === job) return null
+    if (next.phase === 'done' || next.phase === 'cancelled') {
+      sources.delete(id)
+      handles.delete(id)
+    }
     jobs = jobs.map(existing => (existing.id === id ? next : existing))
     if (persist) void save(next)
     publish()
@@ -128,9 +132,9 @@ export const createUploads = (options: UploadsOptions): Uploads => {
       return
     }
     facts.forget(job.id)
+    const source = sources.get(job.id)
     if (!apply(job.id, { type: 'committed' })) return
     void options.refreshQuota().catch(() => {})
-    const source = sources.get(job.id)
     if (known.media && source) facts.thumbnail(job.contentId, source, known.media.kind)
     if (!isBusy()) facts.store()
   }
@@ -245,8 +249,6 @@ export const createUploads = (options: UploadsOptions): Uploads => {
     if (!job || !apply(id, { type: 'cancel' })) return
     flights.get(id)?.abort.abort()
     facts.forget(id)
-    sources.delete(id)
-    handles.delete(id)
     const stored = job.phase === 'stored' ? job.stored : null
     const remove = () => stored && backends().get(stored.replica.backendId)?.remove(stored.replica).catch(() => {})
     // Its file may be there: its creation batch is queued already, or it was made over a stored content that turned out to
@@ -270,13 +272,15 @@ export const createUploads = (options: UploadsOptions): Uploads => {
     return content !== undefined && !isLeaving(content)
   }
 
-  const recover = async () => {
-    const taken = await takeOver(journal, tabId, options.presence.alive, id => closed || find(id) !== undefined)
+  const recover = async (files?: ReadonlyMap<Id, File>) => {
+    const taken = await takeOver(journal, tabId, options.presence.alive, id => closed || find(id) !== undefined, files)
     if (closed) return
     const recovered: UploadJob[] = []
+    const saving: Promise<void>[] = []
     for (const { job, handle, file } of taken) {
+      if (find(job.id)) continue
       if (isMade(job)) {
-        void journal.remove(job.id).catch(() => {})
+        saving.push(journal.remove(job.id).catch(() => {}))
         continue
       }
       if (job.phase !== 'done' && job.phase !== 'cancelled') {
@@ -284,8 +288,10 @@ export const createUploads = (options: UploadsOptions): Uploads => {
         if (file) sources.set(job.id, file)
         recovered.push(job)
       }
-      void save(job)
+      saving.push(save(job))
     }
+    await Promise.all(saving)
+    if (closed) return
     insert(recovered)
     for (const job of recovered) {
       if (job.phase === 'stored' && job.stored) void commit({ ...job, stored: job.stored })
@@ -303,6 +309,8 @@ export const createUploads = (options: UploadsOptions): Uploads => {
     add: async (picked, parentId) => {
       const { drafts, planned } = planAdd(library.view(), picked, parentId, { owner: tabId, now: now(), newId })
       if (drafts.length > 0) void library.commit(drafts).catch(() => {})
+      if (planned.length && options.handOff && await options.handOff(planned)) return
+      if (closed) return
       await Promise.all(planned.map(({ job, handle }) => journal.put({ job, handle }).catch(() => {})))
       if (closed) return
       for (const { job, file, handle } of planned) {

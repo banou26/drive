@@ -26,6 +26,7 @@ const rules = readFileSync(join(root, '_headers'), 'utf8')
   .map(([pattern = '', ...lines]) => ({
     match: new RegExp(`^${pattern.trim().replace(/[.+?^${}()|[\]\\]/g, '\\$&').replace(/\*/g, '.*')}$`),
     headers: lines.map(line => {
+      if (line.trim().startsWith('! ')) return [line.trim(), '']
       const at = line.indexOf(':')
       return [line.slice(0, at).trim(), line.slice(at + 1).trim()]
     }),
@@ -49,9 +50,13 @@ createServer(async (req, res) => {
   const url = new URL(req.url ?? '/', 'http://localhost')
   if (await siteOf(req)(req, res, url)) return
   const pathname = url.pathname
-  const file = fileFor(pathname) ?? join(root, 'index.html')
+  const file = fileFor(pathname) ?? fileFor(`${pathname}.html`) ?? join(root, 'index.html')
   for (const rule of rules) {
-    if (rule.match.test(pathname)) for (const [name, value] of rule.headers) res.setHeader(name, value)
+    if (!rule.match.test(pathname)) continue
+    for (const [name, value] of rule.headers) {
+      if (name.startsWith('! ')) res.removeHeader(name.slice(2))
+      else res.appendHeader(name, value)
+    }
   }
   res.setHeader('content-type', TYPES[extname(file)] ?? 'application/octet-stream')
   res.end(readFileSync(file))

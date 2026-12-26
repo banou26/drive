@@ -10,6 +10,8 @@ export type StoredJob = { job: UploadJob, handle?: FileSystemFileHandle }
 export type JobStore = {
   all: () => Promise<StoredJob[]>
   put: (job: StoredJob) => Promise<void>
+  /** Gives a whole selection to another page in one transaction. A memory-only store cannot do that. */
+  assign: (jobs: readonly StoredJob[], owner: string) => Promise<boolean>
   remove: (id: Id) => Promise<void>
 }
 
@@ -20,6 +22,7 @@ export const createMemoryJobStore = (): JobStore => {
     put: async stored => {
       jobs.set(stored.job.id, stored)
     },
+    assign: async () => false,
     remove: async id => {
       jobs.delete(id)
     },
@@ -43,9 +46,23 @@ export const createIdbJobStore = (libraryId: string, factory: IDBFactory | undef
     const database = await db()
     if (!database) return false
     const transaction = database.transaction(STORE, 'readwrite')
-    change(transaction.objectStore(STORE))
+    try {
+      change(transaction.objectStore(STORE))
+    } catch (error) {
+      transaction.abort()
+      throw error
+    }
     await done(transaction)
     return true
+  }
+  const put = (store: IDBObjectStore, { job, handle }: StoredJob) => {
+    try {
+      store.put(handle ? { job, handle } : { job }, job.id)
+    } catch (error) {
+      // The input picker's handle cannot be cloned. Its job is still worth keeping.
+      if (!handle || !(error instanceof DOMException) || error.name !== 'DataCloneError') throw error
+      store.put({ job }, job.id)
+    }
   }
   return {
     all: async () => {
@@ -54,14 +71,11 @@ export const createIdbJobStore = (libraryId: string, factory: IDBFactory | undef
       return request(database.transaction(STORE, 'readonly').objectStore(STORE).getAll() as IDBRequest<StoredJob[]>)
     },
     put: async stored => {
-      const keep = (value: StoredJob) => write(store => store.put(value, value.job.id))
-      // A handle the browser cannot store throws on clone; the job is still worth keeping without it.
-      const kept = await keep(stored).catch((error: unknown) => {
-        if (!stored.handle) throw error
-        return keep({ job: stored.job })
-      })
-      if (!kept) await fallback.put(stored)
+      if (!await write(store => put(store, stored))) await fallback.put(stored)
     },
+    assign: (jobs, owner) => write(store => {
+      for (const { job, handle } of jobs) put(store, { job: { ...job, owner }, handle })
+    }),
     remove: async id => {
       if (!await write(store => store.delete(id))) await fallback.remove(id)
     },
@@ -90,12 +104,15 @@ export const takeOver = async (
   tabId: string,
   alive: (tabId: string) => Promise<boolean>,
   skip: (id: Id) => boolean,
+  files?: ReadonlyMap<Id, File>,
 ): Promise<Array<StoredJob & { file?: File }>> => {
   const taken: Array<StoredJob & { file?: File }> = []
   for (const { job, handle } of await journal.all()) {
     if (skip(job.id) || (job.owner !== tabId && await alive(job.owner))) continue
     const adopted = transition(job, { type: 'adopt', owner: tabId })
-    const file = adopted.phase === 'queued' && handle ? await fileOf(handle, adopted) : null
+    const file = adopted.phase === 'queued' || adopted.phase === 'failed'
+      ? files?.get(job.id) ?? (handle && await fileOf(handle, adopted))
+      : null
     const next = adopted.phase === 'queued' && !file ? transition(adopted, { type: 'lost' }) : adopted
     taken.push({ job: next, ...(handle ? { handle } : {}), ...(file ? { file } : {}) })
   }

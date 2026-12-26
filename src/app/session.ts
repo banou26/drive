@@ -55,6 +55,7 @@ export type QuotaStore = { subscribe: (listener: () => void) => () => void, get:
 /** Everything one signed-in account uses. Never reused for another account. */
 export type Session = {
   account: AccountInfo
+  background: Platform['background']
   library: Library
   /** The backends the library's current view names. */
   backends: () => ReadonlyMap<string, Backend>
@@ -99,6 +100,8 @@ export type Session = {
 
 export type SessionOptions = {
   platform: Platform
+  /** The extension's page handles transfers only. Nobody can answer a sign-in or permission question there. */
+  inBackground?: boolean
   account: AccountInfo
   now: () => number
   /** The origin links are made under. */
@@ -107,6 +110,7 @@ export type SessionOptions = {
   channel?: (libraryId: string) => Channel
   locks?: Locks
   presence: Presence
+  uploads?: typeof createUploads
   jobs: (libraryId: string) => JobStore
   /** Hashing, media and pictures, off the page. The session closes them. */
   media: MediaTools
@@ -176,6 +180,7 @@ const whenKnown = <T>(library: Library, make: (libraryId: string) => T): () => P
 const deferredJournal = (get: () => Promise<JobStore>): JobStore => ({
   all: async () => (await get()).all(),
   put: async job => (await get()).put(job),
+  assign: async (jobs, owner) => (await get()).assign(jobs, owner),
   remove: async id => (await get()).remove(id),
 })
 
@@ -200,6 +205,7 @@ export const createSession = (options: SessionOptions): Session => {
   // A link made while another is ending could name a copy about to be replaced.
   const oneAtATime = serial()
   const { platform, now } = options
+  const hold = options.presence.hold(options.tabId)
   let crawlRef: CrawlStore | null = null
   let started = false
   const library = createLibrary({
@@ -209,7 +215,7 @@ export const createSession = (options: SessionOptions): Session => {
     locks: options.locks,
     flushDelay: options.flushDelay,
     onListing: listing => {
-      if (!started) crawlRef?.prefetch(listing)
+      if (!started && !options.inBackground) crawlRef?.prefetch(listing)
     },
   })
   const handles = deferredHandles(whenKnown(library, options.handles ?? createMemoryLocalHandles))
@@ -224,7 +230,7 @@ export const createSession = (options: SessionOptions): Session => {
   const refresh = () => quota.refresh().catch(() => {})
   const packs = createPackWriter({ parts: { library, backends } })
   const videos = options.frames ? createVideoThumbs({ parts: { library, backends }, media: options.media, frames: options.frames }) : undefined
-  const uploads = createUploads({
+  const uploads = (options.uploads ?? createUploads)({
     library,
     backends,
     journal,
@@ -252,6 +258,7 @@ export const createSession = (options: SessionOptions): Session => {
   const pictures = createFactFinder({ media: options.media, packs, videos, deviceZone: () => 0 })
   const folders = createFolders(parts, {
     store: whenKnown(library, options.folders ?? createFolderStore),
+    inBackground: options.inBackground,
     handles,
     media: options.media,
     health,
@@ -281,7 +288,7 @@ export const createSession = (options: SessionOptions): Session => {
     const all = folders.view()
     sayIdle(all.length === 0 && uploads.view().pause === null ? undefined : !isBusy() && all.every(({ status }) => status !== 'working'))
   }
-  const stopLooking = [folders, uploads, library].map(({ subscribe }) => subscribe(lookIdle))
+  const stopLooking = options.inBackground ? [] : [folders, uploads, library].map(({ subscribe }) => subscribe(lookIdle))
   const storage = createStorage(parts, {
     relay: platform.relay,
     handles,
@@ -303,7 +310,7 @@ export const createSession = (options: SessionOptions): Session => {
   let uploading = false
   const stopUploads = uploads.subscribe(() => {
     const busy = uploads.busy()
-    if (uploading && !busy) backfill.kick()
+    if (uploading && !busy && !options.inBackground) backfill.kick()
     uploading = busy
   })
   let collecting: ReturnType<typeof setTimeout> | undefined
@@ -320,23 +327,29 @@ export const createSession = (options: SessionOptions): Session => {
   }
 
   const stop = library.subscribe(() => {
-    if (library.view() !== seen) {
+    if (!options.inBackground && library.view() !== seen) {
       seen = library.view()
       reconciler.kick()
     }
     if (started || library.status() !== 'ready') return
     started = true
+    // A message can arrive in another tab before the browser has granted this tab's presence lock.
+    const recover = async () => {
+      if (!hold || await hold.ready) await uploads.recover()
+    }
+    void recover().catch(() => {})
+    void refresh()
+    if (options.inBackground) return
     reconciler.kick()
     backfill.kick()
     void crawl.load().catch(() => {})
-    void uploads.recover()
     void sweepTrash(parts, now()).catch(() => {}).then(finishLinks)
-    void refresh()
     collecting = setTimeout(() => void collect({ ...parts, journal }, now()).catch(() => {}), options.collectDelay ?? 60_000)
   })
 
   return {
     account: options.account,
+    background: platform.background,
     library,
     backends,
     uploads,
@@ -370,6 +383,7 @@ export const createSession = (options: SessionOptions): Session => {
       stop()
       stopUploads()
       uploads.close()
+      hold?.release()
       for (const stopOne of stopLooking) stopOne()
       sayIdle()
       folders.close()

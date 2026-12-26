@@ -13,6 +13,33 @@ afterEach(() => {
   vi.useRealTimers()
 })
 
+test('a page only announces itself once it holds its lock, and signing out releases it', async () => {
+  const server = createFakeServer()
+  const device = createFakePlatform(server, { account: 'alice' })
+  const lock = Promise.withResolvers<boolean>()
+  const release = vi.fn()
+  const store = createMemoryJobStore()
+  const read = vi.spyOn(store, 'all')
+  const session = createSession({
+    platform: device,
+    account: (await device.account.info())!,
+    now: server.time,
+    origin: 'https://drive.example',
+    tabId: 'hidden',
+    inBackground: true,
+    presence: { hold: () => ({ ready: lock.promise, release }), alive: async () => false },
+    jobs: () => store,
+    media: fakeMedia(),
+  })
+  await session.library.sync()
+  expect(session.library.status()).toBe('ready')
+  expect(read).not.toHaveBeenCalled()
+  lock.resolve(true)
+  await vi.waitFor(() => expect(read).toHaveBeenCalledTimes(1))
+  session.close()
+  expect(release).toHaveBeenCalledTimes(1)
+})
+
 test('files for FKN storage wait while FKN does not answer, and go on by themselves once it does', async () => {
   vi.useFakeTimers({ shouldAdvanceTime: true, toFake: ['setTimeout', 'clearTimeout'] })
   const server = createFakeServer()

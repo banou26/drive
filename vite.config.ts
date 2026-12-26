@@ -65,7 +65,7 @@ const buildWorker = async (outDir: string, write: boolean): Promise<string> => {
 // Storage the person adds is reached from the browser, at any https host or on this machine.
 // A site storage's frames are FKN's own pages; only the test build frames Google's and Microsoft's origins itself,
 // through the e2e routes that stand in for them.
-const csp = (scriptHash: string | null, mock: boolean) =>
+const csp = (scriptHash: string | null, mock: boolean, ancestors = "'none'") =>
   [
     'default-src \'self\'',
     `script-src 'self' 'wasm-unsafe-eval'${scriptHash ? ` 'sha256-${scriptHash}'` : ''}`,
@@ -79,7 +79,7 @@ const csp = (scriptHash: string | null, mock: boolean) =>
     'object-src \'none\'',
     'base-uri \'none\'',
     'form-action \'none\'',
-    'frame-ancestors \'none\'',
+    `frame-ancestors ${ancestors}`,
   ].join('; ')
 
 const headers = (scriptHash: string | null, mock: boolean) => `/*
@@ -87,6 +87,11 @@ const headers = (scriptHash: string | null, mock: boolean) => `/*
   Referrer-Policy: no-referrer
   X-Content-Type-Options: nosniff
   Content-Security-Policy: ${csp(scriptHash, mock)}
+
+/background
+  ! X-Frame-Options
+  ! Content-Security-Policy
+  Content-Security-Policy: ${csp(scriptHash, mock, 'chrome-extension://ffeddppgmgpnjagcklkfefpdnaoefckf')}
 
 /sw.js
   Cache-Control: no-store
@@ -141,29 +146,20 @@ const vendorAssets = (): Plugin => ({
 
 const serviceWorker = (mock: boolean): Plugin => {
   let outDir = 'build'
-  const preloadAssets = async (html: string): Promise<string> => {
-    const assetsDir = resolve(outDir, 'assets')
-    const entryName = /<script type="module"[^>]*src="\/assets\/([^"]+\.js)"/.exec(html)?.[1]
-    if (!entryName) return html
-    const entryCode = await readFile(resolve(assetsDir, entryName), 'utf8').catch(() => null)
-    const fknChunk = entryCode ? /\bimport\(\s*[`'"]\.\/(fkn-[\w-]+\.js)[`'"]\s*\)/.exec(entryCode)?.[1] : null
-    if (!fknChunk) return html
-    const seen = new Set<string>()
+  const preloadAssets = (html: string, bundle: Rollup.OutputBundle): string => {
+    const platform = resolve('src/platform/fkn.ts')
+    const entry = Object.values(bundle).find(chunk => chunk.type === 'chunk' && chunk.moduleIds.includes(platform))
+    if (!entry) return html
+    const queue = new Set([entry.fileName])
     const links: string[] = []
-    const queue = [fknChunk]
-    for (let at = 0; at < queue.length; at++) {
-      const name = queue[at]
-      if (!name || seen.has(name)) continue
-      seen.add(name)
-      const code = await readFile(resolve(assetsDir, name), 'utf8').catch(() => null)
-      if (!code || code.includes('Duplex')) continue
-      if (!html.includes(`/assets/${name}`)) links.push(name)
-      for (const match of code.matchAll(/(?:\bfrom|\bimport)\s*["']\.\/([^"']+\.js)["']/g)) {
-        if (match[1]) queue.push(match[1])
-      }
+    for (const name of queue) {
+      const chunk = bundle[name]
+      if (chunk?.type !== 'chunk' || chunk.code.includes('Duplex')) continue
+      if (!html.includes(`/${name}`)) links.push(name)
+      for (const dependency of chunk.imports) queue.add(dependency)
     }
     if (links.length === 0) return html
-    const tags = links.map(name => `    <link rel="modulepreload" crossorigin href="/assets/${name}">`).join('\n')
+    const tags = links.map(name => `    <link rel="modulepreload" crossorigin href="/${name}">`).join('\n')
     return html.replace('  </head>', `${tags}\n  </head>`)
   }
   return {
@@ -182,11 +178,13 @@ const serviceWorker = (mock: boolean): Plugin => {
         }, next)
       })
     },
-    writeBundle: async () => {
+    writeBundle: async (_, bundle) => {
       await buildWorker(outDir, true)
+      const { name, version, main, keywords, fkn } = JSON.parse(await readFile(resolve('package.json'), 'utf8'))
+      await writeFile(resolve(outDir, 'package.json'), JSON.stringify({ name, version, main, keywords, fkn: { backgroundRun: fkn.backgroundRun } }))
       let html = await readFile(resolve(outDir, 'index.html'), 'utf8')
       if (!mock) {
-        const nextHtml = await preloadAssets(html)
+        const nextHtml = preloadAssets(html, bundle)
         if (nextHtml !== html) {
           html = nextHtml
           await writeFile(resolve(outDir, 'index.html'), html)
@@ -381,6 +379,7 @@ export default defineConfig(() => {
     build: {
       target: 'esnext',
       outDir: 'build',
+      rolldownOptions: { input: { index: resolve('index.html'), background: resolve('background.html') } },
     },
     worker: { plugins: () => [bundledFrom()] },
     plugins: lazyPlugins(() => [

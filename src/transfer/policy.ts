@@ -20,6 +20,9 @@ export type LeavingCopy = { contentId: Id, replica: Replica }
 /** Whether the person has this storage, FKN's own included. */
 export const isAdded = (view: LibraryView, backendId: string) => backendId === FKN_BACKEND || view.backends.has(backendId)
 
+/** The extension's hidden page cannot open another service's sign-in or storage frames. */
+export const needsServicePage = (view: LibraryView) => view.backends.get(view.storage.primary)?.kind === 'site'
+
 /** Where every content should be stored: the primary first, then each mirror, then FKN when it mirrors. Each once. */
 export const targetsOf = (view: LibraryView): string[] => {
   const { primary, fknMirror } = view.storage

@@ -128,6 +128,13 @@ export type SocialShare = { ok: true, sent: boolean } | { ok: false, reason: 'bl
  * `relay` is `cloud.fetch`. `frames` is `attachFrame`. `social` is `@banou/social`, which runs on `@fkn/lib`.
  */
 export type Platform = {
+  /** A page the FKN extension keeps running while the browser is open. Only a press may start it. */
+  background: {
+    supported: () => boolean
+    running: () => Promise<boolean>
+    start: (reason: string) => Promise<'granted' | 'denied' | 'not-declared' | 'gesture-required' | 'unsupported'>
+    stop: () => Promise<void>
+  }
   account: {
     info: () => Promise<AccountInfo | null>
     login: () => Promise<boolean>

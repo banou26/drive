@@ -1,12 +1,12 @@
+import type { App } from './app/app'
 import type { ToWorker } from './sw/protocol'
 
 import { Global } from '@emotion/react'
 import { createRoot } from 'react-dom/client'
 
-import { startApp } from './app/browser'
-import { loadPlatform } from './platform'
 import { mayReload } from './reload-guard'
 import { site } from './site'
+import { startDrive } from './start'
 import { AppContext } from './ui/context'
 import Root from './ui/root'
 import { applyTheme, getThemePref, globalThemeCss } from './ui/theme'
@@ -37,10 +37,7 @@ if ('serviceWorker' in navigator) {
 
 applyTheme(getThemePref())
 
-const start = async () => {
-  const { platform, providers } = await loadPlatform()
-  const app = startApp(platform, providers, (file, options) => import('./ui/viewer/video-frames').then(module => module.videoFrames(file, options)))
-  if (import.meta.env.VITE_DRIVE_MOCK === '1') Object.assign(globalThis, { __driveApp: app })
+const render = (app: App) => {
   const root = document.createElement('div')
   root.id = 'drive-root'
   document.body.appendChild(root)
@@ -53,4 +50,4 @@ const start = async () => {
 }
 
 if (location.pathname.startsWith('/s/')) void import('./share').then(module => module.default())
-else void start()
+else void startDrive(render)

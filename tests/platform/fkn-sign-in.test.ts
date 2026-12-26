@@ -20,13 +20,20 @@ const lib = vi.hoisted(() => ({
 }))
 
 const socialLib = vi.hoisted(() => ({ share: vi.fn() }))
+const extension = vi.hoisted(() => ({
+  isExtensionExposed: () => false,
+  readExtensionHandshake: vi.fn(),
+  requestBackgroundRun: vi.fn(),
+  getBackgroundRun: vi.fn(),
+  stopBackgroundRun: vi.fn(),
+}))
 
 vi.mock('@fkn/lib', () => lib)
 vi.mock('@banou/social', () => ({ social: socialLib }))
 vi.mock('@fkn/lib/account', () => ({}))
 vi.mock('@fkn/lib/cloud/fetch', () => ({ fetch: () => Promise.reject(new Error('unused')) }))
 vi.mock('@fkn/lib/cloud/fs', () => ({}))
-vi.mock('@fkn/lib/extension', () => ({ isExtensionExposed: () => false }))
+vi.mock('@fkn/lib/extension', () => extension)
 vi.mock('@fkn/lib/storage', () => ({}))
 
 /** A window as `attachFrame({ window })` resolves it, driven by `state.signedIn`, `state.rejected`, and `emitDocument()`, with every call recorded. */
@@ -126,6 +133,30 @@ beforeEach(() => {
 
 afterEach(() => {
   vi.useRealTimers()
+})
+
+test('only a current extension that lists backgroundRun can be asked, on the press itself', async () => {
+  const { background } = await platform()
+  for (const handshake of [
+    { status: 'absent' },
+    { status: 'outdated', operations: ['backgroundRun'] },
+    { status: 'ok', operations: null },
+    { status: 'ok', operations: ['fetch'] },
+  ]) {
+    extension.readExtensionHandshake.mockReturnValueOnce(handshake)
+    expect(background.supported()).toBe(false)
+  }
+  extension.readExtensionHandshake.mockReturnValueOnce({ status: 'ok', operations: ['backgroundRun'] })
+  expect(background.supported()).toBe(true)
+  expect(extension.requestBackgroundRun).not.toHaveBeenCalled()
+  extension.requestBackgroundRun.mockResolvedValue('granted')
+  const answer = background.start('Keep uploading')
+  expect(extension.requestBackgroundRun).toHaveBeenCalledWith({ reason: 'Keep uploading' })
+  expect(await answer).toBe('granted')
+  extension.getBackgroundRun.mockResolvedValue(false)
+  expect(await background.running()).toBe(false)
+  await background.stop()
+  expect(extension.stopBackgroundRun).toHaveBeenCalledTimes(1)
 })
 
 describe('before the library has loaded', () => {

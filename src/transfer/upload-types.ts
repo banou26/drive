@@ -6,7 +6,7 @@ import type { Quota } from '../platform/port'
 import type { UploadJob } from './job'
 import type { JobStore } from './journal'
 import type { PackWriter } from './packs'
-import type { Picked } from './plan'
+import type { Picked, Planned } from './plan'
 import type { VideoThumbs } from './video-thumbs'
 
 export type { Picked }
@@ -16,8 +16,11 @@ export type Pause = 'quota' | 'rate' | 'object-cap' | 'away' | null
 
 export type UploadsView = { jobs: readonly UploadJob[], pause: Pause }
 
-/** Which tabs are open: `hold` marks this one alive until it closes. */
-export type Presence = { hold: (tabId: string) => void, alive: (tabId: string) => Promise<boolean> }
+/** Which tabs have this library open. A sign-out releases its lock too. */
+export type Presence = {
+  hold: (tabId: string) => void | { ready: Promise<boolean>, release: () => void }
+  alive: (tabId: string) => Promise<boolean>
+}
 
 export type Uploads = {
   subscribe: (listener: () => void) => () => void
@@ -33,8 +36,8 @@ export type Uploads = {
   clearFinished: () => void
   /** Whether this tab has queued, uploading or stored jobs. */
   busy: () => boolean
-  /** Takes over the journal's jobs of tabs that are gone. Called once, when the library is ready. */
-  recover: () => Promise<void>
+  /** Takes over the journal's jobs of tabs that are gone, or those assigned to this one. */
+  recover: (files?: ReadonlyMap<Id, File>) => Promise<void>
   close: () => void
 }
 
@@ -43,6 +46,8 @@ export type UploadsOptions = {
   /** The backends the library's current view names. Uploads go to its primary. */
   backends: () => ReadonlyMap<string, Backend>
   journal: JobStore
+  /** Resolves true only when another page has the files and owns the journal entries. */
+  handOff?: (planned: readonly Planned[]) => Promise<boolean>
   tabId: string
   presence: Presence
   /** The last known quota, `null` before the first read. */

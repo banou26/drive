@@ -18,6 +18,7 @@ const text = files
   .join('\n')
 const read = name => (existsSync(join(dir, name)) ? readFileSync(join(dir, name), 'utf8') : '')
 const html = read('index.html')
+const background = read('background.html')
 const headers = read('_headers')
 const worker = read('sw.js')
 const policy = /Content-Security-Policy: (.*)/.exec(headers)?.[1] ?? ''
@@ -25,6 +26,17 @@ const directives = policy.split(';').map(directive => directive.trim())
 const hash = `'sha256-${createHash('sha256').update(brokerFrameScript).digest('base64')}'`
 
 check(html !== '', 'index.html is missing')
+const pkg = JSON.parse(readFileSync('package.json', 'utf8'))
+const manifest = JSON.parse(read('package.json') || '{}')
+check(manifest.name === pkg.name && manifest.version === pkg.version && manifest.main === pkg.main
+  && manifest.keywords?.includes('fkn-type:app') && manifest.fkn?.backgroundRun?.page === '/background'
+  && manifest.fkn.backgroundRun.everyHours === undefined, 'the site does not declare a continuous background run')
+check(/<script type="module"[^>]*src="\/assets\/background-[\w-]+\.js"/.test(background), 'the background page is missing its script')
+check(directives.includes("frame-ancestors 'none'") && headers.startsWith('/*\n  X-Frame-Options: DENY\n'), 'the app can be framed')
+const hiddenPolicy = policy.replace("frame-ancestors 'none'", 'frame-ancestors chrome-extension://ffeddppgmgpnjagcklkfefpdnaoefckf')
+check(headers.includes(`\n/background\n  ! X-Frame-Options\n  ! Content-Security-Policy\n  Content-Security-Policy: ${hiddenPolicy}\n`),
+  'only the FKN extension should be able to frame the background page')
+check(background.includes(brokerFrameScript) === !fake, 'the background page has the wrong broker')
 // Strings only the site mocks and the e2e routes' eval channel carry; neither belongs in a build.
 for (const marker of ['rootFolder0', 'perm-0123', 'can\'t scan this file', 'od-drive-0123', 'odtok-']) check(!text.includes(marker), `the site mock (${marker}) is in the build`)
 check(text.includes('drive.usercontent.google.com'), 'the Google Drive provider is missing')
@@ -45,6 +57,7 @@ if (fake) {
   check(!text.includes('drive-fake-eval'), 'the eval channel of the routed Google frames is present')
   check(!text.includes('The message cannot take these'), 'the picker of the package is present')
   check(html.includes(brokerFrameScript), 'the broker frame script is not inlined')
+  check(/<link rel="modulepreload"[^>]+href="\/assets\/fkn-/.test(html), 'the FKN platform is not preloaded')
   check(headers.includes(hash), 'the policy does not allow the broker frame script hash')
 }
 check(headers.includes('Content-Security-Policy: default-src \'self\''), '_headers has no policy')

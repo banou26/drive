@@ -13,6 +13,7 @@ import { folded } from '../domain/name'
 import { isFile } from '../domain/types'
 import { createFolderDisk } from '../transfer/folder-disk'
 import { createFolderSync } from '../transfer/folder-sync'
+import { needsServicePage } from '../transfer/policy'
 import { serial } from './serial'
 
 export { canMoveFiles } from '../transfer/folder-disk'
@@ -81,6 +82,7 @@ export const createFolders = (parts: Parts, deps: {
   refreshQuota?: () => Promise<void>
   onBrought?: (contentId: Id, file: File) => void
   locks?: Locks
+  inBackground?: boolean
   channel?: FolderChannel
   now?: () => number
   newId?: () => Id
@@ -155,15 +157,22 @@ export const createFolders = (parts: Parts, deps: {
     await Promise.race([Promise.all(stopping), sleep(PATIENCE_MS)])
   }
 
+  const canRun = () => !deps.inBackground || !needsServicePage(library.view())
+  let available = canRun()
   const load = async () => {
     const found = await (await deps.store()).all()
     if (isClosed) return
     list = found.sort((a, b) => a.name.localeCompare(b.name) || a.id.localeCompare(b.id))
-    for (const folder of list) if (!runners.has(folder.id)) run(folder)
+    if (available) for (const folder of list) if (!runners.has(folder.id)) run(folder)
     publish()
   }
 
   const inTurn = serial()
+  const stopFollowing = deps.inBackground && library.subscribe(() => {
+    if (canRun() === available) return
+    available = canRun()
+    void inTurn(() => available ? load() : stop()).catch(() => {})
+  })
   /** All that `write` relies on it has to look at itself: another change can come before it, as after a double click. */
   const change = (write: (store: FolderStore) => Promise<void>) => inTurn(async () => {
     await stop()
@@ -261,6 +270,7 @@ export const createFolders = (parts: Parts, deps: {
     overlaps: isKept,
     close: () => {
       isClosed = true
+      if (stopFollowing) stopFollowing()
       stopListening?.()
       for (const { stop: end } of runners.values()) void end()
       listeners.clear()
