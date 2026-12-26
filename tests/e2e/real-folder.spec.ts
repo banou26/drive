@@ -8,7 +8,7 @@ import { basename, dirname, join, relative, sep } from 'node:path'
 
 import { chromium } from '@playwright/test'
 
-import { detectChromePath } from '../../playwright.config'
+import { chromiumLaunch } from '../../playwright.config'
 import { go } from '../e2e-storage/rig'
 import { diskFile, expect, rename, row, rowMenu, shell, test as base, upload, uploadRow, within } from './fixture'
 import { addFolder, folderRow } from './folder-helpers'
@@ -73,10 +73,8 @@ const test = base.extend({
   context: async ({ baseURL }, use, info) => {
     const profile = info.outputPath('profile')
     allow(profile, baseURL ?? '', folderOf(info))
-    const executablePath = detectChromePath()
     const context = await chromium.launchPersistentContext(profile, {
-      ...(executablePath ? { executablePath } : { channel: 'chromium' }),
-      args: ['--mute-audio'],
+      ...chromiumLaunch,
       baseURL,
       headless: true,
       locale: 'en-US',

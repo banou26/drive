@@ -89,7 +89,8 @@ test('a video plays with its subtitles in the player, fetched only when it opens
     element.pause()
     element.currentTime = 1
   })
-  await expect.poll(() => canvasPainted(player.locator('.subtitles canvas')), { timeout: 10_000 }).toBe(true)
+  // Firefox can stall for ten seconds if drawImage reads the canvas while the subtitle worker starts.
+  await expect.poll(() => canvasPainted(player.locator('.subtitles canvas:not([data-pending])')), { timeout: 10_000 }).toBe(true)
 
   // Any evaluate grants the page a user activation, so the direct link is opened and watched without one.
   await context.addInitScript(() => document.addEventListener('playing', event => {
