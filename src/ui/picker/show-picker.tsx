@@ -11,7 +11,7 @@ import { applyTheme, globalThemeCss } from '../theme'
 import PickerRoot from './picker-root'
 
 /** What the app that shows the picker gives it. */
-export type PickerHost = {
+type PickerHost = {
   theme: { mode: 'light' | 'dark' }
   /** How many links it still takes. */
   max: number

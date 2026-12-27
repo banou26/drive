@@ -20,7 +20,7 @@ const restrictedImports = (patterns: Pattern[]): ['error', { patterns: Pattern[]
 
 const LIB_ONLY_IN_FKN: Pattern = {
   regex: '^(@fkn/lib|@banou/fkn-3p-auth|@banou/social)(/|$)',
-  message: 'Only src/platform imports @fkn/lib and the packages built on it (@banou/fkn-3p-auth, @banou/social).',
+  message: 'Only the platform adapters and package entry points import FKN or its integrations.',
 }
 const NO_TESTS: Pattern = { regex: '(^|/)tests/', message: 'Shipping code does not import from tests/.' }
 
@@ -218,7 +218,7 @@ export default defineConfig(() => {
           rules: { 'no-restricted-imports': restrictedImports([LIB_ONLY_IN_FKN, NO_TESTS]) },
         },
         {
-          files: ['src/platform/fkn.ts', 'src/platform/fkn-files.ts', 'src/package/index.ts', 'src/package/serve-picker.ts'],
+          files: ['src/platform/fkn.ts', 'src/platform/fkn-files.ts', 'src/package/index.ts', 'src/package/attach.ts'],
           rules: { 'no-restricted-imports': restrictedImports([NO_TESTS]) },
         },
         {

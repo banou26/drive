@@ -49,7 +49,7 @@ test('the scan sees the imports it checks', () => {
 
 test('@fkn/lib is imported only by src/platform, and by the package for the apps that connect to it', () => {
   const lib = edges.filter(edge => /^@fkn\/lib(\/|$)/.test(edge.specifier) && !within(edge.file, 'src/platform'))
-  expect(show(lib)).toEqual(['index', 'serve-picker'].map(name => `src/package/${name}.ts -> @fkn/lib/packages`))
+  expect(show(lib)).toEqual(['src/package/index.ts -> @fkn/lib/packages'])
 })
 
 test('@banou/fkn-3p-auth is imported only by src/platform/fkn.ts, both its entries', () => {
@@ -59,10 +59,9 @@ test('@banou/fkn-3p-auth is imported only by src/platform/fkn.ts, both its entri
 })
 
 // It loads @fkn/lib, which connects to fkn.app on import: anywhere else, the test build would talk to the real FKN.
-test('@banou/social is imported only by src/platform/fkn.ts', () => {
+test('@banou/social is imported only by src/platform/fkn.ts, and by the picker that Social shows', () => {
   const social = edges.filter(edge => /^@banou\/social(\/|$)/.test(edge.specifier))
-  expect(show(social.filter(edge => edge.file !== 'src/platform/fkn.ts'))).toEqual([])
-  expect(social.length).toBeGreaterThan(0)
+  expect(show(social).sort()).toEqual(['src/package/attach.ts -> @banou/social', 'src/platform/fkn.ts -> @banou/social'])
 })
 
 test('src/domain imports only src/domain, src/crypto only src/crypto', () => {
