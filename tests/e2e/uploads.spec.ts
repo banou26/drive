@@ -1,4 +1,6 @@
 // Uploads survive a reload through the journal, with a file handle where the platform gives one, and pause on a full account.
+import type { App } from '../../src/app/app'
+
 import { diskFile, expect, fake, row, shell, test, upload, uploadRow } from './fixture'
 
 test('after a reload an upload needs its file, and only the same file completes it', async ({ page }) => {
@@ -56,6 +58,17 @@ test.describe('with the platform picker', () => {
     await expect(row(page, 'handle.txt')).toBeVisible()
     expect(chooser).toBe(false)
   })
+})
+
+test('an upload goes on without Resume when the space has already come back', async ({ page }) => {
+  await shell(page)
+  await fake(page, 'setQuotaLimit', 2_000)
+  await page.evaluate(() => (window as unknown as { __driveApp: App }).__driveApp.state().session!.quota.refresh())
+  await fake(page, 'setQuotaLimit', 1_000_000_000)
+  await upload(page, [diskFile('fits.txt', 'z'.repeat(10_000))])
+  await expect(uploadRow(page, 'fits.txt')).toContainText('Done')
+  await expect(row(page, 'fits.txt')).toHaveCount(1)
+  expect(await fake(page, 'objectUrls')).toHaveLength(1)
 })
 
 test('a full account pauses uploads, and Resume finishes them once there is room', async ({ page }) => {

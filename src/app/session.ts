@@ -237,7 +237,11 @@ export const createSession = (options: SessionOptions): Session => {
     tabId: options.tabId,
     presence: options.presence,
     quota: quota.get,
-    refreshQuota: quota.refresh,
+    refreshQuota: async ({ reclaim } = {}) => {
+      // A quota read alone does not release the space of an upload whose page has closed.
+      if (reclaim) await platform.objects.list({ limit: 1 })
+      await quota.refresh()
+    },
     media: options.media,
     packs,
     videos,

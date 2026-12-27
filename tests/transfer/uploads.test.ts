@@ -1,5 +1,5 @@
 // Uploads are the one way bytes enter the account, so each limit the platform enforces has to end in a state the UI can show.
-import { describe, expect, test } from 'vite-plus/test'
+import { describe, expect, test, vi } from 'vite-plus/test'
 
 import { createFknBackend, sealedSize } from '../../src/backends/fkn'
 import { FKN_BACKEND } from '../../src/domain/types'
@@ -112,9 +112,11 @@ describe('pauses', () => {
 
   test('ends with the last file that waits, and is not looked at any more', async () => {
     const setup = await rig()
+    await setup.server.setQuotaLimit(0)
     const uploads = setup.start()
     setup.setQuota({ usedBytes: 0, limitBytes: 0, remaining: 0 })
     await uploads.add(picked([file('a.txt'), file('b.txt')]), null)
+    await until(uploads, () => uploads.view().pause === 'quota')
     const [one, other] = uploads.view().jobs
     uploads.cancel(one!.id)
     expect(uploads.view().pause).toBe('quota')
@@ -136,12 +138,15 @@ describe('pauses', () => {
     await until(uploads, () => phases(uploads)[0] === 'done')
   })
 
-  test('the last known quota keeps 4 MiB free before a put starts', async () => {
+  test('the rechecked quota keeps 4 MiB free before a put starts', async () => {
     const setup = await rig()
+    await setup.server.setQuotaLimit(setup.server.usedBytes(ACCOUNT) + sealedSize(10) + 4 * MIB - 1)
     const uploads = setup.start()
     setup.setQuota({ usedBytes: 0, limitBytes: 0, remaining: sealedSize(10) + 4 * MIB - 1 })
     await uploads.add(picked([file('ten.bytes!', '0123456789')]), null)
-    expect(uploads.view().pause).toBe('quota')
+    await until(uploads, () => uploads.view().pause === 'quota')
+    expect(uploads.view().jobs[0]).toMatchObject({ phase: 'queued', attempts: 0 })
+    expect(setup.timers.filter(timer => timer.live).map(timer => timer.ms)).toEqual([300_000])
     expect(setup.put.calls()).toBe(0)
     setup.setQuota({ usedBytes: 0, limitBytes: 0, remaining: sealedSize(10) + 4 * MIB })
     uploads.resume()
@@ -150,20 +155,152 @@ describe('pauses', () => {
   })
 })
 
+describe('a quota check before pausing', () => {
+  const full = { usedBytes: 500, limitBytes: 500, remaining: 0 }
+
+  test('one check covers new arrivals and cancellation while it waits', async () => {
+    const setup = await rig()
+    setup.setQuota(full)
+    const check = Promise.withResolvers<void>()
+    const refreshQuota = vi.fn(() => check.promise)
+    const uploads = setup.start({ refreshQuota })
+    await uploads.add(picked([file('first.txt')]), null)
+    await uploads.add(picked([file('second.txt'), file('third.txt')]), null)
+    uploads.cancel(uploads.view().jobs[0]!.id)
+    expect(uploads.view().pause).toBe(null)
+    expect(setup.put.calls()).toBe(0)
+    expect(refreshQuota.mock.calls).toEqual([[{ reclaim: true }]])
+    check.resolve()
+    await until(uploads, () => uploads.view().pause !== null)
+    expect(uploads.view().pause).toBe('quota')
+    expect(phases(uploads)).toEqual(['cancelled', 'queued', 'queued'])
+    expect(refreshQuota).toHaveBeenCalledTimes(1)
+    expect(setup.timers.filter(timer => timer.live).map(timer => timer.ms)).toEqual([300_000])
+  })
+
+  test.for(['cancel', 'close'])('a late answer after %s cannot start a file or schedule a retry', async action => {
+    const setup = await rig()
+    setup.setQuota(full)
+    const check = Promise.withResolvers<void>()
+    const refreshQuota = vi.fn(() => check.promise)
+    const uploads = setup.start({ refreshQuota })
+    await uploads.add(picked([file('first.txt')]), null)
+    expect(refreshQuota).toHaveBeenCalledTimes(1)
+    if (action === 'cancel') uploads.cancel(uploads.view().jobs[0]!.id)
+    else uploads.close()
+    setup.setQuota({ usedBytes: 0, limitBytes: 8 * MIB, remaining: 8 * MIB })
+    check.resolve()
+    await new Promise(resolve => setTimeout(resolve))
+    expect(setup.put.calls()).toBe(0)
+    expect(uploads.view().pause).toBe(null)
+    expect(setup.timers.filter(timer => timer.live)).toEqual([])
+  })
+
+  test('a lost connection waits for storage instead of reporting a full account', async () => {
+    const setup = await rig()
+    setup.setQuota(full)
+    const refreshQuota = vi.fn(async () => {
+      setup.setQuota(await setup.platform.files.quota())
+    }).mockRejectedValueOnce(platformError('unavailable', 'Offline'))
+    const uploads = setup.start({ refreshQuota })
+    await uploads.add(picked([file('lost.txt')]), null)
+    await until(uploads, () => uploads.view().pause !== null)
+    expect(uploads.view()).toMatchObject({ pause: 'away', jobs: [{ phase: 'queued', attempts: 0 }] })
+    expect(setup.put.calls()).toBe(0)
+    expect(setup.timers.filter(timer => timer.live).map(timer => timer.ms)).toEqual([5_000])
+    setup.fire(5_000)
+    await until(uploads, () => phases(uploads)[0] === 'done')
+    expect(setup.put.calls()).toBe(1)
+  })
+
+  test('a refusal while waiting for the first part keeps its own pause', async () => {
+    const setup = await rig()
+    const refreshQuota = vi.fn(async () => {})
+    const uploads = setup.start({ refreshQuota })
+    const release = setup.platform.hold('objects.put')
+    await setup.server.setHourlyCreates(0)
+    const first = file('first.txt')
+    setup.setQuota({ ...full, remaining: sealedSize(first.size) + 4 * MIB })
+    await uploads.add(picked([first, file('next.txt')]), null)
+    release()
+    await until(uploads, () => uploads.view().pause === 'rate')
+    expect(refreshQuota).not.toHaveBeenCalled()
+    expect(setup.put.calls()).toBe(1)
+    expect(setup.timers.filter(timer => timer.live).map(timer => timer.ms)).toEqual([300_000])
+  })
+})
+
 describe('the reserve with uploads in flight', () => {
+  test('a recheck waits for both reservations, even when the balance changes in between', async () => {
+    const setup = await rig()
+    const first = file('one.bytes!', '0123456789')
+    const cost = sealedSize(first.size)
+    const remaining = 4 * MIB + 3 * cost - 1
+    setup.setQuota({ usedBytes: 0, limitBytes: remaining, remaining })
+    const refreshQuota = vi.fn(async () => {
+      setup.setQuota({ usedBytes: 2 * cost, limitBytes: remaining, remaining: remaining - 2 * cost })
+    })
+    const progress: ((loaded: number) => void)[] = []
+    setup.backends.set(FKN_BACKEND, {
+      ...setup.put.backend,
+      put: (_, options) => {
+        progress.push(options!.onProgress!)
+        return new Promise(() => {})
+      },
+    })
+    const uploads = setup.start({ refreshQuota })
+    await uploads.add(picked([first, file('two.bytes!'), file('tri.bytes!')]), null)
+    expect(refreshQuota).not.toHaveBeenCalled()
+    setup.setQuota({ usedBytes: cost, limitBytes: remaining, remaining: remaining - cost })
+    progress[0]!(1)
+    expect(refreshQuota).not.toHaveBeenCalled()
+    expect(progress).toHaveLength(2)
+    progress[1]!(1)
+    await until(uploads, () => !!uploads.view().pause || phases(uploads)[2] === 'uploading')
+    expect(uploads.view().pause).toBe('quota')
+    expect(phases(uploads)).toEqual(['uploading', 'uploading', 'queued'])
+    expect(refreshQuota.mock.calls).toEqual([[{ reclaim: true }]])
+  })
+
+  test('a put with no progress report releases the check when it ends', async () => {
+    const setup = await rig()
+    setup.backends.set(FKN_BACKEND, {
+      ...setup.put.backend,
+      put: (data, options) => setup.put.backend.put(data, { ...options, onProgress: undefined }),
+    })
+    const first = file('one.bytes!')
+    setup.setQuota({ usedBytes: 0, limitBytes: 0, remaining: 4 * MIB + sealedSize(first.size) })
+    const release = setup.platform.hold('objects.put')
+    const refreshQuota = vi.fn(async () => {
+      setup.setQuota(await setup.platform.files.quota())
+    })
+    const uploads = setup.start({ refreshQuota })
+    await uploads.add(picked([first, file('two.bytes!')]), null)
+    expect(phases(uploads)).toEqual(['uploading', 'queued'])
+    release()
+    await until(uploads, () => phases(uploads).every(phase => phase === 'done'))
+    expect(refreshQuota).toHaveBeenCalledWith({ reclaim: true })
+    expect(setup.put.calls()).toBe(2)
+  })
+
   test('a put still running counts against the room left', async () => {
     const setup = await rig()
-    const uploads = setup.start()
+    const uploads = setup.start({ refreshQuota: async () => {
+      // The updated remaining amount already excludes the first upload.
+      setup.setQuota({ usedBytes: 0, limitBytes: 0, remaining: sealedSize(10) + 4 * MIB - 1 })
+    } })
     let calls = 0
     setup.backends.set(FKN_BACKEND, {
       ...setup.put.backend,
-      put: () => {
+      put: (_, options) => {
         calls++
+        options?.onProgress?.(1)
         return new Promise(() => {})
       },
     })
     setup.setQuota({ usedBytes: 0, limitBytes: 0, remaining: 2 * sealedSize(10) + 4 * MIB - 1 })
     await uploads.add(picked([file('one.bytes!', '0123456789'), file('two.bytes!', '0123456789')]), null)
+    await until(uploads, () => uploads.view().pause === 'quota')
     expect(uploads.view().pause).toBe('quota')
     expect(calls).toBe(1)
     expect(phases(uploads)).toEqual(['uploading', 'queued'])

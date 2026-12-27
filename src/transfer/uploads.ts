@@ -44,13 +44,14 @@ export const createUploads = (options: UploadsOptions): Uploads => {
   const listeners = new Set<() => void>()
   const sources = new Map<Id, File>()
   const handles = new Map<Id, FileSystemFileHandle>()
-  /** `quota` is the one known at its start: any read later counts its bytes already. */
+  /** The quota reading at the start does not include this upload. */
   const flights = new Map<Id, { abort: AbortController, backendId: string, quota: Quota | null }>()
   let jobs: UploadJob[] = []
   let pause: Pause = null
   let current: UploadsView = { jobs, pause }
   let pauseTimer: (() => void) | null = null
   let looks = 0
+  let quotaCheck: 'waiting' | 'reading' | null = null
   let progressTimer: (() => void) | null = null
   let closed = false
 
@@ -181,6 +182,7 @@ export const createUploads = (options: UploadsOptions): Uploads => {
       if (!before || !next || next === before) return
       jobs = jobs.map(existing => (existing.id === job.id ? next : existing))
       progressTimer ??= schedule(publish, PROGRESS_MS)
+      if (quotaCheck === 'waiting' && !before.loaded && loaded) pump()
     }
     const place = placeFor(library.view(), backend.id, placeOfJob(library.view(), job))
     backend.put(source, { place, signal: abort.signal, onProgress }).then(
@@ -217,12 +219,33 @@ export const createUploads = (options: UploadsOptions): Uploads => {
     })
   }
 
-  const pump = () => {
+  const checkQuota = async () => {
+    // A quota read can beat another upload's reservation. The first accepted part confirms it.
+    if ([...flights].some(([id, flight]) => flight.backendId === FKN_BACKEND && !find(id)?.loaded)) {
+      quotaCheck = 'waiting'
+      return
+    }
+    quotaCheck = 'reading'
+    let shortage: 'quota' | 'away' = 'quota'
+    try {
+      await options.refreshQuota({ reclaim: true })
+    } catch (error) {
+      if ((errorCode(error) ?? 'unavailable') === 'unavailable') shortage = 'away'
+    }
+    quotaCheck = null
+    // The file, the other uploads and even the default storage can have changed while FKN answered.
+    pump(shortage)
+  }
+
+  const pump = (ifStillShort?: 'quota' | 'away') => {
     // With nothing left that waits, there is nothing to look for either.
     if (pause !== null && !jobs.some(({ phase }) => phase === 'queued')) return resume()
-    while (!closed && pause === null && flights.size < PARALLEL) {
+    while (!closed && quotaCheck !== 'reading' && pause === null && flights.size < PARALLEL) {
       const job = jobs.find(candidate => candidate.phase === 'queued' && !flights.has(candidate.id))
-      if (!job) return
+      if (!job) {
+        quotaCheck = null
+        return
+      }
       const source = sources.get(job.id)
       if (!source) {
         apply(job.id, { type: 'lost' })
@@ -233,7 +256,11 @@ export const createUploads = (options: UploadsOptions): Uploads => {
       const quota = backend.id === FKN_BACKEND ? options.quota() : null
       const flying = [...flights].reduce((sum, [id, flight]) =>
         sum + (flight.backendId === FKN_BACKEND && flight.quota === quota ? sealedSize(find(id)?.size ?? 0) : 0), 0)
-      if (quota && sealedSize(job.size) + flying > roomIn(quota)) return setPause('quota')
+      if (quota && (quotaCheck === 'waiting' || sealedSize(job.size) + flying > roomIn(quota))) {
+        if (ifStillShort) return setPause(ifStillShort)
+        return void checkQuota()
+      }
+      quotaCheck = null
       start(job, source, backend)
     }
   }

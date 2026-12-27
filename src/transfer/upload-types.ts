@@ -54,8 +54,8 @@ export type UploadsOptions = {
   presence: Presence
   /** The last known quota, `null` before the first read. */
   quota: () => Quota | null
-  /** Rejects while FKN does not answer. */
-  refreshQuota: () => Promise<void>
+  /** On a shortage, first let FKN release reservations left by closed pages. */
+  refreshQuota: (options?: { reclaim?: boolean }) => Promise<void>
   /** Hashes and describes every file as it uploads, and makes the pictures of photos. */
   media: MediaTools
   /** Where the pictures of uploaded photos go. Without one, none are made. */

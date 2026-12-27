@@ -2,6 +2,7 @@
 import { afterEach, expect, test, vi } from 'vite-plus/test'
 
 import { createSession } from '../../src/app/session'
+import { sealedSize } from '../../src/backends/fkn'
 import { platformError } from '../../src/platform/port'
 import { createMemoryJobStore } from '../../src/transfer/journal'
 import { createFakePlatform } from '../fake/platform'
@@ -11,6 +12,48 @@ import { atRest, file, phases, picked, until } from '../transfer/helpers'
 
 afterEach(() => {
   vi.useRealTimers()
+})
+
+test('a nearly full account can use the room of a closed upload before starting the next one', async () => {
+  const server = createFakeServer()
+  const device = createFakePlatform(server, { account: 'alice' })
+  const session = createSession({
+    platform: device,
+    account: (await device.account.info())!,
+    now: server.time,
+    origin: 'https://drive.example',
+    tabId: 'tab',
+    presence: { hold: () => {}, alive: async () => false },
+    jobs: createMemoryJobStore,
+    media: fakeMedia(),
+    flushDelay: 0,
+  })
+  try {
+    await session.library.sync()
+    const next = file('next.txt')
+    await server.setQuotaLimit(server.usedBytes('alice') + 4 * 1_048_576 + sealedSize(next.size))
+    const previous = await server.seedObject({ owner: 'alice', size: next.size, head: new Uint8Array(), key: 'unused' })
+    server.state.objects.get(previous)!.status = 'uploading'
+    await session.quota.refresh()
+    const original = device.objects.list
+    const list = vi.spyOn(device.objects, 'list').mockImplementation(async options => {
+      server.state.objects.delete(previous)
+      return original(options)
+    })
+    const quota = vi.spyOn(device.files, 'quota')
+    const put = vi.spyOn(device.objects, 'put')
+    const { uploads } = session
+    await uploads.add(picked([next]), null)
+    await until(uploads, () => !!uploads.view().pause || !uploads.busy())
+    expect(list.mock.calls).toEqual([[{ limit: 1 }]])
+    expect(list).toHaveBeenCalledBefore(quota)
+    expect(quota).toHaveBeenCalledBefore(put)
+    expect(put).toHaveBeenCalledTimes(1)
+    expect(uploads.view()).toMatchObject({ pause: null, jobs: [{ phase: 'done', attempts: 0 }] })
+    expect(server.objectUrls('alice')).toHaveLength(1)
+  } finally {
+    session.close()
+  }
 })
 
 test('a page only announces itself once it holds its lock, and signing out releases it', async () => {
