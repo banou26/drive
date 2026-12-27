@@ -41,7 +41,10 @@ const place = (anchor: Anchor, width: number, height: number) => {
   const gap = element ? GAP : 0
   const left = box.left + width > innerWidth - EDGE ? box.right - width : box.left
   const top = box.bottom + gap + height > innerHeight - EDGE ? box.top - gap - height : box.bottom + gap
-  return { left: Math.max(EDGE, Math.min(left, innerWidth - width - EDGE)), top: Math.max(EDGE, top) }
+  return {
+    left: Math.max(EDGE, Math.min(left, innerWidth - width - EDGE)),
+    top: Math.max(EDGE, Math.min(top, innerHeight - height - EDGE)),
+  }
 }
 
 const itemsOf = (menu: HTMLElement | null) => [...(menu?.querySelectorAll<HTMLElement>('[role^="menuitem"]:not(:disabled)') ?? [])]
@@ -68,8 +71,16 @@ const Menu = ({ anchor, label, onClose, children }: Props) => {
   useLayoutEffect(() => {
     const menu = ref.current
     if (!menu) return
-    setPosition(place(anchor, menu.offsetWidth, menu.offsetHeight))
-  }, [anchor])
+    const width = innerWidth
+    const positionMenu = () => {
+      // Focusing an item can dismiss the on-screen keyboard and resize the window.
+      if (innerWidth !== width) return latest.current()
+      setPosition(place(anchor, menu.offsetWidth, menu.offsetHeight))
+    }
+    positionMenu()
+    window.addEventListener('resize', positionMenu)
+    return () => window.removeEventListener('resize', positionMenu)
+  }, [anchor, latest])
 
   const placed = position !== null
   useLayoutEffect(() => {
@@ -95,16 +106,13 @@ const Menu = ({ anchor, label, onClose, children }: Props) => {
       event.stopPropagation()
       latest.current()
     }
-    const away = () => latest.current()
     trigger?.addEventListener('click', toggle, true)
     document.addEventListener('pointerdown', outside, true)
     document.addEventListener('keydown', escape)
-    window.addEventListener('resize', away)
     return () => {
       trigger?.removeEventListener('click', toggle, true)
       document.removeEventListener('pointerdown', outside, true)
       document.removeEventListener('keydown', escape)
-      window.removeEventListener('resize', away)
     }
   }, [anchor, latest])
 

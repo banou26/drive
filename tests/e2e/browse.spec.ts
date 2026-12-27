@@ -81,6 +81,35 @@ test.describe('touch', () => {
   test.use({ hasTouch: true, isMobile: true, viewport: { width: 360, height: 740 } })
   test.skip(({ browserName }) => browserName === 'firefox', 'Playwright has no phone of Firefox')
 
+  test('the file menu stays open as the search keyboard goes away', async ({ page }) => {
+    await shell(page)
+    await fake(page, 'seed', 3)
+    await shell(page)
+    const name = 'file-00001.txt'
+    const search = page.getByRole('searchbox')
+    await search.fill(name)
+    await expect(search).toBeFocused()
+    const more = row(page, name).getByRole('button', { name: 'More' })
+    await more.tap()
+    const menu = page.getByRole('menu', { name, exact: true })
+    await expect(menu.getByRole('menuitem', { name: 'Open', exact: true })).toBeFocused()
+    await page.keyboard.press('ArrowDown')
+    const item = menu.getByRole('menuitem', { name: 'Download', exact: true })
+    await expect(item).toBeFocused()
+
+    // The keyboard can change just the visual viewport, leaving the window dimensions alone.
+    await page.evaluate(() => window.dispatchEvent(new Event('resize')))
+    await expect(item).toBeFocused()
+    await page.setViewportSize({ width: 360, height: 820 })
+    await expect(item).toBeFocused()
+    await page.setViewportSize({ width: 360, height: 360 })
+    await expect(menu).toBeInViewport({ ratio: 1 })
+    await expect(item).toBeFocused()
+    await page.setViewportSize({ width: 740, height: 360 })
+    await expect(menu).toHaveCount(0)
+    await expect(more).toBeFocused()
+  })
+
   test('a visible menu and single-tap open in both layouts, with multi-selection by icon', async ({ page }) => {
     await shell(page)
     await fake(page, 'seed', 3)
@@ -108,6 +137,21 @@ test.describe('touch', () => {
       await page.keyboard.press('Escape')
     }
   })
+})
+
+test('a shorter window keeps the menu in reach even when its row is below the screen', async ({ page }) => {
+  await page.setViewportSize({ width: 1000, height: 900 })
+  await shell(page)
+  await fake(page, 'seed', 12)
+  await shell(page)
+  const name = 'file-00012.txt'
+  await row(page, name).click({ button: 'right' })
+  const menu = page.getByRole('menu', { name, exact: true })
+  await expect(menu).toBeVisible()
+  await page.setViewportSize({ width: 1000, height: 340 })
+  await expect(menu).toBeInViewport({ ratio: 1 })
+  await menu.getByRole('menuitem', { name: 'Rename' }).click()
+  await expect(page.getByRole('dialog', { name: 'Rename' })).toBeVisible()
 })
 
 test('upload progress and undo stay reachable together on a phone', async ({ page }) => {
