@@ -182,11 +182,14 @@ export const onedriveAgent: SiteAgent = (port, options) => {
           if (token) return token
           await new Promise(resolve => setTimeout(resolve, REFRESH_POLL_MS))
         }
-        throw unavailable('OneDrive did not provide a session token.')
       } finally {
         onRefresh = null
         port.postMessage('refreshed')
       }
+      // FKN omits documents outside the attachment's hosts, including Microsoft's signed-out landing page.
+      // Ask OneDrive once more after closing the page. Silence alone does not mean the person signed out.
+      await probe()
+      throw unavailable('OneDrive did not provide a session token.')
     })()
     refreshing = running
     running.finally(() => {

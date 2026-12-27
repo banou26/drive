@@ -145,6 +145,18 @@ describe('signing in and token refresh', () => {
     expect(rig.fake.open()).toBe(1)
   })
 
+  test('a sign-out during renewal is recognized even when FKN reports no document', async () => {
+    const rig = await onedriveRig({ preloadToken: false })
+    rig.onedrive.state.before = request => {
+      if (request.url !== ONEDRIVE.appUrl) return
+      rig.onedrive.signOut()
+      return hold()
+    }
+    await expect(rig.store.size('a.txt')).rejects.toMatchObject({ code: 'denied' })
+    expectClosedRefresh(rig)
+    expect(rig.session.status()).toBe('signed-out')
+  })
+
   test('ending the storage closes both pages while OneDrive loads', async () => {
     const rig = await onedriveRig({ preloadToken: false })
     rig.onedrive.state.before = request => request.url === ONEDRIVE.appUrl ? hold() : undefined
