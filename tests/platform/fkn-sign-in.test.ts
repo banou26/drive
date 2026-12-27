@@ -417,6 +417,21 @@ test('an attach hands attachFrame its iframe, domains, jar, blank page and onClo
   expect(lib.attachFrame.mock.calls[0]?.[0]).toEqual({ iframe, domains: REQUEST.domains, cookies: 'persistent', blank: { url: 'https://files.example.test/' }, onClose })
 })
 
+test('an attached page reports the origin of each document until the listener stops', async () => {
+  const made = await warmed()
+  const { frame, emitDocument } = fakeWindow()
+  lib.attachFrame.mockResolvedValue(frame)
+  const page = await made.frames.attach({ iframe: {} as HTMLIFrameElement, domains: ONEDRIVE.domains, jar: 'persistent' })
+  const listen = vi.fn()
+  const stop = page.onDocument(listen)
+  emitDocument('https://login.live.com')
+  emitDocument('https://onedrive.live.com')
+  stop()
+  emitDocument('https://login.live.com')
+  expect(listen.mock.calls).toEqual([['https://login.live.com'], ['https://onedrive.live.com']])
+  expect(frame.evaluate).not.toHaveBeenCalled()
+})
+
 test('a Social share hands social.share the url and the title, and no title when there is none', async () => {
   const made = await platform()
   socialLib.share.mockResolvedValue({ ok: true, sent: true })

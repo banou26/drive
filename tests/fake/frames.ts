@@ -85,7 +85,6 @@ export const createFakeFrames = (options: {
     allows: 0,
     blanks: [] as string[],
     signIns: [] as SignInRequest[],
-    childIframes: [] as Array<{ src: string, removed: boolean }>,
   }
   let declined = false
   let sandboxed = false
@@ -255,47 +254,6 @@ export const createFakeFrames = (options: {
         get cookie() {
           return matching(url.hostname).filter(cookie => !cookie.httpOnly).map(cookie => `${cookie.name}=${cookie.value}`).join('; ')
         },
-        createElement: (tag: string) => {
-          if (tag.toLowerCase() !== 'iframe') throw new Error(`fake document creates no <${tag}>`)
-          const record = { src: '', removed: false }
-          let currentHref = 'about:blank'
-          return {
-            src: '',
-            setAttribute: () => {},
-            contentWindow: {
-              location: {
-                get href() {
-                  if (!currentHref || currentHref === 'about:blank') return 'about:blank'
-                  if (new URL(currentHref).origin !== url.origin) {
-                    throw new DOMException(`Blocked a frame with origin "${url.origin}" from accessing a cross-origin frame.`, 'SecurityError')
-                  }
-                  return currentHref
-                },
-              },
-            },
-            remove: () => {
-              record.removed = true
-            },
-            _record: record,
-            _setHref: (next: string) => {
-              currentHref = next
-            },
-          }
-        },
-        body: {
-          appendChild: (element: { src?: string, _record?: { src: string, removed: boolean }, _setHref?: (href: string) => void }) => {
-            const src = String(element.src ?? '')
-            const record = element._record ?? { src, removed: false }
-            record.src = src
-            counts.childIframes.push(record)
-            if (network && src) {
-              void load(new URL(src, url), kind).then(final => {
-                element._setHref?.(final.href)
-              }, () => element._setHref?.('data:,'))
-            }
-            return element
-          },
-        },
       },
       addEventListener: (type: string, listener: (event: PageEvent) => void) => {
         if (type === 'message') listeners.add(listener)
@@ -345,7 +303,7 @@ export const createFakeFrames = (options: {
     if (blank !== undefined) counts.blanks.push(blank)
     const kind: 'persistent' | 'native' = native ? 'native' : 'persistent'
     const messages = new Set<(event: PageEvent) => void>()
-    const documents = new Set<() => void>()
+    const documents = new Set<(origin: string) => void>()
     let doc = document({ listeners: messages }, new URL(blank ?? (options.origin ? `${options.origin}/` : 'about:blank')), kind)
     let closed = false
     let dead = false
@@ -356,7 +314,7 @@ export const createFakeFrames = (options: {
     const navigate = (to = doc.url) => {
       for (const port of doc.ports) port.close()
       doc = document({ listeners: messages }, to, kind)
-      for (const listener of [...documents]) listener()
+      for (const listener of [...documents]) listener(doc.url.origin)
     }
     const page: AttachedPage = {
       backend: native ? 'extension' : 'cloud',
@@ -405,7 +363,7 @@ export const createFakeFrames = (options: {
       },
     }
     const spurious = () => {
-      for (const listener of [...documents]) listener()
+      for (const listener of [...documents]) listener(doc.url.origin)
     }
     const die = () => {
       dead = true

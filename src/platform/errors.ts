@@ -23,6 +23,7 @@ export const classify = (error: unknown): PlatformErrorCode => {
   if (message === 'Object limit exceeded') return 'object-cap'
   if (code === 'too-many') return message.startsWith('storage: too many objects stored this hour') ? 'rate' : 'object-cap'
   if (name === 'PermissionDeniedError' || name === 'LocatorDeniedError') return 'denied'
+  if (message.startsWith('attachFrame: ') && message.endsWith(' is not allowed for this app')) return 'denied'
   if (SAME_CODES.has(code)) return code as PlatformErrorCode
   return 'unavailable'
 }

@@ -125,20 +125,21 @@ const PrivacyPage = () => {
           today.
         </p>
         <p>
-          For Google Drive the frame holds empty pages at drive.google.com and drive.usercontent.google.com. Nothing of
-          Google's web app is loaded in them. For OneDrive the frame holds an empty page at onedrive.live.com and briefly
-          loads OneDrive there when its short-lived token needs refreshing. Drive talks to the service from those pages as
-          you. The sign-in is kept on this device in FKN's
-          cookie jar for sites opened inside FKN apps, which other FKN apps on fkn.app use too. It is not your browser's
-          own session: signing in to that service in a browser tab does not sign Drive in. Each device signs in for itself,
-          and Drive remembers on a device only that you signed in there.
+          OneDrive opens in a separate frame to renew your sign-in. FKN keeps your sign-in on this device in a cookie
+          jar shared with other apps on fkn.app. Signing in to the service in a browser tab does not sign Drive in.
+          Drive remembers only that you signed in on this device.
         </p>
         <p>
-          That service is reached through FKN's servers, so it sees an FKN address and not yours. What you upload and
-          download there counts toward a daily volume: a free FKN account moves 5 GB a day at full speed and is slowed after
-          that until the next day (UTC). Files there are encrypted in your browser unless you turn encryption off for that
-          storage. With encryption off, the service can read them. FKN cannot: its servers only pass on a connection that
-          is encrypted between your browser and the service.
+          The FKN extension can connect directly to Google Drive or OneDrive. The service then sees your IP address.
+          Google Drive uses drive.google.com, clients6.google.com, drivefrontend-pa.clients6.google.com,
+          drive.usercontent.google.com and file servers under googleusercontent.com. OneDrive uses onedrive.live.com,
+          api.onedrive.com and file servers under microsoftpersonalcontent.com.
+        </p>
+        <p>
+          When FKN relays a request, the service sees an FKN IP address. On a free account, FKN relays 5 GB a day
+          at full speed, then slows down until midnight UTC.
+          Files are encrypted in your browser by default. If you turn off encryption for that storage, the service
+          can read your files. FKN cannot read them in transit.
         </p>
         <p>
           What Drive stored in Google Drive or OneDrive is deleted there for good and does not go to that service's trash

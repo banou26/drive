@@ -1,8 +1,6 @@
 // OneDrive's hosts for the e2e journeys: Playwright routes on the browser context answer every request to them from
-// the OneDrive mock, so the browser applies its own CORS, cookies and localStorage. The blank frame presented directly
-// inside the app gets the eval channel; a hidden child frame mounted inside that blank frame gets the mock SPA page so
-// it repopulates localStorage just as real OneDrive does.
-import type { BrowserContext, Request, Route } from '@playwright/test'
+// the OneDrive mock. The empty page has a marker so it never asks the service for a document.
+import type { BrowserContext, Route } from '@playwright/test'
 import type { OnedriveService } from '../fake/onedrive-service'
 
 import { EVAL_CHANNEL } from '../fake/eval-channel'
@@ -16,25 +14,11 @@ const cookiesOf = (header = '') =>
     return [pair.slice(0, at), pair.slice(at + 1)]
   }))
 
-const parentUrlOf = (request: Request) => {
-  try {
-    return request.frame().parentFrame()?.url() ?? ''
-  } catch {
-    return ''
-  }
-}
-
 export const routeOnedrive = async (context: BrowserContext, onedrive: OnedriveService) => {
   const answer = async (route: Route) => {
     const request = route.request()
     const url = new URL(request.url())
-    const isRootDoc = request.resourceType() === 'document'
-      && url.origin === ONEDRIVE_ORIGIN
-      && url.pathname === '/'
-      && url.search === ''
-    const parentUrl = isRootDoc ? parentUrlOf(request) : ''
-    const isOuterBlank = isRootDoc && parentUrl !== '' && !parentUrl.startsWith(ONEDRIVE_ORIGIN)
-    if (isOuterBlank) {
+    if (request.resourceType() === 'document' && url.origin === ONEDRIVE_ORIGIN && url.pathname === '/' && url.search === '?drive-blank') {
       return route.fulfill({ status: 200, headers: { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' }, body: BLANK })
     }
     const { cookie, ...headers } = await request.allHeaders()

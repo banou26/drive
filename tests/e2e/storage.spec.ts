@@ -23,10 +23,13 @@ test('the privacy page says what is kept of storage a person adds', async ({ pag
     'Drive lists the files already on a storage you add, in Google Drive and OneDrive also those outside the folder it uses. That list is kept encrypted in your FKN account until you remove the storage.',
     'If you add storage inside another service, Drive opens pages of that service in a frame and stores your files through them, in the session you signed in to there.',
     'Google Drive and OneDrive are the services Drive can use this way today.',
-    'For Google Drive the frame holds empty pages at drive.google.com and drive.usercontent.google.com. Nothing of Google\'s web app is loaded in them. For OneDrive the frame holds an empty page at onedrive.live.com and briefly loads OneDrive there when its short-lived token needs refreshing.',
-    'It is not your browser\'s own session: signing in to that service in a browser tab does not sign Drive in.',
-    'That service is reached through FKN\'s servers, so it sees an FKN address and not yours. What you upload and download there counts toward a daily volume: a free FKN account moves 5 GB a day at full speed and is slowed after that until the next day (UTC).',
-    'With encryption off, the service can read them. FKN cannot: its servers only pass on a connection that is encrypted between your browser and the service.',
+    'OneDrive opens in a separate frame to renew your sign-in.',
+    'Signing in to the service in a browser tab does not sign Drive in.',
+    'The FKN extension can connect directly to Google Drive or OneDrive. The service then sees your IP address.',
+    'Google Drive uses drive.google.com, clients6.google.com, drivefrontend-pa.clients6.google.com, drive.usercontent.google.com and file servers under googleusercontent.com.',
+    'OneDrive uses onedrive.live.com, api.onedrive.com and file servers under microsoftpersonalcontent.com.',
+    'When FKN relays a request, the service sees an FKN IP address. On a free account, FKN relays 5 GB a day at full speed, then slows down until midnight UTC.',
+    'If you turn off encryption for that storage, the service can read your files.',
     'What Drive stored in Google Drive or OneDrive is deleted there for good and does not go to that service\'s trash or recycle bin. A file that was there before Drive does. On Google Drive the older copy also goes for good when a file is stored again; on OneDrive an overwritten copy can stay in its recycle bin or version history.',
   ]) await expect(page.getByText(sentence), sentence).toBeVisible()
   await expect(page.getByText('Without the extension')).toHaveCount(0)

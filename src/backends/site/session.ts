@@ -3,8 +3,10 @@ import type { AttachedPage, Platform, SignInOutcome } from '../../platform/port'
 import type { SiteProvider } from './agent'
 import type { Bridge } from './bridge'
 import type { Source } from './located'
+import type { RefreshState } from './protocol'
 import type { Schedule } from './schedule'
 
+import { errorCode } from '../../platform/port'
 import { createBridge } from './bridge'
 import { locatedRead } from './located'
 import { isPageLost, pageLost, siteError } from './protocol'
@@ -115,6 +117,35 @@ export const createSiteSession = (options: SiteSessionOptions): SiteSession => {
     })
   }
 
+  // Only the configured service can open here. The work page stays attached and no agent runs in this one.
+  const refresh = (report: (state: RefreshState) => void) => {
+    const iframe = options.mount()
+    let closed = false
+    let release = () => iframe.remove()
+    const close = () => {
+      if (closed) return
+      closed = true
+      release()
+    }
+    const failed = (error?: unknown) => {
+      if (closed) return
+      report(errorCode(error) === 'denied' ? 'denied' : 'unavailable')
+      close()
+    }
+    void frames.attach({ iframe, domains: provider.domains, jar: config.jar, onClose: failed }).then(async page => {
+      if (closed) return page.close()
+      const stop = page.onDocument(origin => {
+        if (origin && !closed) report(origin === provider.origin ? 'service' : 'other-origin')
+      })
+      release = () => {
+        stop()
+        page.close()
+      }
+      await page.goto(provider.appUrl)
+    }).catch(failed)
+    return close
+  }
+
   const notAllowed = () => siteError('denied', `Running code on ${provider.name} was not allowed.`)
 
   const whoami = async ({ bridge }: Held) => {
@@ -143,7 +174,8 @@ export const createSiteSession = (options: SiteSessionOptions): SiteSession => {
           throw siteError('signed-out', `Sign in to ${provider.name} again.`)
         }
       }
-      const made = { page, bridge: createBridge({ page, provider, folder: config.folder, schedule }), reader: null, dropped: false }
+      const bridge = createBridge({ page, provider, folder: config.folder, schedule, refresh: blank && provider.refresh ? refresh : undefined })
+      const made = { page, bridge, reader: null, dropped: false }
       await whoami(made)
       return made
     } catch (error) {

@@ -75,14 +75,14 @@ export const createBrowserFrames = () => {
   let nextSignIn: Exclude<SignInOutcome, 'authed'> | 'reject' | null = null
 
   const pageOf = (iframe: HTMLIFrameElement): AttachedPage => {
-    const documents = new Set<() => void>()
+    const documents = new Set<(origin: string) => void>()
     let closed = false
     const realm = () => {
       if (closed || !iframe.contentWindow) throw gone()
       return iframe.contentWindow as Realm
     }
     const reloaded = () => {
-      for (const listener of [...documents]) listener()
+      for (const listener of [...documents]) listener(new URL(iframe.src, location.href).origin)
     }
     iframe.addEventListener('load', reloaded)
     return {
@@ -134,7 +134,8 @@ export const createBrowserFrames = () => {
       if (blank && jar === 'native') throw platformError('invalid', 'attachFrame: blank runs on the cloud render proxy, which has no browser cookies')
       attached.add(iframe)
       const done = loaded(iframe)
-      iframe.src = blank ?? '/__site/app'
+      // A blank page and the service itself can have the very same address.
+      iframe.src = blank ? `${blank}?drive-blank` : '/__site/app'
       await done
       live.add(iframe)
       return pageOf(iframe)

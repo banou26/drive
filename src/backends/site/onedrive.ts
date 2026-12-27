@@ -1,10 +1,11 @@
 import type { SiteAgent, SiteProvider } from './agent'
+import type { RefreshState } from './protocol'
 
 /**
  * The agent in an empty page at onedrive.live.com. Personal OneDrive runs on SharePoint/ODSP on the same origin, so
  * reads (`open`) fetch directly from `@content.downloadUrl` with no separate reader page. Cookie-only requests identify
  * the signed-in account and personal site base; writes, listings and session reads send the OAuth Bearer token cached
- * in `localStorage`, silently refreshing it through a hidden child frame on `onedrive.live.com` when missing or expired.
+ * in `localStorage`, with OneDrive renewing its sign-in in a separate attachment when needed.
  */
 export const onedriveAgent: SiteAgent = (port, options) => {
   type Item = {
@@ -40,6 +41,7 @@ export const onedriveAgent: SiteAgent = (port, options) => {
 
   let apiBase: Promise<string> | null = null
   let refreshing: Promise<string> | null = null
+  let onRefresh: ((state: RefreshState) => void) | null = null
   const finished = new Set<string>()
   const reads = new Map<number, { opening: Promise<{ reader: ReadableStreamDefaultReader<Uint8Array>, left: number } | null>, rest: Uint8Array | null }>()
 
@@ -158,36 +160,23 @@ export const onedriveAgent: SiteAgent = (port, options) => {
       const current = readToken()
       if (current && (!force || (rejected !== undefined && current !== rejected))) return current
       if (force) clearTokens()
-      const host = document.body ?? document.documentElement
-      if (!host) throw unavailable('OneDrive could not refresh the session.')
-      const frame = document.createElement('iframe')
-      frame.setAttribute('style', 'position:fixed;left:-10px;top:0;width:1px;height:1px;border:0;opacity:0;pointer-events:none')
-      frame.src = `${ORIGIN}/`
-      host.appendChild(frame)
+      let crossSince = 0
+      let failureCode: 'denied' | 'unavailable' | null = null
+      onRefresh = state => {
+        if (state === 'service') crossSince = 0
+        else if (state === 'other-origin') crossSince ||= Date.now()
+        else failureCode = state
+      }
+      port.postMessage('refresh')
       try {
         const deadline = Date.now() + REFRESH_TIMEOUT_MS
-        let crossSince = 0
         while (Date.now() < deadline) {
-          const win = frame.contentWindow
-          if (win) {
-            let href = ''
-            let cross = false
-            try {
-              href = win.location.href
-            } catch {
-              cross = true
-            }
-            if (cross || (href && href !== 'about:blank' && URL.canParse(href) && new URL(href).origin !== ORIGIN)) {
-              if (crossSince === 0) crossSince = Date.now()
-              if (Date.now() - crossSince >= CROSS_ORIGIN_GRACE_MS) {
-                // A frame that could not load looks the same, and then OneDrive cannot be reached for this either.
-                await probe()
-                apiBase = null
-                throw signedOut()
-              }
-            } else {
-              crossSince = 0
-            }
+          if (failureCode) throw failure(failureCode, 'OneDrive could not refresh the session.')
+          if (crossSince && Date.now() - crossSince >= CROSS_ORIGIN_GRACE_MS) {
+            // A failed load can also leave the service's origin. Check the connection before reporting a sign-out.
+            await probe()
+            apiBase = null
+            throw signedOut()
           }
           const token = readToken()
           if (token) return token
@@ -195,7 +184,8 @@ export const onedriveAgent: SiteAgent = (port, options) => {
         }
         throw unavailable('OneDrive did not provide a session token.')
       } finally {
-        frame.remove()
+        onRefresh = null
+        port.postMessage('refreshed')
       }
     })()
     refreshing = running
@@ -682,6 +672,7 @@ export const onedriveAgent: SiteAgent = (port, options) => {
 
   port.onmessage = async event => {
     const message = event.data
+    if (message.type === 'refresh') return onRefresh?.(message.state)
     if (message.type === 'pull') return void pull(message.id)
     if (message.type === 'cancel') return cancel(message.id)
     if (message.op === 'open') return open(message.id, ...(message.args as [string, number, number]))
@@ -701,6 +692,7 @@ export const ONEDRIVE: SiteProvider = {
   origin: 'https://onedrive.live.com',
   appUrl: 'https://onedrive.live.com/',
   blank: true,
+  refresh: true,
   signInUrl: 'https://onedrive.live.com/?gologin=1',
   uploadChunk: 5 * 1_048_576,
   domains: [

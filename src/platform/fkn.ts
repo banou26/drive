@@ -41,7 +41,7 @@ const pageOf = (frame: Frame, iframe: HTMLIFrameElement): AttachedPage => ({
   post: (message, targetOrigin, transfer = []) => translate(frame.postMessage(message, targetOrigin, transfer)),
   onMessage: listener =>
     listening(signal => frame.on('message', ({ origin, data, ports }) => listener({ origin, data, ports }), { signal })),
-  onDocument: listener => listening(signal => frame.on('document', () => listener(), { signal })),
+  onDocument: listener => listening(signal => frame.on('document', ({ origin }) => listener(origin), { signal })),
   allow: async reason => {
     const grants = await translate(frame.requestPermissions([runningCode(reason)]))
     return grants.length > 0 && grants.every(grant => grant.allow)

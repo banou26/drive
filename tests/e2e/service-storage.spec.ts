@@ -100,16 +100,19 @@ test('files go to OneDrive and come back whole, also once its token has expired 
   test.skip(browserName !== 'chromium', 'only Chromium gives a frame the cookies of its service, as FKN does')
   const onedrive = createOnedriveService()
   await routeOnedrive(context, onedrive)
-  const refreshes = () => onedrive.state.log.filter(line => line === 'GET onedrive.live.com/').length
-  let known = 0
+  const renewals: boolean[] = []
+  page.on('framenavigated', frame => {
+    if (frame.url() === `${ONEDRIVE_ORIGIN}/`) renewals.push(frame.parentFrame() === page.mainFrame())
+  })
   await goThrough(page, {
     label: 'OneDrive', origin: ONEDRIVE_ORIGIN, service: onedrive, add: addOnedrive, signIn: signInOnedrive,
     before: () => {
-      known = refreshes()
+      renewals.length = 0
       onedrive.expireTokens()
     },
   })
-  expect(refreshes()).toBeGreaterThan(known)
+  expect(renewals).toEqual([true])
+  expect(page.frames().some(frame => frame.url() === `${ONEDRIVE_ORIGIN}/`)).toBe(false)
 })
 
 test('with the extension the browser\'s own session is not offered for Google Drive and OneDrive, which are added on FKN\'s jar', async ({ page }) => {

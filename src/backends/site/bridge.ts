@@ -1,6 +1,6 @@
 import type { AttachedPage } from '../../platform/port'
 import type { SiteProvider } from './agent'
-import type { FromAgent, Hello, SiteOp, SiteOps, ToAgent } from './protocol'
+import type { FromAgent, Hello, RefreshState, SiteOp, SiteOps, ToAgent } from './protocol'
 import type { Schedule } from './schedule'
 
 import { LOST, pageLost, siteError } from './protocol'
@@ -11,7 +11,14 @@ export { UPLOAD_CHUNK } from './upload'
 
 type Handler = { answer: (message: FromAgent) => void, lost: () => void, cancel: (reason: unknown) => void }
 
-export type Link = { port: MessagePort, handlers: Map<number, Handler>, dead: boolean, ready: boolean, checking: boolean }
+export type Link = {
+  port: MessagePort
+  handlers: Map<number, Handler>
+  dead: boolean
+  ready: boolean
+  checking: boolean
+  stopRefresh?: () => void
+}
 
 type Simple = Exclude<SiteOp, 'open' | 'begin' | 'write' | 'commit' | 'abort' | 'offset' | 'ping'>
 
@@ -40,6 +47,7 @@ export type BridgeOptions = {
   page: AttachedPage
   provider: Pick<SiteProvider, 'origin' | 'agent' | 'uploadChunk'>
   folder: string
+  refresh?: (report: (state: RefreshState) => void) => () => void
   schedule?: Schedule
   timeoutMs?: number
   pingMs?: number
@@ -71,6 +79,7 @@ export const createBridge = (options: BridgeOptions): Bridge => {
   const lose = (target: Link) => {
     if (target.dead) return
     target.dead = true
+    target.stopRefresh?.()
     target.port.close()
     if (current === target) {
       current = null
@@ -116,7 +125,17 @@ export const createBridge = (options: BridgeOptions): Bridge => {
     const channel = new MessageChannel()
     const made: Link = { port: channel.port1, handlers: new Map(), dead: false, ready: false, checking: false }
     current = made
-    channel.port1.onmessage = (event: MessageEvent<FromAgent>) => made.handlers.get(event.data?.id)?.answer(event.data)
+    const report = (state: RefreshState) => made.port.postMessage({ type: 'refresh', state })
+    channel.port1.onmessage = ({ data }: MessageEvent<FromAgent | 'refresh' | 'refreshed'>) => {
+      if (made.dead) return
+      if (data === 'refresh') {
+        if (!options.refresh) return report('denied')
+        made.stopRefresh ??= options.refresh(report)
+      } else if (data === 'refreshed') {
+        made.stopRefresh?.()
+        made.stopRefresh = undefined
+      } else made.handlers.get(data?.id)?.answer(data)
+    }
     const key = crypto.randomUUID()
     try {
       await page.evaluate(`(${install.toString()})(${JSON.stringify({ key, folder })}, (${agentSource}))`)

@@ -20,7 +20,7 @@ export const routeGoogle = async (context: BrowserContext, google: GoogleService
   const answer = async (route: Route) => {
     const request = route.request()
     const url = new URL(request.url())
-    if (request.resourceType() === 'document' && url.pathname === '/' && url.search === '' && (url.origin === DRIVE || url.origin === USERCONTENT)) {
+    if (request.resourceType() === 'document' && url.pathname === '/' && url.search === '?drive-blank' && (url.origin === DRIVE || url.origin === USERCONTENT)) {
       return route.fulfill({ status: 200, headers: { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' }, body: BLANK })
     }
     const { cookie, ...headers } = await request.allHeaders()

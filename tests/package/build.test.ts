@@ -29,6 +29,8 @@ test('build:package emits two ES modules that import nothing, and the types of t
       expect([staticImports, dynamicImports, staticExports, importMetas]).toEqual([[], [], [], []])
       expect(code).toContain(says)
       expect(code).not.toContain('process.env')
+      // Only the standalone sites connect to external storage services.
+      expect(code).not.toMatch(/onedrive\.live\.com|drive\.google\.com|clients6\.google\.com/)
       expect(code.length).toBeLessThan(most)
     }
 

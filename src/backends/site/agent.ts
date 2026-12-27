@@ -36,6 +36,8 @@ export type SiteProvider = {
   origin: string
   appUrl: string
   blank?: true
+  /** The agent can ask to open `appUrl` in a separate page on the same FKN session while the service renews its sign-in. */
+  refresh?: true
   native?: true
   signInUrl: string
   signInWith?: 'google'

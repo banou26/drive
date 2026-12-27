@@ -91,8 +91,8 @@ export type AttachedPage = {
   /** Delivers a message to the page; `transfer` moves ports and buffers. */
   post: (message: unknown, targetOrigin: string, transfer?: Transferable[]) => Promise<void>
   onMessage: (listener: (event: { origin: string, data: unknown, ports: readonly MessagePort[] }) => void) => () => void
-  /** A new document arrived in the frame: whatever was installed in the old one is gone. */
-  onDocument: (listener: () => void) => () => void
+  /** A new document replaced the old one. The cloud reports its origin, other backends may give an empty string. */
+  onDocument: (listener: (origin: string) => void) => () => void
   /** Asks the person to let Drive run code on this site. `false` when they decline. */
   allow: (reason: string) => Promise<boolean>
   close: () => void

@@ -59,6 +59,8 @@ const rows: [string, unknown, PlatformErrorCode][] = [
   ['objects unavailable', refusal('unavailable'), 'unavailable'],
   ['a frame call the person did not allow', Object.assign(new Error('Permission denied: evaluation'), { name: PERMISSION_DENIED }), 'denied'],
   ['a frame call the cloud gate refused', Object.assign(new Error('frame.evaluate: no Evaluation grant'), { name: LOCATOR_DENIED }), 'denied'],
+  ['a site refused when a frame navigates', new TypeError('attachFrame: onedrive.live.com is not allowed for this app'), 'denied'],
+  ['a navigation that failed to load', new TypeError('attachFrame: the render proxy never became ready'), 'unavailable'],
   ['pin unsupported', new StorageAccountPinUnsupportedError(), 'unavailable'],
   ['pin invalid', new Error(ACCOUNT_PIN_INVALID_MESSAGE), 'unavailable'],
   ['api unreachable', new Error('storage: api unreachable'), 'unavailable'],

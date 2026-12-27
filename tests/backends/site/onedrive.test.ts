@@ -1,20 +1,21 @@
 // OneDrive through its own ODSP v2.0 web API, with the real agent sent as its source into node frames that behave as
-// a browser's, against the OneDrive mock. Tokens sit in localStorage and are silently refreshed via a hidden onedrive.live.com
-// child frame when missing or expired, SharePoint rejects `?` with HTTP 401 invalidRequest without signing out, and copy runs
+// a browser's, against the OneDrive mock. Tokens sit in localStorage and are silently refreshed on a separate OneDrive
+// page when missing or expired, SharePoint rejects `?` with HTTP 401 invalidRequest without signing out, and copy runs
 // asynchronously through a monitor URL.
 import type { MockRequest } from '../../fake/google-service'
 import type { OnedriveRig } from './onedrive-rig'
 
-import { describe, expect, test } from 'vite-plus/test'
+import { describe, expect, test, vi } from 'vite-plus/test'
 
 import { createExternalBackend } from '../../../src/backends/external'
 import { createBridge } from '../../../src/backends/site/bridge'
 import { ONEDRIVE } from '../../../src/backends/site/onedrive'
 import { readAll } from '../../../src/crypto/bytes'
+import { platformError } from '../../../src/platform/port'
 import { LOGIN_LIVE, ONEDRIVE_ORIGIN, TOKEN_KEY } from '../../fake/onedrive-service'
 import { patterned, same } from '../../pattern'
 import { FOLDER, onedriveRig } from './onedrive-rig'
-import { mount, settle, until } from './rig'
+import { mount, mounted, settle, until } from './rig'
 
 const MIB = 1_048_576
 const PING = 2_000
@@ -23,6 +24,14 @@ const IDLE = 5 * 60_000
 const text = async (stream: ReadableStream<Uint8Array>) => new TextDecoder().decode(await readAll(stream))
 const hold = () => new Promise<never>(() => {})
 const requested = (rig: OnedriveRig, line: string) => rig.onedrive.state.log.filter(each => each.startsWith(line)).length
+const serviceLoads = (rig: OnedriveRig) => rig.onedrive.state.log.filter(line => line === 'GET onedrive.live.com/').length
+
+const expectClosedRefresh = (rig: OnedriveRig) => {
+  expect(rig.fake.counts.attaches).toBe(2)
+  expect(rig.fake.counts.blanks).toEqual([ONEDRIVE.appUrl])
+  expect(rig.fake.open()).toBe(1)
+}
+
 const isChunk = (request: MockRequest) => request.method === 'PUT' && request.url.includes('/uploadSession') && /^bytes \d+-/.test(request.headers['content-range'] ?? '')
 const refuse = (status: number, code: string) => (_request: MockRequest, response: { status: number, body: unknown }) => {
   response.status = status
@@ -57,13 +66,93 @@ describe('signing in and token refresh', () => {
     expect([rig.session.status(), await rig.store.size('a.txt')]).toEqual(['ready', 3])
   })
 
-  test('cold localStorage silently refreshes the OAuth token via a hidden child frame on onedrive.live.com', async () => {
+  test('a cold start loads OneDrive on a separate attachment and closes it after renewal', async () => {
     const rig = await onedriveRig({ preloadToken: false })
+    const attach = vi.spyOn(rig.fake.frames, 'attach')
     expect(rig.fake.storage(ONEDRIVE_ORIGIN).size).toBe(0)
     await rig.store.put('cold.txt', new Blob(['cold-start']))
     expect(await text(rig.store.read('cold.txt', 0, 20))).toBe('cold-start')
-    expect(rig.fake.counts.childIframes).toEqual([{ src: `${ONEDRIVE_ORIGIN}/`, removed: true }])
+    expectClosedRefresh(rig)
+    expect(attach.mock.calls.map(([{ blank, jar }]) => [blank, jar])).toEqual([
+      [ONEDRIVE.appUrl, 'persistent'], [undefined, 'persistent'],
+    ])
+    expect(attach.mock.calls[0]![0].iframe).not.toBe(attach.mock.calls[1]![0].iframe)
+    expect(rig.fake.counts.allows).toBe(1)
+    expect(rig.fake.counts.evaluates).toBe(1)
     expect(rig.fake.storage(ONEDRIVE_ORIGIN).has(TOKEN_KEY)).toBe(true)
+  })
+
+  test('a refusal to open the service page stops renewal without a second request', async () => {
+    const rig = await onedriveRig()
+    expect(await rig.store.size('nothing')).toBeNull()
+    const before = serviceLoads(rig)
+    const removed = mounted.removed
+    rig.onedrive.expireTokens()
+    const attach = vi.spyOn(rig.fake.frames, 'attach').mockRejectedValueOnce(platformError('denied', 'Not now'))
+    await expect(rig.store.size('again')).rejects.toMatchObject({ code: 'denied' })
+    expect(attach).toHaveBeenCalledTimes(1)
+    expect(mounted.removed).toBe(removed + 1)
+    expect(serviceLoads(rig)).toBe(before)
+    expect(rig.fake.open()).toBe(1)
+    expect(rig.session.status()).toBe('ready')
+  })
+
+  test('a refusal during navigation closes the service page and keeps the original session', async () => {
+    const rig = await onedriveRig({ preloadToken: false })
+    rig.onedrive.state.before = request => {
+      if (request.url === ONEDRIVE.appUrl) throw platformError('denied', 'Not now')
+    }
+    await expect(rig.store.size('a.txt')).rejects.toMatchObject({ code: 'denied' })
+    expectClosedRefresh(rig)
+    expect(rig.session.status()).toBe('ready')
+    rig.onedrive.state.before = null
+    expect(await rig.store.size('a.txt')).toBeNull()
+    expect(rig.fake.counts.attaches).toBe(3)
+  })
+
+  test('a page that attaches after FKN restarted closes without navigating or affecting the new session', async () => {
+    const rig = await onedriveRig({ preloadToken: false })
+    const resume = Promise.withResolvers<void>()
+    const attach = rig.fake.frames.attach
+    vi.spyOn(rig.fake.frames, 'attach').mockImplementationOnce(attach).mockImplementationOnce(async options => {
+      const page = await attach(options)
+      await resume.promise
+      return page
+    })
+    const removed = mounted.removed
+    const first = rig.store.size('a.txt').catch((error: unknown) => error)
+    expect(await until(() => rig.fake.open() === 2)).toBe(true)
+    rig.fake.replace()
+    expect(await first).toMatchObject({ code: 'unavailable' })
+    expect(mounted.removed).toBe(removed + 1)
+    expect(await rig.store.size('a.txt')).toBeNull()
+    resume.resolve()
+    expect(await until(() => rig.fake.open() === 1)).toBe(true)
+    expect(serviceLoads(rig)).toBe(1)
+    expect(rig.session.status()).toBe('ready')
+  })
+
+  test('a service page that never finishes loading closes when renewal times out', async () => {
+    const rig = await onedriveRig({ preloadToken: false })
+    rig.onedrive.state.before = request => request.url === ONEDRIVE.appUrl ? hold() : undefined
+    await expect(rig.store.size('a.txt')).rejects.toMatchObject({ code: 'unavailable' })
+    expect(rig.fake.counts.attaches).toBe(2)
+    expect(rig.fake.open()).toBe(1)
+    expect(rig.session.status()).toBe('ready')
+    rig.onedrive.state.before = null
+    expect(await rig.store.size('a.txt')).toBeNull()
+    expect(rig.fake.counts.attaches).toBe(3)
+    expect(rig.fake.open()).toBe(1)
+  })
+
+  test('ending the storage closes both pages while OneDrive loads', async () => {
+    const rig = await onedriveRig({ preloadToken: false })
+    rig.onedrive.state.before = request => request.url === ONEDRIVE.appUrl ? hold() : undefined
+    const result = rig.store.size('a.txt').catch((error: unknown) => error)
+    expect(await until(() => rig.fake.open() === 2)).toBe(true)
+    rig.session.close()
+    expect(await result).toMatchObject({ code: 'unavailable' })
+    expect(rig.fake.open()).toBe(0)
   })
 
   test('a network that goes while the token is refreshed is no sign-out', async () => {
@@ -75,18 +164,19 @@ describe('signing in and token refresh', () => {
     }
     await expect(rig.store.size('a.txt')).rejects.toMatchObject({ code: 'unavailable' })
     expect(isAway).toBe(true)
+    expectClosedRefresh(rig)
     expect(rig.session.status()).not.toBe('signed-out')
   })
 
-  test('a 401 unauthenticated while still signed in clears the stale token, refreshes once via the hidden frame, and goes through', async () => {
+  test('a 401 unauthenticated while still signed in clears the stale token, refreshes once on the service page, and goes through', async () => {
     const rig = await onedriveRig()
     await rig.store.put('a.txt', new Blob(['abc']))
-    const before = rig.onedrive.state.log.filter(line => line === 'GET onedrive.live.com/').length
+    const before = serviceLoads(rig)
     rig.onedrive.expireTokens()
     expect(await rig.store.size('a.txt')).toBe(3)
     expect(rig.session.status()).toBe('ready')
-    expect(rig.fake.counts.childIframes).toEqual([{ src: `${ONEDRIVE_ORIGIN}/`, removed: true }])
-    expect(rig.onedrive.state.log.filter(line => line === 'GET onedrive.live.com/').length).toBe(before + 1)
+    expectClosedRefresh(rig)
+    expect(serviceLoads(rig)).toBe(before + 1)
   })
 
   test('concurrent 401s compare-and-refresh once without clearing the fresh token', async () => {
@@ -96,10 +186,10 @@ describe('signing in and token refresh', () => {
     rig.onedrive.expireTokens()
     const [a, b, listed] = await Promise.all([rig.store.size('a.txt'), rig.store.size('b.txt'), rig.store.list('')])
     expect([a, b, listed.length]).toEqual([3, 3, 2])
-    expect(rig.fake.counts.childIframes).toEqual([{ src: `${ONEDRIVE_ORIGIN}/`, removed: true }])
+    expectClosedRefresh(rig)
   })
 
-  test('a hidden refresh frame stuck on login.live.com marks the session signed out and rejects denied from the store', async () => {
+  test('a renewal stuck on login.live.com marks the session signed out and rejects denied from the store', async () => {
     const rig = await onedriveRig()
     await rig.store.put('a.txt', new Blob(['abc']))
     rig.onedrive.expireTokens()
@@ -113,14 +203,14 @@ describe('signing in and token refresh', () => {
     }
     await expect(rig.store.size('a.txt')).rejects.toMatchObject({ code: 'denied' })
     expect(rig.session.status()).toBe('signed-out')
-    expect(rig.fake.counts.childIframes).toEqual([{ src: `${ONEDRIVE_ORIGIN}/`, removed: true }])
+    expectClosedRefresh(rig)
   })
 
   test('an expiring token within 60 s of expiry refreshes proactively before sending the request', async () => {
     const rig = await onedriveRig()
     rig.fake.storage(ONEDRIVE_ORIGIN).set(TOKEN_KEY, JSON.stringify({ expiration: Date.now() + 10_000, value: 'expiring-soon' }))
     await rig.store.put('soon.txt', new Blob(['ok']))
-    expect(rig.fake.counts.childIframes).toEqual([{ src: `${ONEDRIVE_ORIGIN}/`, removed: true }])
+    expectClosedRefresh(rig)
     expect(await rig.store.size('soon.txt')).toBe(2)
   })
 
@@ -170,7 +260,7 @@ describe('paths, encoding, and SharePoint errors', () => {
     await rig.store.put('ok.txt', new Blob(['fine']))
     await expect(rig.store.put('bad/q?mark.bin', new Blob(['x']))).rejects.toMatchObject({ code: 'unavailable' })
     expect(rig.session.status()).toBe('ready')
-    expect(rig.fake.counts.childIframes).toEqual([])
+    expect(rig.fake.counts.attaches).toBe(1)
     expect(await rig.store.size('ok.txt')).toBe(4)
   })
 
@@ -191,12 +281,12 @@ describe('paths, encoding, and SharePoint errors', () => {
     }
     await expect(rig.store.size('ok.txt')).rejects.toMatchObject({ code: 'unavailable' })
     expect(rig.session.status()).toBe('ready')
-    expect(rig.fake.counts.childIframes).toEqual([])
+    expect(rig.fake.counts.attaches).toBe(1)
 
     mode = 'unauth'
     expect(await rig.store.size('ok.txt')).toBe(4)
     expect(rig.session.status()).toBe('ready')
-    expect(rig.fake.counts.childIframes).toEqual([{ src: `${ONEDRIVE_ORIGIN}/`, removed: true }])
+    expectClosedRefresh(rig)
   })
 
   test('a listing follows every @odata.nextLink page OneDrive answers and rejects an untrusted link', async () => {

@@ -51,6 +51,9 @@ export type SiteOps = {
 
 export type SiteOp = keyof SiteOps
 
+/** One renewal at a time per link. The agent learns only whether the service's page stayed on its origin. */
+export type RefreshState = 'service' | 'other-origin' | 'unavailable' | 'denied'
+
 /**
  * The messages on the port between Drive and the agent in the service's page.
  * Drive to agent: one operation, or for a stream that `open` started, `pull` (send one more chunk) or `cancel`.
