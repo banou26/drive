@@ -149,17 +149,32 @@ const question = (name: string) => `<main role="dialog" aria-labelledby="questio
 <nav><button type="button">Not now</button><button type="button" class="primary">Allow</button></nav>
 </main>`
 
-/** The page as fkn.app opens it in a tab: a way to each of Drive's sites. */
+// FKN passes the page inside /app/npm:@banou/drive to this frame and sends popstate when it changes.
+// Set the parts on each link so even a path starting with // stays on that site and share keys stay in the fragment.
+const followAddress = () => {
+  for (const link of document.querySelectorAll<HTMLAnchorElement>('main nav a')) {
+    link.pathname = location.pathname
+    link.search = location.search
+    link.hash = location.hash
+  }
+}
+
+/** The page as fkn.app opens it in a tab: a way to the same place on either of Drive's sites. */
 export const drawLauncher = () => {
   document.documentElement.lang = 'en'
   document.documentElement.classList.add('launcher')
   document.title = 'Drive'
   document.head.insertAdjacentHTML('beforeend', `<style>${CSS}</style>`)
   document.body.innerHTML = LAUNCHER
+  followAddress()
+  window.addEventListener('popstate', followAddress)
+  window.addEventListener('hashchange', followAddress)
 }
 
 /** Takes away what is drawn, and the page behind the frame shows. */
 export const clearPage = () => {
+  window.removeEventListener('popstate', followAddress)
+  window.removeEventListener('hashchange', followAddress)
   document.documentElement.classList.remove('launcher')
   document.body.replaceChildren()
 }

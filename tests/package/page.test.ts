@@ -37,7 +37,44 @@ beforeEach(() => {
 })
 
 afterEach(() => {
+  clearPage()
+  history.replaceState(null, '', '/')
   vi.restoreAllMocks()
+})
+
+const links = () => [...document.querySelectorAll('nav a')].map(link => link.getAttribute('href'))
+
+test.for([
+  '/files/11111111-1111-4111-8111-111111111111?item=22222222-2222-4222-8222-222222222222',
+  '/files?path=Reports%2FBy+year&q=Q1%26Q2',
+  '/albums/33333333-3333-4333-8333-333333333333?item=44444444-4444-4444-8444-444444444444',
+  '/s/55555555-5555-4555-8555-555555555555#' + 'A'.repeat(43) + '.ZmlsZS50eHQ',
+])('both sites open the page FKN passed to the launcher at %s', path => {
+  history.replaceState(null, '', path)
+  drawLauncher()
+  expect(links()).toEqual([`https://drive.fkn.app${path}`, `https://photos.fkn.app${path}`])
+})
+
+test('the launcher follows a new page in the same FKN tab, including a change of fragment alone', () => {
+  drawLauncher()
+  history.replaceState(null, '', '/photos?q=mountains#one')
+  window.dispatchEvent(new PopStateEvent('popstate'))
+  expect(links()[1]).toBe('https://photos.fkn.app/photos?q=mountains#one')
+  history.replaceState(null, '', '/photos?q=mountains#two')
+  window.dispatchEvent(new HashChangeEvent('hashchange'))
+  expect(links()[0]).toBe('https://drive.fkn.app/photos?q=mountains#two')
+  history.replaceState(null, '', '/')
+  window.dispatchEvent(new PopStateEvent('popstate'))
+  expect(links()).toEqual(['https://drive.fkn.app/', 'https://photos.fkn.app/'])
+})
+
+test('an address remains a path on the two sites and is never read as HTML', () => {
+  history.replaceState(null, '', location.origin + '//other.example/files?q=one&amp;two#three')
+  drawLauncher()
+  expect(links()).toEqual([
+    'https://drive.fkn.app//other.example/files?q=one&amp;two#three',
+    'https://photos.fkn.app//other.example/files?q=one&amp;two#three',
+  ])
 })
 
 test('it says who wants what, in a dialog named by the question', () => {
