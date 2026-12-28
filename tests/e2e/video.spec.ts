@@ -85,12 +85,16 @@ test('a video plays with its subtitles in the player, fetched only when it opens
   expect(await video.evaluate((element: HTMLVideoElement) => element.videoWidth)).toBe(64)
   expect(await video.evaluate((element: HTMLVideoElement) => element.error)).toBeNull()
   expect(requested).toEqual(expect.arrayContaining(['/player/libav-worker.js', expect.stringMatching(PLAYER_CHUNK)]))
+  await video.evaluate((element: HTMLVideoElement) => element.pause())
+  // The worker starts independently of playback. In Firefox a copy during startup can block for ten seconds.
+  // Wait for its surface before seeking so the seek also requests a redraw of the paused frame.
+  const subtitles = player.locator('.subtitles canvas:not([data-pending])')
+  await expect(subtitles).toBeVisible()
   await video.evaluate((element: HTMLVideoElement) => {
-    element.pause()
     element.currentTime = 1
   })
-  // Firefox can stall for ten seconds if drawImage reads the canvas while the subtitle worker starts.
-  await expect.poll(() => canvasPainted(player.locator('.subtitles canvas:not([data-pending])')), { timeout: 10_000 }).toBe(true)
+  await expect(video).toHaveJSProperty('seeking', false)
+  await expect.poll(() => canvasPainted(subtitles), { message: 'the subtitle is painted on the paused frame', timeout: 10_000 }).toBe(true)
 
   // Any evaluate grants the page a user activation, so the direct link is opened and watched without one.
   await context.addInitScript(() => document.addEventListener('playing', event => {
