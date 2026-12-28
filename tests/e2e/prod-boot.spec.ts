@@ -37,6 +37,21 @@ const settled = async (page: Page) => {
   await page.waitForFunction(() => navigator.serviceWorker.controller !== null, null, { timeout: 15_000 })
 }
 
+test('the website entry FKN loads in an empty page opens the same file on both sites', async ({ page, request }) => {
+  const { main } = await (await request.get(`${ORIGIN}/package.json`)).json()
+  const entry = new URL(main, ORIGIN)
+  expect(entry.origin).toBe(ORIGIN)
+  expect((await request.get(entry.href)).headers()['content-type']).toContain('javascript')
+  const path = '/files?path=Photos%2F2026&item=11111111-1111-4111-8111-111111111111'
+  await page.route(url => url.pathname === '/files', route => route.fulfill({ contentType: 'text/html', body: '<!doctype html><body></body>' }))
+  await page.goto(ORIGIN + path)
+  await page.addScriptTag({ type: 'module', url: entry.href })
+  for (const site of ['Drive', 'Photos']) {
+    await expect(page.getByRole('link', { name: `Open ${site}` })).toHaveAttribute('href', `https://${site.toLowerCase()}.fkn.app${path}`)
+  }
+  expect(page.frames()).toHaveLength(1)
+})
+
 test('the app boots from the production build with nothing thrown and no reload', async ({ page }) => {
   const seen = await open(page, '/')
   await expect(page.locator('#drive-root')).toHaveCount(1, { timeout: 15_000 })

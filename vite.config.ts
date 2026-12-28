@@ -144,6 +144,19 @@ const vendorAssets = (): Plugin => ({
   },
 })
 
+// The extension reads backgroundRun from this manifest. FKN also loads its main when someone opens the
+// website as a package. Only the signed npm entry answers other apps' file requests.
+const sitePackage = (): Plugin => ({
+  name: 'drive-site-package',
+  apply: 'build',
+  async buildStart() {
+    const { name, version, main, keywords, fkn } = JSON.parse(await readFile(resolve('package.json'), 'utf8'))
+    const manifest = { name, version, main, keywords, fkn: { backgroundRun: fkn.backgroundRun } }
+    this.emitFile({ type: 'asset', fileName: 'package.json', source: JSON.stringify(manifest) })
+    this.emitFile({ type: 'chunk', fileName: main, id: resolve('src/package/launcher.ts') })
+  },
+})
+
 const serviceWorker = (mock: boolean): Plugin => {
   let outDir = 'build'
   const preloadAssets = (html: string, bundle: Rollup.OutputBundle): string => {
@@ -180,8 +193,6 @@ const serviceWorker = (mock: boolean): Plugin => {
     },
     writeBundle: async (_, bundle) => {
       await buildWorker(outDir, true)
-      const { name, version, main, keywords, fkn } = JSON.parse(await readFile(resolve('package.json'), 'utf8'))
-      await writeFile(resolve(outDir, 'package.json'), JSON.stringify({ name, version, main, keywords, fkn: { backgroundRun: fkn.backgroundRun } }))
       let html = await readFile(resolve(outDir, 'index.html'), 'utf8')
       if (!mock) {
         const nextHtml = preloadAssets(html, bundle)
@@ -402,6 +413,7 @@ export default defineConfig(() => {
       ]),
       noStubbedBuiltins(),
       brokerFrame(mock),
+      sitePackage(),
       serviceWorker(mock),
       bundledFrom(),
       vendorAssets(),

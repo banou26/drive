@@ -31,6 +31,9 @@ const manifest = JSON.parse(read('package.json') || '{}')
 check(manifest.name === pkg.name && manifest.version === pkg.version && manifest.main === pkg.main
   && manifest.keywords?.includes('fkn-type:app') && manifest.fkn?.backgroundRun?.page === '/background'
   && manifest.fkn.backgroundRun.everyHours === undefined, 'the site does not declare a continuous background run')
+const launcher = read(pkg.main)
+check(launcher.includes('https://drive.fkn.app/') && launcher.includes('https://photos.fkn.app/'), 'the site manifest does not lead to the launcher')
+check(!launcher.includes('drive-files@1'), 'the website launcher includes the npm file service')
 check(/<script type="module"[^>]*src="\/assets\/background-[\w-]+\.js"/.test(background), 'the background page is missing its script')
 check(directives.includes("frame-ancestors 'none'") && headers.startsWith('/*\n  X-Frame-Options: DENY\n'), 'the app can be framed')
 const hiddenPolicy = policy.replace("frame-ancestors 'none'", 'frame-ancestors chrome-extension://ffeddppgmgpnjagcklkfefpdnaoefckf')
