@@ -6,7 +6,7 @@ import type { BrowserContext, Page } from '@playwright/test'
 import { boot, expect, fake, row, rowMenu, shell, test, within } from './fixture'
 import { createLink, LINK, linkDialog, linkObjects, saved, signedOut } from './link-helpers'
 import { png } from './make-media'
-import { dayHeader, GREEN, RED, thumbnails, thumbWidth, tile, uploadColours } from './photo-helpers'
+import { dayHeader, GREEN, RED, stored, thumbnails, thumbWidth, tile, uploadColours } from './photo-helpers'
 
 const section = (page: Page, label: string) =>
   page.getByRole('navigation', { name: 'Sections' }).getByRole('link', { name: label, exact: true }).click()
@@ -33,6 +33,26 @@ const shareAlbum = async (page: Page) => {
   await page.getByRole('button', { name: 'Share', exact: true }).click()
   return createLink(page, 'album')
 }
+
+test('an album photo opened in another tab steps through the album and closes on it', async ({ page, context }) => {
+  await colours(page)
+  await stored(page)
+  const album = page.url()
+  await tile(page, GREEN.name).click()
+  await expect(page.getByRole('dialog', { name: GREEN.name })).toContainText('1 of 2')
+  const other = await context.newPage()
+  await boot(other, page.url())
+  const first = other.getByRole('dialog', { name: GREEN.name })
+  await expect(first).toContainText('1 of 2')
+  await expect(first.getByRole('button', { name: 'Previous' })).toBeDisabled()
+  await first.getByRole('button', { name: 'Next', exact: true }).click()
+  const last = other.getByRole('dialog', { name: RED.name })
+  await expect(last).toContainText('2 of 2')
+  await expect(last.getByRole('button', { name: 'Next', exact: true })).toBeDisabled()
+  await other.keyboard.press('Escape')
+  await expect(other).toHaveURL(album)
+  await expect(other.getByRole('heading', { name: 'Colours', level: 1 })).toBeVisible()
+})
 
 test('an album link shows its photos by day with their own pictures, and the lightbox steps, zooms, tells and downloads', async ({ page, context }) => {
   test.setTimeout(120_000)

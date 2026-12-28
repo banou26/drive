@@ -46,6 +46,22 @@ test('images open in order, the arrows step through them, and Escape and Back cl
   await expect(page).not.toHaveURL(/item=/)
 })
 
+test('reloading a search result keeps the viewer on the matching files', async ({ page }) => {
+  await shell(page)
+  await uploaded(page, [['a-trip.txt', 'first'], ['b.txt', 'unrelated'], ['c-trip.txt', 'last']])
+  await page.getByRole('searchbox', { name: 'Search' }).fill('trip')
+  await expect(page).toHaveURL(/\?q=trip$/)
+  await row(page, 'a-trip.txt').dblclick()
+  await expect(viewer(page, 'a-trip.txt')).toContainText('1 of 2')
+  await page.reload()
+  await expect(viewer(page, 'a-trip.txt')).toContainText('1 of 2')
+  await page.keyboard.press('ArrowRight')
+  await expect(viewer(page, 'c-trip.txt')).toContainText('2 of 2')
+  await page.keyboard.press('Escape')
+  await expect(page).toHaveURL(/\?q=trip$/)
+  await expect(row(page, 'b.txt')).toHaveCount(0)
+})
+
 test('the keys still work after the button that was pressed went grey at the last file', async ({ page }) => {
   await shell(page)
   await uploaded(page, [['a.png', png(4, 3, [200, 0, 0])], ['b.png', png(5, 3, [0, 200, 0])]])

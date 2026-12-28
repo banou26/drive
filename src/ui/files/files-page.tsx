@@ -25,6 +25,7 @@ import LinkDialog from '../sharing/link-dialog'
 import ShareDialog from '../sharing/share-dialog'
 import { filesOf } from '../viewer/sequence'
 import { useViewer } from '../viewer/use-viewer'
+import Viewer from '../viewer/viewer'
 import Breadcrumb from './breadcrumb'
 import { BrowseHeader, FilterBar } from './browse-controls'
 import Details from './details'
@@ -280,7 +281,7 @@ const FilesPage = ({ folderId }: { folderId: Id | null }) => {
   }
 
   const commands: RowCommands = {
-    open: row => (isFile(row.node) ? viewer.open(row.node.id, filesOf(rows)) : navigate(hrefOf(row.node.id))),
+    open: row => (isFile(row.node) ? viewer.open(row.node.id) : navigate(hrefOf(row.node.id))),
     locate,
     details: row => {
       dispatch({ type: 'click', id: row.node.id })
@@ -486,6 +487,7 @@ const FilesPage = ({ folderId }: { folderId: Id | null }) => {
       ) : null}
       {open && 'share' in open ? <ShareDialog id={open.share} social={open.social} onClose={() => setOpen(null)} /> : null}
       {open && 'link' in open ? <LinkDialog kind="folder" target={open.link} social={open.social} onClose={() => setOpen(null)} /> : null}
+      <Viewer viewer={viewer} sequence={() => filesOf(rows)} />
     </div>
   )
 }

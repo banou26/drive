@@ -15,6 +15,7 @@ import { useTrash } from '../files/use-trash'
 import Button from '../shared/button'
 import { messageOf } from '../shared/message'
 import { useViewer } from '../viewer/use-viewer'
+import Viewer from '../viewer/viewer'
 import { dayAt, dayLabel, deviceZone } from './labels'
 import { aspectOf } from './layout'
 import PhotoBar, { barStyle } from './photo-bar'
@@ -91,7 +92,7 @@ const PhotosPage = () => {
         scrubber
         onOpen={index => {
           const item = items[index]
-          if (item) viewer.open(item.id, items.map(each => each.id))
+          if (item) viewer.open(item.id)
         }}
         onDelete={() => {
           clear()
@@ -105,6 +106,7 @@ const PhotosPage = () => {
           </>
         )}
       />
+      <Viewer viewer={viewer} sequence={() => items.map(item => item.id)} />
     </>
   )
 }

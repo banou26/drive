@@ -8,7 +8,6 @@ import Routes from '../routes'
 import Button from '../shared/button'
 import Feedback from '../shared/feedback'
 import TransfersPanel from '../transfers/transfers-panel'
-import Viewer from '../viewer/viewer'
 import Drawer from './drawer'
 import Rail from './rail'
 import TopBar from './top-bar'
@@ -125,7 +124,6 @@ const Shell = () => {
           </main>
         </div>
         {drawer ? <Drawer onClose={() => setDrawer(false)} /> : null}
-        <Viewer />
         {newFolder ? <NewFolderDialog parentId={folderId} onClose={() => setNewFolder(false)} /> : null}
       </div>
     </Feedback>

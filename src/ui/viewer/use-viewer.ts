@@ -1,29 +1,19 @@
 import type { Id } from '../../domain/types'
 
+import { useLayoutEffect, useRef } from 'react'
 import { useLocation, useSearch } from 'wouter'
-
-import { rememberSequence } from './sequence'
-
-const VIEWER_PATH = /^\/(files(\/[^/]+)?|shared|photos|albums\/[^/]+)$/
-
-let pushed = false
-
-/** For a viewer that went away by itself, as with the Back button: the next one may be opened by its address. */
-export const forgetOpening = () => {
-  pushed = false
-}
-
-/** The file `?item=` names, on the lists that open the viewer. */
-export const useViewerItem = (): Id | null => {
-  const [location] = useLocation()
-  const item = new URLSearchParams(useSearch()).get('item')
-  return item && VIEWER_PATH.test(location) ? item : null
-}
 
 /** Opens the viewer with a history entry, steps it in place, and closes it back to where it was opened. */
 export const useViewer = () => {
   const [location, navigate] = useLocation()
   const search = useSearch()
+  const item = new URLSearchParams(search).get('item') || null
+  const pushed = useRef(false)
+  const isOpen = item !== null
+  useLayoutEffect(() => {
+    if (!isOpen) pushed.current = false
+  }, [isOpen])
+
   const href = (item: Id | null) => {
     const params = new URLSearchParams(search)
     if (item === null) params.delete('item')
@@ -32,15 +22,15 @@ export const useViewer = () => {
     return query ? `${location}?${query}` : location
   }
   return {
-    open: (id: Id, ids: readonly Id[]) => {
-      rememberSequence(ids)
-      pushed = true
+    item,
+    open: (id: Id) => {
+      pushed.current = true
       navigate(href(id))
     },
     show: (id: Id) => navigate(href(id), { replace: true }),
     close: () => {
-      if (!pushed) return navigate(href(null), { replace: true })
-      pushed = false
+      if (!pushed.current) return navigate(href(null), { replace: true })
+      pushed.current = false
       history.back()
     },
   }

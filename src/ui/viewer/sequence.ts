@@ -20,13 +20,13 @@ const isLiveCrawled = (view: LibraryView, crawl: CrawlState | undefined, id: Id)
 
 export const filesOf = (rows: readonly Row[]): Id[] => rows.flatMap(row => (isFile(row.node) ? [row.node.id] : []))
 
-/** The files of the file's own folder, in the list's default order: what a direct link steps through. */
+/** A link to a file outside the current list falls back to its own folder, in the default order. */
 export const folderSequence = (view: LibraryView, id: Id): Id[] =>
   filesOf(folderRows(view, parentOf(view, id), { key: 'name', dir: 'asc' }))
 
-/** The live files the viewer steps through: the opener's, when it holds `id`, else the file's own folder. */
-export const sequenceOf = (view: LibraryView, id: Id, opened: readonly Id[] | null, crawl?: CrawlState): Id[] => {
-  const live = (opened ?? []).filter(each => isLiveFile(view, each) || isLiveCrawled(view, crawl, each))
+/** The live files in the list where the viewer opened, or the file's own folder if it was outside that list. */
+export const sequenceOf = (view: LibraryView, id: Id, opened: readonly Id[], crawl?: CrawlState): Id[] => {
+  const live = opened.filter(each => isLiveFile(view, each) || isLiveCrawled(view, crawl, each))
   return live.includes(id) ? live : parseCrawledFileId(id) ? [id] : folderSequence(view, id)
 }
 
@@ -38,12 +38,3 @@ export const stepFrom = (ids: readonly Id[], id: Id, by: number): Id | null => {
 
 /** What takes the place of `id` once it leaves: the next file, else the previous one, else `null`. */
 export const afterRemoval = (ids: readonly Id[], id: Id): Id | null => stepFrom(ids, id, 1) ?? stepFrom(ids, id, -1)
-
-let opened: readonly Id[] | null = null
-
-/** Hands the viewer the ordered files of the list it is opened from. */
-export const rememberSequence = (ids: readonly Id[]) => {
-  opened = ids
-}
-
-export const rememberedSequence = (): readonly Id[] | null => opened

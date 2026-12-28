@@ -15,6 +15,7 @@ import MenuItem from '../shared/menu-item'
 import { messageOf } from '../shared/message'
 import { filesOf } from '../viewer/sequence'
 import { useViewer } from '../viewer/use-viewer'
+import Viewer from '../viewer/viewer'
 import { endFailure, endLink } from './links'
 import { linkOf } from './share-link'
 import { sendToSocial } from './social-share'
@@ -46,7 +47,7 @@ const SharedPage = () => {
   const [notice, setNotice] = useState<string | null>(null)
 
   const open = ({ node, link }: Row) => {
-    if (!link) viewer.open(node.id, filesOf(rows))
+    if (!link) viewer.open(node.id)
     else navigate(link.kind === 'folder' ? `/files/${link.target}` : `/albums/${link.target}`)
   }
 
@@ -91,6 +92,7 @@ const SharedPage = () => {
         onRetry={stop}
         empty="Nothing is shared"
       />
+      <Viewer viewer={viewer} sequence={() => filesOf(rows)} />
       {menu ? (
         <Menu anchor={menu.anchor} label={menu.row.node.name} onClose={() => setMenu(null)}>
           <MenuItem onSelect={() => open(menu.row)}>Open</MenuItem>

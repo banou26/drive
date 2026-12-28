@@ -21,6 +21,7 @@ import { itemsText } from '../shared/format'
 import { messageOf } from '../shared/message'
 import LinkDialog from '../sharing/link-dialog'
 import { useViewer } from '../viewer/use-viewer'
+import Viewer from '../viewer/viewer'
 
 const backStyle = css`
   display: inline-flex;
@@ -104,7 +105,7 @@ const AlbumPage = ({ album }: { album: Album }) => {
         dispatch={dispatch}
         onOpen={index => {
           const item = items[index]
-          if (item) viewer.open(item.id, items.map(each => each.id))
+          if (item) viewer.open(item.id)
         }}
         onDelete={() => {
           clear()
@@ -113,6 +114,7 @@ const AlbumPage = ({ album }: { album: Album }) => {
         empty="This album is empty"
       />
       {sharing ? <LinkDialog kind="album" target={album.id} onClose={() => setSharing(false)} /> : null}
+      <Viewer viewer={viewer} sequence={() => items.map(item => item.id)} />
     </>
   )
 }

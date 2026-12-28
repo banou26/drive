@@ -3,6 +3,7 @@ import type { ByteSource, CrawledObject } from '../../backends/port'
 import type { ProviderInfo } from '../../domain/providers'
 import type { Content, FileNode, Id, LibraryView } from '../../domain/types'
 import type { InfoRow } from './info'
+import type { useViewer } from './use-viewer'
 
 import { css } from '@emotion/react'
 import { Download, ImagePlus, Link2, Star, Trash2 } from 'lucide-react'
@@ -22,8 +23,7 @@ import { useLatest } from '../shared/use-latest'
 import ShareDialog from '../sharing/share-dialog'
 import FileBody from './file-body'
 import { factRows, infoRows } from './info'
-import { afterRemoval, rememberedSequence, sequenceOf } from './sequence'
-import { forgetOpening, useViewer, useViewerItem } from './use-viewer'
+import { afterRemoval, sequenceOf } from './sequence'
 import ViewerFrame from './viewer-frame'
 
 const starredStyle = css`
@@ -80,15 +80,18 @@ const foundFile = (session: Session, id: Id, backendId: Id, provider: ProviderIn
   }
 }
 
-const Open = ({ id, name, size, node, content, load, save, info }: Opened) => {
+type Props = { viewer: ReturnType<typeof useViewer>, sequence: () => readonly Id[] }
+
+const Open = ({ id, name, size, node, content, load, save, info, viewer, sequence }: Opened & Props) => {
   const { actions } = useSession()
   const { view } = useLibrary()
-  const viewer = useViewer()
   const [location] = useLocation()
   const [sharing, setSharing] = useState(false)
   const [adding, setAdding] = useState(false)
   const { run, error } = useRun(id)
-  const ids = sequenceOf(view, id, rememberedSequence(), useCrawl())
+  // A click and a direct link both start in the displayed list. Keep its order while stepping through it.
+  const [opened] = useState(sequence)
+  const ids = sequenceOf(view, id, opened, useCrawl())
 
   const download = () => run(save())
 
@@ -141,12 +144,12 @@ const Open = ({ id, name, size, node, content, load, save, info }: Opened) => {
 }
 
 /** Every file opens here, over the list it was opened from, named by `?item=`. */
-const Viewer = () => {
-  const item = useViewerItem()
+const Viewer = (props: Props) => {
+  const { item } = props.viewer
   const session = useSession()
   const { view } = useLibrary()
   const crawl = useCrawl()
-  const latest = useLatest(useViewer())
+  const latest = useLatest(props.viewer)
   const crawledSpec = item === null ? null : parseCrawledFileId(item)
   const crawledProvider = crawledSpec ? providerInfoOf(view, crawledSpec.backendId) : null
   const crawledEntry = crawledSpec && crawledProvider
@@ -164,13 +167,11 @@ const Viewer = () => {
     if (gone) latest.current.close()
   }, [gone, latest])
 
-  useEffect(() => (isOpen ? forgetOpening : undefined), [isOpen])
-
   // One component for both, so a step from one to the other stays in the same viewer.
   if (item !== null && crawledSpec && crawledProvider && crawledEntry) {
-    return <Open {...foundFile(session, item, crawledSpec.backendId, crawledProvider, crawledEntry)} />
+    return <Open {...props} {...foundFile(session, item, crawledSpec.backendId, crawledProvider, crawledEntry)} />
   }
-  return file && content ? <Open {...storedFile(session, view, file, content)} /> : null
+  return file && content ? <Open {...props} {...storedFile(session, view, file, content)} /> : null
 }
 
 export default Viewer

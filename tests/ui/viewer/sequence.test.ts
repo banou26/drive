@@ -24,9 +24,9 @@ describe('sequenceOf', () => {
     expect(sequenceOf(view, 'b', ['c', 't', 'd', 'b', 'gone'])).toEqual(['c', 'b'])
   })
 
-  test('a direct link steps through the files of the folder holding it, by name, never its folders', () => {
-    expect(sequenceOf(view, 'b', null)).toEqual(['a', 'b', 'c'])
-    expect(sequenceOf(view, 'x', null)).toEqual(['w', 'x'])
+  test('a link with no list falls back to the files of the folder holding it, by name, never its folders', () => {
+    expect(sequenceOf(view, 'b', [])).toEqual(['a', 'b', 'c'])
+    expect(sequenceOf(view, 'x', [])).toEqual(['w', 'x'])
   })
 
   test('an opener list without the file falls back to its folder', () => {
