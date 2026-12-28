@@ -4,7 +4,7 @@ import { Link } from 'wouter'
 
 const REPOSITORY = 'https://github.com/banou26/drive'
 const DISCORD = 'https://discord.gg/ng6MtBRjUV'
-const COMMUNITY = 'Banou’s Apps on Discord'
+const COMMUNITY = 'The Orange Room on Discord'
 
 const style = css`
   display: flex;
