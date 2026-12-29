@@ -7,7 +7,7 @@ import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 
 import { build, parseSync } from 'vite-plus'
-import { expect, test } from 'vite-plus/test'
+import { expect, test, vi } from 'vite-plus/test'
 
 const pass = async (outDir: string, mode: string) => {
   const result = await build({ configFile: resolve(import.meta.dirname, '../../vite.package.config.ts'), mode, logLevel: 'silent', build: { outDir } })
@@ -18,6 +18,8 @@ const pass = async (outDir: string, mode: string) => {
 test('build:package emits two ES modules that import nothing, and the types of the first', async () => {
   const outDir = await mkdtemp(join(tmpdir(), 'drive-package-'))
   try {
+    // Vitest sets NODE_ENV to test. Even in attach mode that makes Vite include development code in the picker.
+    vi.stubEnv('NODE_ENV', 'production')
     expect(await pass(outDir, 'production')).toEqual([['chunk', 'index.js'], ['asset', 'index.d.ts']])
     expect(await pass(outDir, 'attach')).toEqual([['chunk', 'attach.js']])
     expect((await readdir(outDir, { recursive: true })).sort()).toEqual(['attach.js', 'index.d.ts', 'index.js'])
@@ -31,7 +33,7 @@ test('build:package emits two ES modules that import nothing, and the types of t
       expect(code).not.toContain('process.env')
       // Only the standalone sites connect to external storage services.
       expect(code).not.toMatch(/onedrive\.live\.com|drive\.google\.com|clients6\.google\.com/)
-      expect(code.length).toBeLessThan(most)
+      expect(Buffer.byteLength(code)).toBeLessThan(most)
     }
 
     const types = parseSync('index.d.ts', await readFile(join(outDir, 'index.d.ts'), 'utf8'))
@@ -39,6 +41,7 @@ test('build:package emits two ES modules that import nothing, and the types of t
     expect(types.module.staticExports.flatMap(({ entries }) => entries.map(({ exportName, isType }) => [exportName.name, isType]))).toContainEqual(['DriveFiles', true])
     expect(types.module.staticExports.every(({ entries }) => entries.every(({ isType }) => isType))).toBe(true)
   } finally {
+    vi.unstubAllEnvs()
     await rm(outDir, { recursive: true, force: true })
   }
 })
