@@ -78,7 +78,7 @@ const AddToAlbumDialog = ({ ids, onClose, onAdded }: Props) => {
         onSubmit={event => {
           event.preventDefault()
           if (validName(name) === null) return setError('That name cannot be used.')
-          void finish(session.albums.create(name).then(id => session.albums.add(id, ids)))
+          void finish(session.albums.create(name, ids))
         }}
       >
         <input

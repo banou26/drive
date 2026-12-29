@@ -8,6 +8,15 @@ export const LINK = /^http:\/\/127\.0\.0\.1:\d+\/s\/([0-9a-f-]{36})#([A-Za-z0-9_
 
 export const linkDialog = (page: Page) => page.getByRole('dialog', { name: 'Share' })
 
+/** Holds what the page stores until the function it answers is called. */
+export const holdWrites = async (page: Page) => {
+  const release = await page.evaluateHandle(() => {
+    const { __driveFake } = globalThis as unknown as { __driveFake: { hold: (member: string) => () => void } }
+    return __driveFake.hold('files.write')
+  })
+  return () => release.evaluate(resume => resume())
+}
+
 /** Copies the link of the Share dialog `dialog`, and answers it. */
 export const copyLink = async (dialog: Locator) => {
   await dialog.getByRole('button', { name: 'Copy' }).click({ timeout: 20_000 })
@@ -51,6 +60,18 @@ export const folderWith = async (page: Page, name: string, files: Array<[string,
 }
 
 export const crumb = (page: Page, name: string) => page.getByRole('navigation', { name: 'Folder path' }).getByRole('link', { name, exact: true })
+
+/** Opens a new album made from the current selection in Photos. */
+export const albumFromSelection = async (page: Page, name: string) => {
+  await page.getByRole('button', { name: 'Add to album' }).click()
+  const dialog = page.getByRole('dialog', { name: 'Add to album' })
+  await dialog.getByRole('textbox', { name: 'New album' }).fill(name)
+  await dialog.getByRole('button', { name: 'Create' }).click()
+  await expect(dialog).toHaveCount(0)
+  await page.getByRole('navigation', { name: 'Sections' }).getByRole('link', { name: 'Albums', exact: true }).click()
+  await page.getByRole('link', { name }).click()
+  await expect(page.getByRole('heading', { name, level: 1 })).toBeVisible()
+}
 
 /** The names a link's list shows, in order. */
 export const listed = (page: Page) => page.getByRole('table').getByRole('rowgroup').getByRole('button')

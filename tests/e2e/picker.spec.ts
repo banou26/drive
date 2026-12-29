@@ -6,7 +6,7 @@ import { readFileSync } from 'node:fs'
 
 import { readHeifExif } from '../../src/media/heif'
 import { barAction, boot, cutFkn, diskFile, expect, fake, newFolder, row, rowMenu, shell, test, upload, uploadRow, within } from './fixture'
-import { folderWith, linkDialog, listed, saved, signedOut } from './link-helpers'
+import { folderWith, holdWrites, linkDialog, listed, saved, signedOut } from './link-helpers'
 import { daysFrom, stored, tile } from './photo-helpers'
 
 type Link = { url: string, title: string }
@@ -31,15 +31,6 @@ const attached = async (page: Page): Promise<Link[]> => {
   await attach(page).click()
   await expect.poll(async () => (await told(page)).length, { timeout: 20_000 }).toBe(before + 1)
   return (await told(page)).at(-1) as Link[]
-}
-
-/** Holds what the page stores until the function it answers is called. */
-const hold = async (page: Page) => {
-  await page.evaluate(() => {
-    const scope = globalThis as unknown as { __driveFake: { hold: (member: string) => () => void }, __release: () => void }
-    scope.__release = scope.__driveFake.hold('files.write')
-  })
-  return () => page.evaluate(() => (globalThis as unknown as { __release: () => void }).__release())
 }
 
 const visit = async (page: Page, { url }: Link) => {
@@ -101,7 +92,7 @@ test('the app gets nothing once the picker is left, also while the links are bei
   await stock(page)
   await openPicker(page)
   await tick(page, 'notes.txt').check()
-  const release = await hold(page)
+  const release = await holdWrites(page)
   await attach(page).click()
   await expect(attach(page)).toHaveText('Preparing')
   await page.getByRole('button', { name: 'Cancel' }).click()
@@ -114,7 +105,7 @@ test('the app gets the links once, however often the button is pressed while the
   await stock(page)
   await openPicker(page)
   await tick(page, 'notes.txt').check()
-  const release = await hold(page)
+  const release = await holdWrites(page)
   await attach(page).click()
   await expect(attach(page)).toHaveText('Preparing')
   await attach(page).dispatchEvent('click')
@@ -130,7 +121,7 @@ test('it gets none when one of them was stopped in Drive while the others were m
   await tick(picker, 'a.txt').check()
   await attached(picker)
   await tick(picker, 'notes.txt').check()
-  const release = await hold(picker)
+  const release = await holdWrites(picker)
   await attach(picker).click()
   await expect(attach(picker)).toHaveText('Preparing')
   await page.goto('/files')

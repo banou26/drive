@@ -6,7 +6,7 @@ import { readFileSync } from 'node:fs'
 
 import { readHeifExif } from '../../src/media/heif'
 import { boot, diskFile, expect, fake, rowMenu, shell, test, upload, uploadRow, within } from './fixture'
-import { createLink, linkDialog, saved } from './link-helpers'
+import { albumFromSelection, createLink, linkDialog, saved } from './link-helpers'
 import { tile } from './photo-helpers'
 
 const NAME = 'harbour.heic'
@@ -58,13 +58,7 @@ test('an album link says where its photos were taken only when asked to, on its 
   await shell(page, '/photos')
   await uploaded(page, [[NAME, PLACED]])
   await tile(page, NAME).getByRole('checkbox').click()
-  await page.getByRole('button', { name: 'Add to album' }).click()
-  const album = page.getByRole('dialog', { name: 'Add to album' })
-  await album.getByRole('textbox', { name: 'New album' }).fill('Harbours')
-  await album.getByRole('button', { name: 'Create' }).click()
-  await expect(album).toHaveCount(0)
-  await page.getByRole('navigation', { name: 'Sections' }).getByRole('link', { name: 'Albums', exact: true }).click()
-  await page.getByRole('link', { name: /Harbours/ }).click()
+  await albumFromSelection(page, 'Harbours')
   await page.getByRole('button', { name: 'Share', exact: true }).click()
 
   const places = linkDialog(page).getByRole('checkbox', { name: 'Include places' })

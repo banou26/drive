@@ -30,6 +30,16 @@ describe('albums', () => {
     expect(library.view().nodes.size).toBe(4)
   })
 
+  test('a new album includes the selection before storage answers and on the next device', async () => {
+    const { shared, library, albums } = await setup()
+    const pending = albums.create('Trip', ['f1', 'd1', 'f2', 'f1', 'gone'])
+    const immediate = library.view()
+    const id = await pending
+    const items = new Map([['f1', 100], ['f2', 100]])
+    expect(immediate.albums.get(id)?.items).toEqual(items)
+    expect((await shared.look()).view().albums.get(id)?.items).toEqual(items)
+  })
+
   test('names go through the node name rule', async () => {
     const { albums, album } = await setup()
     await expect(albums.create('')).rejects.toThrow('name')

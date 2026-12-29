@@ -4,7 +4,7 @@
 import type { BrowserContext, Page } from '@playwright/test'
 
 import { boot, expect, fake, row, rowMenu, shell, test, within } from './fixture'
-import { createLink, LINK, linkDialog, linkObjects, saved, signedOut } from './link-helpers'
+import { albumFromSelection, createLink, holdWrites, LINK, linkDialog, linkObjects, saved, signedOut } from './link-helpers'
 import { png } from './make-media'
 import { dayHeader, GREEN, RED, stored, thumbnails, thumbWidth, tile, uploadColours } from './photo-helpers'
 
@@ -18,14 +18,7 @@ const colours = async (page: Page) => {
   for (const name of [GREEN.name, RED.name]) await thumbWidth(page, name)
   await tile(page, GREEN.name).getByRole('checkbox').click()
   await tile(page, RED.name).click()
-  await page.getByRole('button', { name: 'Add to album' }).click()
-  const dialog = page.getByRole('dialog', { name: 'Add to album' })
-  await dialog.getByRole('textbox', { name: 'New album' }).fill('Colours')
-  await dialog.getByRole('button', { name: 'Create' }).click()
-  await expect(dialog).toHaveCount(0)
-  await section(page, 'Albums')
-  await page.getByRole('link', { name: /Colours/ }).click()
-  await expect(page.getByRole('heading', { name: 'Colours', level: 1 })).toBeVisible()
+  await albumFromSelection(page, 'Colours')
   await expect(page.getByText('2 items', { exact: true })).toBeVisible()
 }
 
@@ -33,6 +26,25 @@ const shareAlbum = async (page: Page) => {
   await page.getByRole('button', { name: 'Share', exact: true }).click()
   return createLink(page, 'album')
 }
+
+test('a new album can be shared while its first write is still pending', async ({ page }) => {
+  await shell(page, '/photos')
+  await uploadColours(page)
+  await stored(page)
+  const release = await holdWrites(page)
+  await tile(page, GREEN.name).getByRole('checkbox').click()
+  await albumFromSelection(page, 'Colours')
+  await page.getByRole('button', { name: 'Share', exact: true }).click()
+  const dialog = linkDialog(page)
+  await dialog.getByRole('button', { name: 'Create link' }).click()
+  await expect(dialog.getByRole('button', { name: /^Preparing/ })).toBeDisabled()
+  await release()
+  const link = dialog.getByRole('textbox', { name: 'Link' })
+  await expect(link).toHaveValue(LINK)
+  await boot(page, await link.inputValue())
+  await expect(page.getByRole('gridcell')).toHaveCount(1)
+  await expect(tile(page, GREEN.name)).toBeVisible()
+})
 
 test('an album photo opened in another tab steps through the album and closes on it', async ({ page, context }) => {
   await colours(page)
