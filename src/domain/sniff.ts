@@ -69,13 +69,23 @@ export const sniffInline = (head: Uint8Array): InlineType | null => {
   return null
 }
 
-/** A video container, played by a player that reads the bytes itself. Give it 189 bytes when the content has them. */
+const isProgramStream = (head: Uint8Array) => {
+  if (!at(head, [0, 0, 1, 0xba])) return false
+  // The pack header starts with 0010xxx1 for MPEG-1 or 01xxx1xx for MPEG-2.
+  const flags = head[4] ?? 0
+  return (flags & 0xf1) === 0x21 || (flags & 0xc4) === 0x44
+}
+
+/** A video container, played by a player that reads the bytes itself. Give it 389 bytes when the content has them. */
 export const isVideoContainer = (head: Uint8Array): boolean => {
   const major = brand(head)
   if (major !== null) return !IMAGE_BRANDS.has(major) && !AUDIO_BRANDS.has(major)
   return at(head, [0x1a, 0x45, 0xdf, 0xa3])
     || riff(head, 'AVI ')
+    || isProgramStream(head)
     || (head[0] === 0x47 && head[188] === 0x47)
+    // M2TS puts a four-byte timestamp before each 188-byte packet. Check three sync bytes inside the file.
+    || (head[4] === 0x47 && head[196] === 0x47 && head[388] === 0x47)
     || at(head, [0x46, 0x4c, 0x56, 0x01])
 }
 

@@ -13,10 +13,10 @@ const box = (major: string, ...compatible: string[]) => {
   return bytes([0, 0, 0, 16 + brands.length * 4], 'ftyp', major, [0, 0, 0, 0], ...brands)
 }
 
-const transportStream = () => {
-  const head = new Uint8Array(189)
-  head[0] = 0x47
-  head[188] = 0x47
+const transportStream = (prefix = 0) => {
+  const packet = 188 + prefix
+  const head = new Uint8Array(prefix + 2 * packet + 1)
+  for (let offset = prefix; offset < head.length; offset += packet) head[offset] = 0x47
   return head
 }
 
@@ -68,12 +68,18 @@ describe('isVideoContainer', () => {
     ['webm', bytes([0x1a, 0x45, 0xdf, 0xa3, 0x9f]), true],
     ['avi', bytes('RIFF', [0, 0, 0, 0], 'AVI LIST'), true],
     ['mpeg-ts', transportStream(), true],
+    ['m2ts', transportStream(4), true],
+    ['MPEG-1 program stream', bytes([0, 0, 1, 0xba, 0x21]), true],
+    ['MPEG-2 program stream', bytes([0, 0, 1, 0xba, 0x44]), true],
+    ['incomplete pack header', bytes([0, 0, 1, 0xba]), false],
+    ['not a pack header', bytes([0, 0, 1, 0xba, 0xff]), false],
     ['flv', bytes('FLV', [1, 5]), true],
     ['avif', box('avif'), false],
     ['heic', box('heic'), false],
     ['m4a', box('M4A '), false],
     ['wav', bytes('RIFF', [0, 0, 0, 0], 'WAVE'), false],
     ['mpeg-ts cut at 188 bytes', transportStream().subarray(0, 188), false],
+    ['m2ts cut before its third sync byte', transportStream(4).subarray(0, 388), false],
     ['html', HTML, false],
   ] as const)('%s: %s', ([, head, video]) => {
     expect(isVideoContainer(head)).toBe(video)
@@ -130,6 +136,11 @@ describe('kindOf', () => {
   test('the bytes decide: a PNG named page.html is image/png', () => {
     const png = bytes([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])
     expect(kindOf('page.html', 100, png)).toEqual({ kind: 'image', mime: 'image/png' })
+  })
+
+  test('two Gs in TypeScript source do not make it an M2TS recording', () => {
+    const sample = text(`let G = "${'x'.repeat(187)}G"${' '.repeat(200)}`)
+    expect(kindOf('script.ts', sample.length, sample)).toEqual({ kind: 'text' })
   })
 
   test.for([

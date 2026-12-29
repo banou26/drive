@@ -33,12 +33,12 @@ const end = (thumbnailer: Thumbnailer) => {
   thumbnailer.worker.terminate()
 }
 
-/** The last keyframe at or before each wanted time up to `spanMs`, each once, in seconds as libav gives them. */
+/** Each preceding keyframe once, or the requested times in seconds for recordings without an index. */
 const pick = (keyframes: readonly number[], spanMs: number, every: number): number[] => {
   const picked = new Set<number>()
   for (let index = 0; index < MAX_SEEK_FRAMES && (index === 0 || index * every < spanMs); index++) {
-    const at = keyframes.findLast(time => time * 1000 <= index * every) ?? keyframes[0]
-    if (at !== undefined) picked.add(at)
+    const ms = index * every
+    picked.add(keyframes.findLast(time => time * 1000 <= ms) ?? keyframes[0] ?? ms / 1000)
   }
   return [...picked]
 }
