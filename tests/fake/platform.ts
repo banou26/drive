@@ -17,6 +17,8 @@ export type FakeDeviceOptions = {
   persist?: (state: FakeDeviceState) => Promise<void>
   /** `tests/fake/frames.ts` in node, `tests/fake/frames-browser.ts` in the test build; absent, every frame call rejects `unavailable`. */
   frames?: Platform['frames']
+  /** Absent, nothing of another app starts. */
+  packages?: Platform['packages']
   /** Absent, every share answers as a window closed with nothing sent. */
   social?: Platform['social']
 }
@@ -371,6 +373,7 @@ export const createFakePlatform = (server: FakeServer, options: FakeDeviceOption
         }),
     },
     frames: options.frames ?? noFrames,
+    packages: options.packages ?? { mount: () => Promise.reject(fail('unavailable', 'packages: not in this fake')) },
     setIdle: idle => void idleSaid.push(idle),
     social: options.social ?? { share: async () => ({ ok: true, sent: false }) },
   }

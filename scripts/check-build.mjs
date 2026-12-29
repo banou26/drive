@@ -70,8 +70,8 @@ const CONNECT = 'connect-src \'self\' https: http://127.0.0.1:* http://localhost
 check(directives.includes(CONNECT), `the policy does not have ${CONNECT}`)
 check(!directives.some(directive => directive !== CONNECT && directive.includes(' http:')), 'the policy allows an http: source elsewhere')
 const FRAMES = fake
-  ? 'frame-src \'self\' https://fkn.app https://drive.google.com https://accounts.google.com https://drive.usercontent.google.com https://onedrive.live.com https://login.live.com'
-  : 'frame-src \'self\' https://fkn.app'
+  ? 'frame-src \'self\' https://fkn.app https://*.sdbx.app https://drive.google.com https://accounts.google.com https://drive.usercontent.google.com https://onedrive.live.com https://login.live.com'
+  : 'frame-src \'self\' https://fkn.app https://*.sdbx.app'
 check(directives.filter(directive => directive.startsWith('frame-src ')).join() === FRAMES, `the policy does not have exactly ${FRAMES}`)
 check(worker.includes('/__dl/') && worker.includes('/__media/'), 'sw.js does not carry the worker protocol')
 check(!/\bimport\s*[\s("'{*]|\bimportScripts\b/.test(worker), 'sw.js imports another file')

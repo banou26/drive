@@ -1,8 +1,7 @@
-import type { ComponentType } from 'react'
 import type { MediaTools } from '../../app/media'
 import type { ByteSource } from '../../backends/port'
 import type { Media } from '../../transfer/media'
-import type { SeekFrames } from './video'
+import type { SeekFrames } from './seek-frames'
 
 import { css } from '@emotion/react'
 import { File } from 'lucide-react'
@@ -13,6 +12,7 @@ import { openMedia } from '../../transfer/media'
 import { formatSize } from '../shared/format'
 import { useLatest } from '../shared/use-latest'
 import Fallback from './fallback'
+import { OnStage } from './stage'
 import ZoomImage from './zoom-image'
 
 const fillStyle = css`
@@ -65,30 +65,13 @@ type Props = {
   onError?: (error: unknown) => void
 }
 
-type VideoProps = { source: ByteSource, seek?: SeekFrames, onFail: () => void }
-
 const MAX_PICTURE = 100 * 1_048_576
 
 const bytesOf = async (stream: ReadableStream<Uint8Array>) => new Uint8Array(await new Response(stream).arrayBuffer())
 
 const sourceOf = (blob: Blob): ByteSource => ({ size: blob.size, read: (start, end) => blob.slice(start, end).stream() })
 
-const VideoSlot = ({ source, seek, onFail }: VideoProps) => {
-  const [Player, setPlayer] = useState<ComponentType<VideoProps> | null>(null)
-  const failed = useLatest(onFail)
-
-  useEffect(() => {
-    let live = true
-    import('./video').then(module => live && setPlayer(() => module.default), () => live && failed.current())
-    return () => {
-      live = false
-    }
-  }, [failed])
-
-  return Player ? <Player source={source} seek={seek} onFail={onFail} /> : <Fallback line="Loading" delayed />
-}
-
-/** A file's content, shown by what its first bytes are and never by its name or declared type alone. */
+/** A file's content, shown by what its first bytes are and never by its name or declared type alone. It needs a `Stage` around it. */
 const Preview = ({ name, size, source, media: tools, seek, onDownload, onError }: Props) => {
   const [shown, setShown] = useState<Shown>(null)
   const reported = useLatest(onError)
@@ -139,7 +122,7 @@ const Preview = ({ name, size, source, media: tools, seek, onDownload, onError }
 
   if (shown === null) return <Fallback line="Loading" delayed />
   if (shown === 'failed') return <Fallback line="This file cannot be opened." onDownload={onDownload} />
-  if (shown === 'video') return <VideoSlot source={source} seek={seek} onFail={fail} />
+  if (shown === 'video') return <OnStage source={source} seek={seek} onFail={fail} />
   if (shown === 'none') {
     return (
       <Fallback line="No preview for this file." onDownload={onDownload}>

@@ -1,4 +1,5 @@
 import type { App } from './app/app'
+import type { Platform } from './platform/port'
 import type { ToWorker } from './sw/protocol'
 
 import { Global } from '@emotion/react'
@@ -7,7 +8,7 @@ import { createRoot } from 'react-dom/client'
 import { mayReload } from './reload-guard'
 import { site } from './site'
 import { startDrive } from './start'
-import { AppContext } from './ui/context'
+import { AppContext, MountContext } from './ui/context'
 import Root from './ui/root'
 import { applyTheme, getThemePref, globalThemeCss } from './ui/theme'
 
@@ -37,14 +38,16 @@ if ('serviceWorker' in navigator) {
 
 applyTheme(getThemePref())
 
-const render = (app: App) => {
+const render = (app: App, mount: Platform['packages']['mount']) => {
   const root = document.createElement('div')
   root.id = 'drive-root'
   document.body.appendChild(root)
   createRoot(root).render(
     <AppContext.Provider value={app}>
-      <Global styles={globalThemeCss} />
-      <Root />
+      <MountContext.Provider value={mount}>
+        <Global styles={globalThemeCss} />
+        <Root />
+      </MountContext.Provider>
     </AppContext.Provider>,
   )
 }

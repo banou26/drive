@@ -9,6 +9,7 @@ import IconButton from '../shared/icon-button'
 import { useLatest } from '../shared/use-latest'
 import { useModal } from '../shared/use-modal'
 import InfoPanel from './info-panel'
+import Stage from './stage'
 import { actionsStyle, bodyStyle, countStyle, darkStyle, edgeStyle, errorStyle, headStyle, mainStyle, nameStyle, OWN_KEYS, viewerStyle } from './viewer-style'
 
 type Props<Key> = {
@@ -80,7 +81,7 @@ const ViewerFrame = <Key extends string | number>({ name, keys, shown, isDark, i
       <div css={mainStyle}>
         <div css={bodyStyle}>
           <IconButton css={edgeStyle} icon={ChevronLeft} label="Previous" disabled={previous === undefined} onClick={() => show(previous)} />
-          <div>{children}</div>
+          <Stage>{children}</Stage>
           <IconButton css={edgeStyle} icon={ChevronRight} label="Next" disabled={next === undefined} onClick={() => show(next)} />
           {error ? <p role="alert" css={errorStyle}>{error}</p> : null}
         </div>

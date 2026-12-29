@@ -13,6 +13,7 @@ import { download } from '../../transfer/streams'
 import Button from '../shared/button'
 import { formatSize } from '../shared/format'
 import Preview from '../viewer/preview'
+import Stage from '../viewer/stage'
 import AboutLinks from './about-links'
 import { headStyle, pageClipStyle, pageStyle } from './frame'
 
@@ -60,7 +61,7 @@ const previewStyle = css`
   border-radius: 8px;
   background: var(--surface);
 
-  &:has(> [data-player]) {
+  &:has(.media-player-frame) {
     overflow: visible;
     background: transparent;
 
@@ -119,17 +120,19 @@ const FileShare = ({ objects, link, media }: { objects: Platform['objects'], lin
                 <span css={sizeStyle}>{formatSize(state.size)}</span>
               </div>
               <div css={previewStyle}>
-                <Preview
-                  name={name}
-                  size={state.size}
-                  source={state}
-                  media={media}
-                  onDownload={() => save(state)}
-                  onError={error => {
-                    const failure = failureOf(error)
-                    if (failure !== 'failed') setState(failure)
-                  }}
-                />
+                <Stage>
+                  <Preview
+                    name={name}
+                    size={state.size}
+                    source={state}
+                    media={media}
+                    onDownload={() => save(state)}
+                    onError={error => {
+                      const failure = failureOf(error)
+                      if (failure !== 'failed') setState(failure)
+                    }}
+                  />
+                </Stage>
               </div>
               <Button kind="primary" onClick={() => save(state)}>Download</Button>
             </>

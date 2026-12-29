@@ -6,7 +6,7 @@ import { tile } from './photo-helpers'
 import { CLIP, libavWorkers, PLAYER, playing, seekFrames } from './video-helpers'
 
 // Uploading a video loads libav to make its pictures, but never the player itself.
-const PLAYER_CHUNK = /^\/assets\/video-(?!frames-)[\w-]+\.js$/
+const PLAYER_CHUNK = /^\/assets\/(own-player|video)-(?!frames-)[\w-]+\.js$/
 
 // Through a copy, since a canvas that a worker draws has no context here.
 const canvasPainted = (canvas: Locator) =>
@@ -168,8 +168,14 @@ test('shared ambient mode renders outer glow and matte bars with a single worker
   await page.emulateMedia({ reducedMotion: 'no-preference' })
   await expectGlowOutsidePlayer(player, dialog)
 
+  // Once for the player's menu, which still takes the key for a moment after it has gone, and once for the viewer.
   await page.keyboard.press('Escape')
-  await expect(page.getByRole('dialog')).toHaveCount(0)
+  await expect(toggle).toHaveCount(0)
+  await expect(dialog).toBeVisible()
+  await expect(async () => {
+    await page.keyboard.press('Escape')
+    await expect(page.getByRole('dialog')).toHaveCount(0, { timeout: 1_000 })
+  }).toPass({ timeout: 10_000 })
 
   // Public single-file share page reuses the persisted setting without adding horizontal page overflow.
   await rowMenu(page, 'clip.mkv', 'Share')
@@ -185,7 +191,8 @@ test('shared ambient mode renders outer glow and matte bars with a single worker
   const sharePlayer = sharePage.locator('[data-player]')
   await expect(sharePlayer.locator('[data-ambient-glow][data-active="true"]')).toHaveCount(1)
   await expect(sharePlayer.locator('[data-ambient-bars][data-active="true"]')).toHaveCount(1)
-  expect(await sharePlayer.evaluate(element => getComputedStyle(element.parentElement as HTMLElement).overflow)).toBe('visible')
+  // The box around the preview, which cuts off everything else.
+  expect(await sharePlayer.evaluate(element => getComputedStyle(element.parentElement?.parentElement as HTMLElement).overflow)).toBe('visible')
   const shareScrollOk = await sharePage.evaluate(() => {
     const scrollBox = document.querySelector('#drive-root > div')
     return Boolean(scrollBox && scrollBox.scrollWidth <= scrollBox.clientWidth && document.documentElement.scrollWidth <= window.innerWidth)

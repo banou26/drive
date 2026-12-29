@@ -2,6 +2,7 @@ import { Global } from '@emotion/react'
 import { createRoot } from 'react-dom/client'
 
 import { loadPlatform } from './platform'
+import { MountContext } from './ui/context'
 import SharePage from './ui/share-page/share-page'
 import { globalThemeCss } from './ui/theme'
 
@@ -12,10 +13,10 @@ const startShare = async () => {
   root.id = 'drive-root'
   document.body.appendChild(root)
   createRoot(root).render(
-    <>
+    <MountContext.Provider value={platform.packages.mount}>
       <Global styles={globalThemeCss} />
       <SharePage objects={platform.objects} />
-    </>,
+    </MountContext.Provider>,
   )
 }
 

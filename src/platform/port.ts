@@ -125,7 +125,8 @@ export type SocialShare = { ok: true, sent: boolean } | { ok: false, reason: 'bl
  * The whole of what Drive asks of FKN, one member per `@fkn/lib` call, with no behaviour of its own.
  * `files` is `cloud.fs`: path-addressed, sealed under the account key, last writer wins, no compare-and-set.
  * `objects` is `storage.*`: one sealed object per put, addressed by url, opened by key, readable with no account.
- * `relay` is `cloud.fetch`. `frames` is `attachFrame`. `social` is `@banou/social`, which runs on `@fkn/lib`.
+ * `relay` is `cloud.fetch`. `frames` is `attachFrame`. `packages` is `packages.mount`. `social` is `@banou/social`, which
+ * runs on `@fkn/lib`.
  */
 export type Platform = {
   /** A page the FKN extension keeps running while the browser is open. Only a press may start it. */
@@ -187,6 +188,20 @@ export type Platform = {
      * once as it opens, so once they agreed `allow` asks nothing on the pages attached with the same `domains`.
      */
     signIn: (request: SignInRequest) => Promise<SignInOutcome>
+  }
+  packages: {
+    /**
+     * Runs the widget of another FKN app in `iframe`, a frame of this page, and connects to it. FKN may first ask the
+     * person, over the page and for as long as they take. Rejects when it does not start or `signal` aborts.
+     */
+    mount: (uri: string, options: {
+      iframe: HTMLIFrameElement
+      widget: string
+      protocol: string
+      /** What the widget can call. */
+      payload: unknown
+      signal: AbortSignal
+    }) => Promise<{ remote: unknown, port: MessagePort, closed: Promise<void> }>
   }
   /**
    * `shell.setIdle`: whether FKN Desktop may restart into an update while its window is hidden. After `true` it opens this

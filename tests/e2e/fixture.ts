@@ -43,6 +43,10 @@ const serviceRefusal = (message: ConsoleMessage) => {
     && /has been blocked by CORS policy|^Failed to load resource: (net::ERR_FAILED|the server responded with a status of (40\d|50\d))/.test(message.text())
 }
 
+// The person's player asks the page around it whether that is fkn.app, which Firefox and WebKit log where it is not.
+const playerAsksFkn = (message: ConsoleMessage) =>
+  /^(\[JavaScript Error: "Failed to execute ‘postMessage’ on ‘DOMWindow’: The target origin provided \(‘https:\/\/fkn\.app’\)|Unable to post message to https:\/\/fkn\.app\. )/.test(message.text())
+
 // Firefox and WebKit log each picture that left the page before the service worker answered, and WebKit each read of a
 // file and each request to the fake service that ended with its page, once in full and once without its first letters.
 const NO_LONGER_NEEDED = [
@@ -79,7 +83,7 @@ export const test = base.extend<Options & Fixtures>({
       }, true))
     }
     context.on('console', message => {
-      if (message.type() === 'error' && ![storageAnswer, withoutNetwork, serviceRefusal].some(isKnown => isKnown(message))) problems.push(`console: ${message.text()}`)
+      if (message.type() === 'error' && ![storageAnswer, withoutNetwork, serviceRefusal, playerAsksFkn].some(isKnown => isKnown(message))) problems.push(`console: ${message.text()}`)
     })
     context.on('weberror', error => problems.push(`page: ${error.error().message}`))
     context.on('page', page => {

@@ -51,6 +51,7 @@ test('the privacy page says what is kept on this device', async ({ page }) => {
 test('the privacy page says what another app may do', async ({ page }) => {
   await boot(page, '/privacy')
   await expect(page.getByRole('heading', { name: 'Other FKN apps', level: 2 })).toBeVisible()
+  await expect(page.getByText('Videos play in Media Player, another FKN app. Your browser loads it from npm (registry.npmjs.org) and unpkg.com, which see your IP address. It gets the open video, its small pictures and your choice of ambient mode, and nothing else of your Drive. It keeps your player settings, in your FKN account when you are signed in.', { exact: true })).toBeVisible()
   await expect(page.getByText('If you allow it, it can add files to a folder of its own and sees whether those are still there and how much room is left, and nothing else of your Drive. That you allowed it is kept in your encrypted library, and you can take it back on the Storage page.')).toBeVisible()
 })
 

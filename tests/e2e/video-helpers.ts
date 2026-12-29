@@ -8,8 +8,11 @@ import { expect, within } from './fixture'
 // subtitles stands in all of it.
 export const CLIP = readFileSync(new URL('./media/clip.mkv', import.meta.url))
 
+/** As `CLIP`, but 3 s long and without subtitles, so a page can tell which of the two plays. */
+export const LONGER = readFileSync(new URL('./media/longer.mkv', import.meta.url))
+
 /** The player's chunks, workers, wasm and fonts, and the frame decoder that shares libav with it. */
-export const PLAYER = /^\/(assets\/(video|player-assets|worker|jassub-worker(-modern)?|default|noto-sans-jp)-[\w-]+\.\w+|player\/.*)$/
+export const PLAYER = /^\/(assets\/(own-player|video|player-assets|worker|jassub-worker(-modern)?|default|noto-sans-jp)-[\w-]+\.\w+|player\/.*)$/
 
 const LIBAV = '/player/libav-worker.js'
 

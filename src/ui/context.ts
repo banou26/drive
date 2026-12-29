@@ -1,11 +1,15 @@
 import type { App } from '../app/app'
 import type { Session } from '../app/session'
+import type { Platform } from '../platform/port'
 
 import { createContext, useContext, useSyncExternalStore } from 'react'
 
 export const AppContext = createContext<App | null>(null)
 
 export const SessionContext = createContext<Session | null>(null)
+
+/** How a page runs a widget of another FKN app. Without it none starts. */
+export const MountContext = createContext<Platform['packages']['mount']>(() => Promise.reject(new Error('Nothing is mounted here.')))
 
 export const useApp = (): App => {
   const app = useContext(AppContext)
