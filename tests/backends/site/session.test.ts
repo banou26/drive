@@ -254,6 +254,16 @@ describe('signing in', () => {
     expect([fresh.fake.counts.attaches, fresh.fake.counts.allows, fresh.session.status()]).toEqual([0, 0, 'signed-out'])
   })
 
+  test('closing a new window before it connects leaves the current storage page in use', async () => {
+    const rig = siteRig()
+    await rig.store.put('a.txt', new Blob(['a']))
+    rig.fake.frames.signIn = async () => 'closed-early'
+    expect(await rig.session.signIn()).toBe('closed')
+    expect(rig.session.status()).toBe('ready')
+    expect(await rig.store.size('a.txt')).toBe(1)
+    expect([rig.fake.counts.attaches, rig.fake.counts.allows, rig.fake.open()]).toEqual([1, 1, 1])
+  })
+
   test('a window closed after the person signed in there ends authed, through the probe', async () => {
     const rig = siteRig({ session: { seen: createSeen(false) } })
     rig.fake.nextSignIn('closed')

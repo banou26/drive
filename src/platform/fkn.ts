@@ -1,6 +1,6 @@
 import type { AuthAdapter } from '@banou/fkn-3p-auth'
 import type { CategoryRequest, Frame } from '@fkn/lib'
-import type { AttachedPage, Platform, SignInOutcome, SignInRequest } from './port'
+import type { AttachedPage, Platform, SignInRequest } from './port'
 
 import { openAuthWindow } from '@banou/fkn-3p-auth'
 import { createGoogleAuthAdapter, DEFAULT_GOOGLE_INTERACTION_REASON } from '@banou/fkn-3p-auth/google'
@@ -64,10 +64,10 @@ const adapterOf = (request: SignInRequest): AuthAdapter => {
 }
 
 // Nothing is awaited before `openAuthWindow`, so with the library loaded its window opens on the click itself.
-const signIn = (request: SignInRequest): Promise<SignInOutcome> => {
+const signIn: Platform['frames']['signIn'] = request => {
   try {
     return openAuthWindow(adapterOf(request), { client: () => loaded ?? undefined, onNotReady: () => void root().catch(() => {}) })
-      .then(outcome => outcome.status, () => 'failed' as const)
+      .then(outcome => outcome.status === 'closed' && outcome.error !== undefined ? 'closed-early' : outcome.status, () => 'failed' as const)
   } catch {
     return Promise.resolve('failed')
   }

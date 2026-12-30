@@ -186,8 +186,9 @@ export type Platform = {
      * closes it. Called first thing in a click handler, with nothing awaited before it, or the browser refuses the
      * window. It never rejects, and it runs no code on the sign-in pages. The window asks the person for everything at
      * once as it opens, so once they agreed `allow` asks nothing on the pages attached with the same `domains`.
+     * `closed-early` means the window was gone before it connected, so there is no sign-in to check.
      */
-    signIn: (request: SignInRequest) => Promise<SignInOutcome>
+    signIn: (request: SignInRequest) => Promise<SignInOutcome | 'closed-early'>
   }
   packages: {
     /**

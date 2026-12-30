@@ -43,9 +43,9 @@ export type SiteSession = Pick<Bridge, 'call' | 'read' | 'upload'> & {
   subscribe: (listener: () => void) => () => void
   /**
    * Opens the service's sign-in window through the platform, so it must be called first thing in a click handler.
-   * When the window showed the person signed in, or closed (they may have signed in before closing it), the page is
-   * attached again and the service asked who is signed in: `authed` once it answers, otherwise `failed` after `authed`
-   * and `closed` after `closed`. Any other outcome is answered as it is, with nothing attached and the status unmoved.
+   * A window closed before it connected returns `closed` and leaves the current page alone. After it connected, the
+   * person may have signed in even if they closed the window themselves. Attach a fresh page to check. A successful
+   * check returns `authed`, otherwise `failed` after `authed` and `closed` after `closed`.
    * A storage on the browser's own session in a service that does not work there answers `unsupported` and opens nothing.
    */
   signIn: () => Promise<SignInOutcome>
@@ -314,6 +314,7 @@ export const createSiteSession = (options: SiteSessionOptions): SiteSession => {
       const { id, signInUrl: url, domains, signedIn, signInWith } = provider
       const opening = frames.signIn({ id, url, domains, jar: config.jar, signedIn, reason, ...(signInWith ? { with: signInWith } : {}) })
       return opening.then(outcome => {
+        if (outcome === 'closed-early') return 'closed'
         if (outcome !== 'authed' && outcome !== 'closed') return outcome
         drop()
         return run(async () => {}, true).then((): SignInOutcome => 'authed', (): SignInOutcome => (outcome === 'authed' ? 'failed' : 'closed'))

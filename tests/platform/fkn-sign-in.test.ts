@@ -4,6 +4,7 @@
 import type { SiteProvider } from '../../src/backends/site/agent'
 import type { SignInRequest } from '../../src/platform/port'
 
+import { GOOGLE_REJECTED_BROWSER_SELECTORS as REJECTED } from '@banou/fkn-3p-auth/google'
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vite-plus/test'
 
 import { GOOGLE_DRIVE } from '../../src/backends/site/google'
@@ -52,9 +53,9 @@ const fakeWindow = () => {
     styles: [] as string[],
   }
   const matches = (selector: string) =>
-    state.signedIn ||
+    (state.signedIn && [REQUEST.signedIn, GOOGLE.signedIn, ONEDRIVE_REQUEST.signedIn].includes(selector)) ||
     selector.includes('ServiceLogin') ||
-    (state.rejected && (selector.includes('accounts/answer/7675428') || selector.includes('/restart')))
+    (state.rejected && (selector === REJECTED.marker || selector === REJECTED.retry))
   const frame = {
     backend: () => 'cloud' as const,
     closed,
@@ -76,7 +77,6 @@ const fakeWindow = () => {
           state.read.push(selector)
           return matches(selector) ? 1 : 0
         },
-        isVisible: async () => matches(selector),
         click: async (options?: { reason?: string }) => {
           state.clicks.push(selector)
           state.clickReasons.push(options?.reason)
@@ -123,6 +123,14 @@ const warmed = async () => {
   await vi.dynamicImportSettled()
   return made
 }
+
+const site = async (provider: SiteProvider) => createSiteSession({
+  frames: (await warmed()).frames,
+  mount: () => ({ remove: () => {} }) as HTMLIFrameElement,
+  provider,
+  config: { jar: 'persistent', folder: 'Drive' },
+  seen: createSeen(false),
+})
 
 beforeEach(() => {
   vi.resetModules()
@@ -229,8 +237,18 @@ describe('once the library has loaded', () => {
     expect(await signing).toBe('closed')
   })
 
+  test.for([GOOGLE_DRIVE, ONEDRIVE])('closing $name before the window connects asks for no further permissions', async provider => {
+    const session = await site(provider)
+    lib.attachFrame.mockRejectedValue(named('LocatorUnsupportedError'))
+    expect(await session.signIn()).toBe('closed')
+    expect(lib.attachFrame).toHaveBeenCalledTimes(1)
+    expect(session.status()).toBe('signed-out')
+    session.close()
+  })
+
   test.for([
     ['blocked', named('FrameWindowBlockedError')],
+    ['failed', named('LocatorUnsupportedError', { operation: 'storageState' })],
     ['unsupported', named('ExtensionOperationUnsupportedError', { operation: 'attachWindow' })],
     ['unsupported', named('ExtensionOutdatedError')],
     ['unsupported', named('FrameWindowRefusedError', { reason: 'jar-unreachable' })],
@@ -261,10 +279,11 @@ describe('once the library has loaded', () => {
     const signing = made.frames.signIn(GOOGLE_PERSISTENT)
     await vi.advanceTimersByTimeAsync(10)
     expect(state.styles).toHaveLength(1)
-    expect(state.styles[0]).toContain('accounts/answer/7675428')
+    expect(state.styles[0]).toContain(REJECTED.marker)
     expect(state.styles[0]).toContain('opacity: 0 !important')
     await vi.advanceTimersByTimeAsync(1_000)
-    expect(state.clicks).toEqual(['a[href*="/restart"]'])
+    expect(state.read).toEqual(expect.arrayContaining([REJECTED.marker, REJECTED.retry]))
+    expect(state.clicks).toEqual([REJECTED.retry])
     expect(state.clickReasons).toEqual(['Help navigate Google sign-in steps'])
     state.rejected = false
     state.signedIn = true
@@ -288,7 +307,7 @@ describe('once the library has loaded', () => {
     await vi.advanceTimersByTimeAsync(3_000)
     expect(state.clicks).toHaveLength(2)
     await vi.advanceTimersByTimeAsync(3_000)
-    expect(state.clicks).toEqual(['a[href*="/restart"]', 'a[href*="/restart"]'])
+    expect(state.clicks).toEqual([REJECTED.retry, REJECTED.retry])
     expect(state.styles).toHaveLength(2)
     expect(state.styles[0]).toContain('opacity: 0 !important')
     expect(state.styles[1]).toContain('opacity: 1 !important')
@@ -303,6 +322,8 @@ describe('once the library has loaded', () => {
   test('Google hides each rejected document up to two retries and leaves the post-cap document unhidden', async () => {
     const made = await warmed()
     const { frame, state, end, emitDocument } = fakeWindow()
+    // Other sign-in styles can still apply to later documents.
+    const rejectedStyles = () => state.styles.filter(style => style.includes(REJECTED.marker))
     frame.goto.mockImplementationOnce(async () => {
       state.rejected = true
       emitDocument('https://accounts.google.com')
@@ -311,20 +332,20 @@ describe('once the library has loaded', () => {
     const signing = made.frames.signIn(GOOGLE_PERSISTENT)
     await vi.advanceTimersByTimeAsync(1_010)
     expect(state.clicks).toHaveLength(1)
-    expect(state.styles).toHaveLength(1)
-    expect(state.styles[0]).toContain('opacity: 0 !important')
+    expect(rejectedStyles()).toHaveLength(1)
+    expect(rejectedStyles()[0]).toContain('opacity: 0 !important')
     emitDocument('https://accounts.google.com')
     await vi.advanceTimersByTimeAsync(10)
-    expect(state.styles).toHaveLength(2)
-    expect(state.styles[1]).toContain('opacity: 0 !important')
+    expect(rejectedStyles()).toHaveLength(2)
+    expect(rejectedStyles()[1]).toContain('opacity: 0 !important')
     await vi.advanceTimersByTimeAsync(3_000)
     expect(state.clicks).toHaveLength(2)
     emitDocument('https://accounts.google.com')
     await vi.advanceTimersByTimeAsync(10)
-    expect(state.styles).toHaveLength(2)
+    expect(rejectedStyles()).toHaveLength(2)
     await vi.advanceTimersByTimeAsync(4_000)
-    expect(state.clicks).toEqual(['a[href*="/restart"]', 'a[href*="/restart"]'])
-    expect(state.styles).toHaveLength(2)
+    expect(state.clicks).toEqual([REJECTED.retry, REJECTED.retry])
+    expect(rejectedStyles()).toHaveLength(2)
     end()
     await vi.advanceTimersByTimeAsync(10)
     expect(await signing).toBe('closed')
@@ -383,14 +404,7 @@ describe('once the library has loaded', () => {
         },
       }
     })
-    const made = await warmed()
-    const session = createSiteSession({
-      frames: made.frames,
-      mount: () => ({ remove: () => {} }) as HTMLIFrameElement,
-      provider,
-      config: { jar: 'persistent', folder: 'Drive' },
-      seen: createSeen(false),
-    })
+    const session = await site(provider)
     const signing = session.signIn()
     expect(cards).toEqual([card])
     state.signedIn = true
