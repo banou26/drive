@@ -12,6 +12,12 @@ test('Vite and Vitest are the ones that Vite+ names, and each is installed once'
   const { packages } = read('package-lock.json')
   const { version, dependencies: { vite, vitest } } = packages['node_modules/vite-plus']
   expect(devDependencies).toMatchObject({ 'vite-plus': version, vite, vitest })
-  expect(overrides).toEqual({ vite, vitest })
+  expect(overrides).toMatchObject({ vite, vitest })
   expect(Object.keys(packages).filter(path => /(^|\/)node_modules\/(vite|vitest)$/.test(path))).toEqual(['node_modules/vite', 'node_modules/vitest'])
+})
+
+test('Drive and Media Player share one copy of the browser helpers', () => {
+  const { packages } = read('package-lock.json')
+  const copies = Object.keys(packages).filter(path => path.endsWith('node_modules/@banou/ponyfill'))
+  expect(copies).toEqual(['node_modules/@banou/ponyfill'])
 })
