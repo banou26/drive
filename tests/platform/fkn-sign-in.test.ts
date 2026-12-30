@@ -38,7 +38,7 @@ vi.mock('@fkn/lib/extension', () => extension)
 vi.mock('@fkn/lib/storage', () => ({}))
 
 /** A window as `attachFrame({ window })` resolves it, driven by `state.signedIn`, `state.rejected`, and `emitDocument()`, with every call recorded. */
-const fakeWindow = () => {
+const fakeWindow = (backend: 'cloud' | 'extension' = 'cloud') => {
   let end = () => {}
   const closed = new Promise<void>(resolve => {
     end = resolve
@@ -54,10 +54,9 @@ const fakeWindow = () => {
   }
   const matches = (selector: string) =>
     (state.signedIn && [REQUEST.signedIn, GOOGLE.signedIn, ONEDRIVE_REQUEST.signedIn].includes(selector)) ||
-    selector.includes('ServiceLogin') ||
     (state.rejected && (selector === REJECTED.marker || selector === REJECTED.retry))
   const frame = {
-    backend: () => 'cloud' as const,
+    backend: () => backend,
     closed,
     close: vi.fn(async () => end()),
     on: vi.fn((type: string, listener: (event: { origin: string }) => void, opts?: { signal?: AbortSignal }) => {
@@ -207,7 +206,8 @@ describe('once the library has loaded', () => {
 
   test('Google\'s adapter asks for its clicks and for Drive\'s code at once, clicks no login link, and keeps native with no fallback', async () => {
     const made = await warmed()
-    const { frame, state } = fakeWindow()
+    const { frame, state, emitDocument } = fakeWindow('extension')
+    frame.goto.mockImplementationOnce(async () => emitDocument(new URL(GOOGLE.url).origin))
     lib.attachFrame.mockResolvedValue(frame)
     const signing = made.frames.signIn(GOOGLE)
     expect(lib.attachFrame.mock.calls[0]?.[0]).toEqual({ window: {}, domains: GOOGLE.domains, cookies: 'native', permissions: [CLICKS, CODE] })
@@ -217,7 +217,8 @@ describe('once the library has loaded', () => {
     await vi.advanceTimersByTimeAsync(1_000)
     expect(await signing).toBe('authed')
     expect(frame.goto).toHaveBeenCalledWith(GOOGLE.url, expect.anything())
-    expect(state.read).toContain(GOOGLE.signedIn)
+    expect([...new Set(state.read)]).toEqual([GOOGLE.signedIn])
+    expect(frame.addStyleTag).not.toHaveBeenCalled()
     expect(frame.evaluate).not.toHaveBeenCalled()
 
     lib.attachFrame.mockReset()
