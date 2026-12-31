@@ -21,3 +21,9 @@ test('Drive and Media Player share one copy of the browser helpers', () => {
   const copies = Object.keys(packages).filter(path => path.endsWith('node_modules/@banou/ponyfill'))
   expect(copies).toEqual(['node_modules/@banou/ponyfill'])
 })
+
+test('Drive and Media Player share one copy of libav-wasm', () => {
+  const { packages } = read('package-lock.json')
+  const copies = Object.keys(packages).filter(path => path.endsWith('node_modules/libav-wasm'))
+  expect(copies).toEqual(['node_modules/libav-wasm'])
+})
