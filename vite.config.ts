@@ -78,7 +78,7 @@ const csp = (scriptHash: string | null, mock: boolean, ancestors = "'none'") =>
     'manifest-src \'self\'',
     'object-src \'none\'',
     'base-uri \'none\'',
-    'form-action \'none\'',
+    'form-action https://fkn.app/attach-window',
     `frame-ancestors ${ancestors}`,
   ].join('; ')
 

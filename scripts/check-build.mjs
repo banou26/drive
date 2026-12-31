@@ -73,6 +73,8 @@ const FRAMES = fake
   ? 'frame-src \'self\' https://fkn.app https://*.sdbx.app https://drive.google.com https://accounts.google.com https://drive.usercontent.google.com https://onedrive.live.com https://login.live.com'
   : 'frame-src \'self\' https://fkn.app https://*.sdbx.app'
 check(directives.filter(directive => directive.startsWith('frame-src ')).join() === FRAMES, `the policy does not have exactly ${FRAMES}`)
+const FORM_ACTION = 'form-action https://fkn.app/attach-window'
+check(directives.filter(directive => directive.startsWith('form-action ')).join() === FORM_ACTION, `the policy does not have exactly ${FORM_ACTION}`)
 check(worker.includes('/__dl/') && worker.includes('/__media/'), 'sw.js does not carry the worker protocol')
 check(!/\bimport\s*[\s("'{*]|\bimportScripts\b/.test(worker), 'sw.js imports another file')
 for (const name of ['drive.webmanifest', 'photos.webmanifest', 'drive.svg', 'photos.svg', 'icons/drive-192.png', 'icons/drive-512.png', 'icons/photos-192.png', 'icons/photos-512.png']) check(existsSync(join(dir, name)), `${name} is missing`)

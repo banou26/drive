@@ -55,3 +55,46 @@ test('signing out on the fake shows Sign in', async ({ page }) => {
   await expect(page.getByRole('button', { name: 'Sign in' })).toBeVisible()
   await expect(page.getByRole('button', { name: 'tester' })).toBeHidden()
 })
+
+test('a form from a blank popup may submit to fkn.app/attach-window and not to other paths', async ({ context, page, problems }) => {
+  await context.route('https://fkn.app/attach-window**', route =>
+    route.fulfill({ status: 200, contentType: 'text/html', body: '<!doctype html><title>attach-window</title><p>ok</p>' }))
+  await context.route('https://fkn.app/other**', route =>
+    route.fulfill({ status: 200, contentType: 'text/html', body: '<!doctype html><p>unexpected</p>' }))
+  await boot(page)
+
+  const submit = async (label: string, action: string, hidden: [string, string][]) => {
+    await within(page.evaluate(({ text, url, fields }) => {
+      const button = document.createElement('button')
+      button.textContent = text
+      button.addEventListener('click', () => {
+        const opened = window.open('', '_blank', 'popup,width=400,height=400')
+        if (!opened) throw new Error('popup was blocked')
+        const report = (window as unknown as { __reportViolation: (line: string) => void }).__reportViolation
+        opened.document.addEventListener('securitypolicyviolation', event => report(`${event.violatedDirective} ${event.blockedURI}`))
+        const form = opened.document.createElement('form')
+        form.action = url
+        for (const [name, value] of fields) {
+          form.append(Object.assign(opened.document.createElement('input'), { type: 'hidden', name, value }))
+        }
+        opened.document.documentElement.append(form)
+        HTMLFormElement.prototype.requestSubmit.call(form)
+      })
+      document.body.append(button)
+    }, { text: label, url: action, fields: hidden }), `add ${label}`)
+    const popupPromise = context.waitForEvent('page', { timeout: 10_000 })
+    await page.getByRole('button', { name: label, exact: true }).click()
+    return popupPromise
+  }
+
+  const allowed = await submit('open-allowed', 'https://fkn.app/attach-window?attach=1&domains=drive.google.com', [['attach', '1'], ['domains', 'drive.google.com']])
+  await expect(allowed.getByText('ok')).toBeVisible({ timeout: 10_000 })
+  expect(allowed.url()).toMatch(/^https:\/\/fkn\.app\/attach-window\?attach=1&domains=drive\.google\.com$/)
+  await allowed.close()
+  expect(problems).toEqual([])
+
+  const blocked = await submit('open-blocked', 'https://fkn.app/other', [])
+  await expect.poll(() => problems.join('\n'), { timeout: 10_000 }).toContain('policy: form-action')
+  await blocked.close()
+  problems.length = 0
+})
