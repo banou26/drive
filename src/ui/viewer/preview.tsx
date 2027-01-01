@@ -51,7 +51,16 @@ const nameStyle = css`
   white-space: nowrap;
 `
 
-type Shown = { image: string } | { audio: string } | { text: string } | 'video' | 'none' | 'failed' | null
+type Shown =
+  | { image: string }
+  | { audio: string }
+  | { text: string }
+  | { markdown: string }
+  | { document: 'pdf' | 'office' }
+  | 'video'
+  | 'none'
+  | 'failed'
+  | null
 
 type Props = {
   name: string
@@ -71,10 +80,36 @@ const bytesOf = async (stream: ReadableStream<Uint8Array>) => new Uint8Array(awa
 
 const sourceOf = (blob: Blob): ByteSource => ({ size: blob.size, read: (start, end) => blob.slice(start, end).stream() })
 
+const useLazyModule = <Module,>(load: () => Promise<Module>, active: boolean, onFail: () => void) => {
+  const [imported, setImported] = useState<Module | null>(null)
+  const latestLoad = useLatest(load)
+  const latestFail = useLatest(onFail)
+
+  useEffect(() => {
+    if (!active) return
+    let live = true
+    latestLoad.current().then(module => {
+      if (live) setImported(module)
+    }, () => {
+      if (live) latestFail.current()
+    })
+    return () => {
+      live = false
+    }
+  }, [active, latestLoad, latestFail])
+
+  return imported
+}
+
 /** A file's content, shown by what its first bytes are and never by its name or declared type alone. It needs a `Stage` around it. */
 const Preview = ({ name, size, source, media: tools, seek, onDownload, onError }: Props) => {
   const [shown, setShown] = useState<Shown>(null)
   const reported = useLatest(onError)
+  const fail = () => setShown('failed')
+  const needsDocument = shown !== null && typeof shown === 'object' && 'document' in shown
+  const needsMarkdown = shown !== null && typeof shown === 'object' && 'markdown' in shown
+  const documentView = useLazyModule(() => import('./document-preview'), needsDocument, fail)
+  const markdownView = useLazyModule(() => import('./markdown-preview'), needsMarkdown, fail)
 
   useEffect(() => {
     let live = true
@@ -99,6 +134,11 @@ const Preview = ({ name, size, source, media: tools, seek, onDownload, onError }
           media = await openMedia(sourceOf(picture), mime)
           if (!live) return media.close()
           setShown({ image: media.url })
+        } else if (kind.kind === 'pdf' || kind.kind === 'office') {
+          if (live) setShown({ document: kind.kind })
+        } else if (kind.kind === 'markdown') {
+          const markdown = new TextDecoder().decode(await bytesOf(source.read(0, source.size, abort.signal)))
+          if (live) setShown({ markdown })
         } else if (kind.kind === 'text') {
           const text = new TextDecoder().decode(await bytesOf(source.read(0, source.size)))
           if (live) setShown({ text })
@@ -118,8 +158,6 @@ const Preview = ({ name, size, source, media: tools, seek, onDownload, onError }
     }
   }, [name, size, source, tools, reported])
 
-  const fail = () => setShown('failed')
-
   if (shown === null) return <Fallback line="Loading" delayed />
   if (shown === 'failed') return <Fallback line="This file cannot be opened." onDownload={onDownload} />
   if (shown === 'video') return <OnStage source={source} seek={seek} onFail={fail} />
@@ -131,6 +169,16 @@ const Preview = ({ name, size, source, media: tools, seek, onDownload, onError }
         <span>{formatSize(size)}</span>
       </Fallback>
     )
+  }
+  if ('document' in shown) {
+    return documentView
+      ? <documentView.default name={name} format={shown.document} source={source} onFail={fail} />
+      : <Fallback line="Loading" delayed />
+  }
+  if ('markdown' in shown) {
+    return markdownView
+      ? <markdownView.default text={shown.markdown} />
+      : <Fallback line="Loading" delayed />
   }
   if ('text' in shown) return <pre css={textStyle}>{shown.text}</pre>
   if ('image' in shown) return <ZoomImage src={shown.image} alt={name} onError={fail} />

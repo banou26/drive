@@ -20,6 +20,15 @@ const TEXT_EXTENSIONS = new Set([
   'py', 'rs', 'go', 'sh', 'log', 'ini', 'conf', 'env',
 ])
 
+/** Office document endings handled by the read-only viewer alongside PDF. */
+export const OFFICE_EXTENSIONS = ['xlsx', 'xlsm', 'xls', 'docx', 'docm', 'dotx', 'pptx', 'pptm', 'ppsx', 'potx'] as const
+
+/** Markdown endings rendered with the read-only text viewer. */
+export const MARKDOWN_EXTENSIONS = ['md', 'markdown'] as const
+
+const OFFICE_SET = new Set<string>(OFFICE_EXTENSIONS)
+const MARKDOWN_SET = new Set<string>(MARKDOWN_EXTENSIONS)
+
 const HEIF_BRANDS = new Set(['heic', 'heix', 'hevc', 'hevx', 'heim', 'heis', 'mif1', 'msf1'])
 const AVIF_BRANDS = new Set(['avif', 'avis'])
 const IMAGE_BRANDS = new Set([...HEIF_BRANDS, ...AVIF_BRANDS])
@@ -100,6 +109,17 @@ const extensionOf = (name: string) => {
   return dot <= 0 ? '' : name.slice(dot + 1).toLowerCase()
 }
 
+/** A PDF document identified strictly by `%PDF-` at offset 0. */
+export const isPdf = (head: Uint8Array): boolean => has(head, '%PDF-')
+
+/** An Office file identified by a ZIP or OLE2 header together with a supported Office ending. */
+export const isOffice = (name: string, head: Uint8Array): boolean =>
+  OFFICE_SET.has(extensionOf(name)) && (
+    at(head, [0x50, 0x4b, 0x03, 0x04])
+    || at(head, [0x50, 0x4b, 0x05, 0x06])
+    || at(head, [0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1])
+  )
+
 /** A text file by its extension, whose sample has no NUL and is UTF-8, a character cut at its end allowed. */
 export const isText = (name: string, head: Uint8Array): boolean => {
   if (!TEXT_EXTENSIONS.has(extensionOf(name))) return false
@@ -113,17 +133,22 @@ export const isText = (name: string, head: Uint8Array): boolean => {
   }
 }
 
-export type Kind = 'image' | 'audio' | 'heif' | 'video' | 'text' | 'none'
+export type Kind = 'image' | 'audio' | 'heif' | 'video' | 'pdf' | 'office' | 'markdown' | 'text' | 'none'
 
 /** How a content may be shown, from its name, size and first bytes. Its declared type is never an input. */
 export const kindOf = (
   name: string,
   size: number,
   head: Uint8Array,
-): { kind: 'image' | 'audio', mime: InlineType } | { kind: 'heif' | 'video' | 'text' | 'none' } => {
+): { kind: 'image' | 'audio', mime: InlineType } | { kind: 'heif' | 'video' | 'pdf' | 'office' | 'markdown' | 'text' | 'none' } => {
   const mime = sniffInline(head)
   if (mime) return { kind: mime.startsWith('image/') ? 'image' : 'audio', mime }
   if (isHeif(head)) return { kind: 'heif' }
   if (isVideoContainer(head)) return { kind: 'video' }
-  return { kind: size <= MAX_TEXT_BYTES && isText(name, head) ? 'text' : 'none' }
+  if (isPdf(head)) return { kind: 'pdf' }
+  if (isOffice(name, head)) return { kind: 'office' }
+  if (size <= MAX_TEXT_BYTES && isText(name, head)) {
+    return { kind: MARKDOWN_SET.has(extensionOf(name)) ? 'markdown' : 'text' }
+  }
+  return { kind: 'none' }
 }

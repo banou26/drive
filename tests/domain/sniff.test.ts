@@ -1,7 +1,8 @@
 // A content is shown inline only as a type its first bytes prove, so active content is never rendered, whatever its name says.
+import { viewerEndings } from '@banou/hitch/file'
 import { describe, expect, test } from 'vite-plus/test'
 
-import { isHeif, isText, isVideoContainer, kindOf, MAX_TEXT_BYTES, sniffInline } from '../../src/domain/sniff'
+import { isHeif, isOffice, isPdf, isText, isVideoContainer, kindOf, MAX_TEXT_BYTES, OFFICE_EXTENSIONS, sniffInline } from '../../src/domain/sniff'
 
 const bytes = (...parts: Array<string | number[]>) =>
   Uint8Array.from(parts.flatMap(part => (typeof part === 'string' ? Array.from(part, char => char.charCodeAt(0)) : part)))
@@ -163,5 +164,47 @@ describe('kindOf', () => {
     expect(kindOf('notes.txt', MAX_TEXT_BYTES, text('hello'))).toEqual({ kind: 'text' })
     expect(kindOf('notes.txt', MAX_TEXT_BYTES + 1, text('hello'))).toEqual({ kind: 'none' })
     expect(kindOf('a.bin', 10, text('hello'))).toEqual({ kind: 'none' })
+  })
+
+  test('supported document endings match @banou/hitch/file viewerEndings', () => {
+    expect(['pdf', ...OFFICE_EXTENSIONS]).toEqual([...viewerEndings])
+  })
+
+  test('PDF bytes win over extension and ignore the text size limit', () => {
+    const pdf = bytes('%PDF-1.7\n1 0 obj')
+    expect(isPdf(pdf)).toBe(true)
+    expect(isPdf(bytes('hello %PDF-1.7'))).toBe(false)
+    expect(kindOf('report.pdf', MAX_TEXT_BYTES + 10, pdf)).toEqual({ kind: 'pdf' })
+    expect(kindOf('scan.bin', pdf.length, pdf)).toEqual({ kind: 'pdf' })
+    expect(kindOf('notes.md', pdf.length, pdf)).toEqual({ kind: 'pdf' })
+    expect(kindOf('fake.pdf', HTML.length, HTML)).toEqual({ kind: 'none' })
+    const png = bytes([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])
+    expect(kindOf('fake.pdf', png.length, png)).toEqual({ kind: 'image', mime: 'image/png' })
+  })
+
+  test('Office files require a ZIP or OLE2 header plus a supported ending', () => {
+    const zipHead = bytes([0x50, 0x4b, 0x03, 0x04, 0x14, 0x00])
+    const oleHead = bytes([0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1])
+    for (const ext of ['xlsx', 'xlsm', 'docx', 'docm', 'dotx', 'pptx', 'pptm', 'ppsx', 'potx']) {
+      expect(isOffice(`file.${ext}`, zipHead)).toBe(true)
+      expect(kindOf(`file.${ext}`, MAX_TEXT_BYTES + 10, zipHead)).toEqual({ kind: 'office' })
+    }
+    expect(isOffice('old.xls', oleHead)).toBe(true)
+    expect(kindOf('old.xls', oleHead.length, oleHead)).toEqual({ kind: 'office' })
+    expect(isOffice('locked.xlsx', oleHead)).toBe(true)
+    expect(kindOf('locked.xlsx', oleHead.length, oleHead)).toEqual({ kind: 'office' })
+    expect(kindOf('empty-dir.docx', 22, bytes([0x50, 0x4b, 0x05, 0x06]))).toEqual({ kind: 'office' })
+    expect(kindOf('archive.zip', zipHead.length, zipHead)).toEqual({ kind: 'none' })
+    expect(kindOf('notes.txt', zipHead.length, zipHead)).toEqual({ kind: 'none' })
+    expect(kindOf('fake.docx', HTML.length, HTML)).toEqual({ kind: 'none' })
+    expect(kindOf('fake.xlsx', 5, text('hello'))).toEqual({ kind: 'none' })
+  })
+
+  test('Markdown files return markdown only for valid UTF-8 within the text size limit', () => {
+    const md = text('# Title\n\n- item\n')
+    expect(kindOf('notes.md', md.length, md)).toEqual({ kind: 'markdown' })
+    expect(kindOf('README.MARKDOWN', MAX_TEXT_BYTES, md)).toEqual({ kind: 'markdown' })
+    expect(kindOf('notes.md', MAX_TEXT_BYTES + 1, md)).toEqual({ kind: 'none' })
+    expect(kindOf('notes.md', 4, bytes('a', [0], 'b'))).toEqual({ kind: 'none' })
   })
 })
