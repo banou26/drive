@@ -17,6 +17,8 @@ const TYPES = {
   '.wasm': 'application/wasm',
   '.woff2': 'font/woff2',
   '.otf': 'font/otf',
+  '.ttf': 'font/ttf',
+  '.txt': 'text/plain; charset=utf-8',
 }
 
 const rules = readFileSync(join(root, '_headers'), 'utf8')

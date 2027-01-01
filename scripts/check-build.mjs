@@ -39,6 +39,9 @@ check(directives.includes("frame-ancestors 'none'") && headers.startsWith('/*\n 
 const hiddenPolicy = policy.replace("frame-ancestors 'none'", 'frame-ancestors chrome-extension://ffeddppgmgpnjagcklkfefpdnaoefckf')
 check(headers.includes(`\n/background\n  ! X-Frame-Options\n  ! Content-Security-Policy\n  Content-Security-Policy: ${hiddenPolicy}\n`),
   'only the FKN extension should be able to frame the background page')
+const VIEWERS_POLICY = "default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self'; connect-src 'self' blob:; font-src 'self' blob: data:; img-src 'self' blob: data:; media-src blob: data:; style-src 'self' 'unsafe-inline'; frame-ancestors 'self'; base-uri 'none'; form-action 'none'"
+check(headers.includes(`\n/viewers/*\n  ! X-Frame-Options\n  X-Frame-Options: SAMEORIGIN\n  ! Content-Security-Policy\n  Content-Security-Policy: ${VIEWERS_POLICY}\n`),
+  'only this origin should be able to frame /viewers/* under the viewer policy')
 check(background.includes(brokerFrameScript) === !fake, 'the background page has the wrong broker')
 // Strings only the site mocks and the e2e routes' eval channel carry; neither belongs in a build.
 for (const marker of ['rootFolder0', 'perm-0123', 'can\'t scan this file', 'od-drive-0123', 'odtok-']) check(!text.includes(marker), `the site mock (${marker}) is in the build`)
@@ -80,8 +83,11 @@ check(!/\bimport\s*[\s("'{*]|\bimportScripts\b/.test(worker), 'sw.js imports ano
 for (const name of ['drive.webmanifest', 'photos.webmanifest', 'drive.svg', 'photos.svg', 'icons/drive-192.png', 'icons/drive-512.png', 'icons/photos-192.png', 'icons/photos-512.png']) check(existsSync(join(dir, name)), `${name} is missing`)
 check(!/rel="(?:manifest|icon)"/.test(html), 'index.html names a manifest or an icon, which follow the site')
 for (const name of ['libav-worker.js', 'libav.wasm', 'libav-jspi.wasm']) check(existsSync(join(dir, 'player', name)), `player/${name} is missing`)
+for (const name of ['frame.html', 'index.js', 'pdf.js', 'office.js', 'sheets.js']) check(existsSync(join(dir, 'viewers', name)), `viewers/${name} is missing`)
 const entry = /<script type="module"[^>]*src="\/(assets\/index-[\w-]+\.js)"/.exec(html)?.[1]
 check(entry !== undefined && !read(entry).includes('makeRemuxer'), 'the entry chunk carries the video player')
+check(entry !== undefined && !read(entry).includes('The viewer must be served by this app.'), 'the entry chunk carries the document viewer')
+check(entry !== undefined && !read(entry).includes('hitch-text'), 'the entry chunk carries the markdown viewer')
 
 // A string of libheif-js's own glue, kept by any bundling of it.
 const HEIF = 'Could not create HEIF context'
@@ -98,7 +104,8 @@ check(read('licenses/libheif.txt').includes('GNU LESSER GENERAL PUBLIC LICENSE')
 
 // One package from the app, one from a worker and one that is copied, then the fonts, whose names end in a hash.
 const licenses = read('licenses/all.txt')
-for (const name of ['preact', 'lfa-ponyfill', 'libheif-js']) check(licenses.includes(`\n${name} `), `licenses/all.txt does not name ${name}`)
+for (const name of ['preact', 'lfa-ponyfill', 'libheif-js', '@banou/hitch']) check((`\n${licenses}`).includes(`\n${name} `), `licenses/all.txt does not name ${name}`)
+check(licenses.includes('@embedpdf/viewer'), 'licenses/all.txt does not include viewers/LICENSES.txt')
 for (const { name } of files) {
   const font = /^(.+)-[\w-]{8}(\.(?:woff2?|otf|ttf))$/.exec(name)
   if (font) check(licenses.includes(`${font[1]}${font[2]}`), `licenses/all.txt does not name the font ${name}`)

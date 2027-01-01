@@ -1,7 +1,8 @@
 import { createHash } from 'node:crypto'
+import { readdirSync } from 'node:fs'
 import { builtinModules } from 'node:module'
 import { readFile, writeFile } from 'node:fs/promises'
-import { resolve } from 'node:path'
+import { posix, resolve } from 'node:path'
 
 import type { Plugin, Rollup } from 'vite-plus'
 
@@ -82,6 +83,8 @@ const csp = (scriptHash: string | null, mock: boolean, ancestors = "'none'") =>
     `frame-ancestors ${ancestors}`,
   ].join('; ')
 
+const VIEWERS_CSP = "default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self'; connect-src 'self' blob:; font-src 'self' blob: data:; img-src 'self' blob: data:; media-src blob: data:; style-src 'self' 'unsafe-inline'; frame-ancestors 'self'; base-uri 'none'; form-action 'none'"
+
 const headers = (scriptHash: string | null, mock: boolean) => `/*
   X-Frame-Options: DENY
   Referrer-Policy: no-referrer
@@ -92,6 +95,12 @@ const headers = (scriptHash: string | null, mock: boolean) => `/*
   ! X-Frame-Options
   ! Content-Security-Policy
   Content-Security-Policy: ${csp(scriptHash, mock, 'chrome-extension://ffeddppgmgpnjagcklkfefpdnaoefckf')}
+
+/viewers/*
+  ! X-Frame-Options
+  X-Frame-Options: SAMEORIGIN
+  ! Content-Security-Policy
+  Content-Security-Policy: ${VIEWERS_CSP}
 
 /sw.js
   Cache-Control: no-store
@@ -106,9 +115,30 @@ const VENDOR_ASSETS: Record<string, string> = {
   'licenses/libheif.txt': 'libheif-js/libheif-wasm/LICENSE',
 }
 
-const TYPES: Record<string, string> = { wasm: 'application/wasm', js: 'text/javascript', txt: 'text/plain; charset=utf-8' }
+const VIEWERS_ROOT = resolve('node_modules/@banou/hitch/app/viewers')
 
-const vendorFile = (name: string) => readFile(resolve('node_modules', VENDOR_ASSETS[name] ?? ''))
+const viewerAssets = (): Record<string, string> => {
+  const mapped: Record<string, string> = {}
+  for (const entry of readdirSync(VIEWERS_ROOT, { recursive: true, withFileTypes: true })) {
+    if (!entry.isFile()) continue
+    const rel = posix.join(entry.parentPath.slice(VIEWERS_ROOT.length).replace(/\\/g, '/').replace(/^\//, ''), entry.name)
+    mapped[`viewers/${rel}`] = `@banou/hitch/app/viewers/${rel}`
+  }
+  return mapped
+}
+
+const TYPES: Record<string, string> = {
+  wasm: 'application/wasm',
+  js: 'text/javascript',
+  txt: 'text/plain; charset=utf-8',
+  html: 'text/html; charset=utf-8',
+  css: 'text/css; charset=utf-8',
+  woff2: 'font/woff2',
+  ttf: 'font/ttf',
+  svg: 'image/svg+xml',
+}
+
+const vendorFile = (assets: Record<string, string>, name: string) => readFile(resolve('node_modules', assets[name] ?? ''))
 
 /** The paths of all that the app and its workers are bundled from. A worker's bundle is made before the app's. */
 const bundled = new Set<string>()
@@ -123,23 +153,32 @@ const bundledFrom = (): Plugin => ({
   },
 })
 
-/** Files copied as they are from packages: libav's worker and wasm under `/player/`, libheif under `/heif/`, and their licences. */
+/** Files copied as they are from packages: libav's worker and wasm under `/player/`, libheif under `/heif/`, Hitch viewers under `/viewers/`, and their licences. */
 const vendorAssets = (): Plugin => ({
   name: 'drive-vendor-assets',
   configureServer: server => {
     server.middlewares.use((req, res, next) => {
+      const assets = { ...VENDOR_ASSETS, ...viewerAssets() }
       const name = (req.url ?? '').split('?')[0]?.slice(1) ?? ''
-      if (!Object.hasOwn(VENDOR_ASSETS, name)) return next()
-      vendorFile(name).then(body => {
+      if (!Object.hasOwn(assets, name)) return next()
+      vendorFile(assets, name).then(body => {
         const reply = res as unknown as Reply
+        if (name.startsWith('viewers/')) {
+          reply.setHeader('x-frame-options', 'SAMEORIGIN')
+          reply.setHeader('content-security-policy', VIEWERS_CSP)
+        }
         reply.setHeader('content-type', TYPES[name.split('.').pop() ?? ''] ?? 'application/octet-stream')
         reply.end(body)
       }, next)
     })
   },
   generateBundle: async function () {
-    for (const name of Object.keys(VENDOR_ASSETS)) this.emitFile({ type: 'asset', fileName: name, source: await vendorFile(name) })
-    const copied = Object.values(VENDOR_ASSETS).map(path => `node_modules/${path}`)
+    const assets = { ...VENDOR_ASSETS, ...viewerAssets() }
+    for (const name of Object.keys(assets)) this.emitFile({ type: 'asset', fileName: name, source: await vendorFile(assets, name) })
+    const copied = [
+      ...Object.values(VENDOR_ASSETS).map(path => `node_modules/${path}`),
+      'node_modules/@banou/hitch/app/viewers/frame.html',
+    ]
     this.emitFile({ type: 'asset', fileName: 'licenses/all.txt', source: licensesOf([...bundled, ...copied]) })
   },
 })

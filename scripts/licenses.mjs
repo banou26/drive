@@ -13,7 +13,10 @@ const HOLDS = {
 }
 
 /** A licence that lies deeper in its package. */
-const DEEPER = { '@banou/media-player': ['src/lib/assets/noto-sans-jp.LICENSE.txt'] }
+const DEEPER = {
+  '@banou/hitch': ['app/viewers/LICENSES.txt'],
+  '@banou/media-player': ['src/lib/assets/noto-sans-jp.LICENSE.txt'],
+}
 
 const textIn = (...path) => readFileSync(join(...path), 'utf8').trim()
 
