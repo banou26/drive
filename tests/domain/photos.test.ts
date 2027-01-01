@@ -119,6 +119,33 @@ describe('timeline', () => {
     )
     expect(ids(timeline(scoped))).toEqual(['in-photos', 'in-sub', 'in-lower', 'in-upper', 'dup-b-inside'])
   })
+
+  test('raw, SVG, and PSD files without parsed media still enter the timeline while non-media files stay out', () => {
+    const raw = viewOf(
+      [
+        folder('photos', 'Photos'),
+        file('dng', 'shot.dng', 'photos', { modifiedAt: AT + 30, createdAt: AT + 10 }),
+        file('svg', 'icon.svg', 'photos', { modifiedAt: 0, createdAt: AT + 20 }),
+        file('psd', 'layout.psd', 'photos', { modifiedAt: AT + 10, createdAt: AT }),
+        file('txt', 'notes.txt', 'photos'),
+        file('pdf', 'report.pdf', 'photos'),
+      ],
+      [
+        content('c-dng', { mime: 'application/octet-stream' }),
+        content('c-svg', { mime: 'image/svg+xml' }),
+        content('c-psd', { mime: 'application/octet-stream' }),
+        content('c-txt', { mime: 'text/plain' }),
+        content('c-pdf', { mime: 'application/pdf' }),
+      ],
+    )
+    const items = timeline(raw)
+    expect(ids(items)).toEqual(['dng', 'svg', 'psd'])
+    expect(items.map(item => item.media)).toEqual([
+      { kind: 'image', takenAt: AT + 30, width: 0, height: 0 },
+      { kind: 'image', takenAt: AT + 20, width: 0, height: 0 },
+      { kind: 'image', takenAt: AT + 10, width: 0, height: 0 },
+    ])
+  })
 })
 
 describe('dayKey', () => {

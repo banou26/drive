@@ -54,6 +54,44 @@ const walkEntry = async (entry: FileSystemEntry, path: string[]): Promise<Picked
 export const walkAll = async (handles: readonly FileSystemHandle[]) =>
   (await Promise.all(handles.map(handle => walkHandle(handle, [])))).flat()
 
+export type WalkResult = { picked: Picked[], failed: number }
+
+const walkHandleSettled = async (handle: FileSystemHandle, path: string[]): Promise<WalkResult> => {
+  if (handle.kind === 'file') {
+    const file = handle as FileSystemFileHandle
+    try {
+      return { picked: [{ file: await file.getFile(), handle: file, path }], failed: 0 }
+    } catch {
+      return { picked: [], failed: 1 }
+    }
+  }
+  const inner = [...path, handle.name]
+  const picked: Picked[] = []
+  let failed = 0
+  try {
+    for await (const child of (handle as Directory).values()) {
+      const next = await walkHandleSettled(child, inner)
+      picked.push(...next.picked)
+      failed += next.failed
+    }
+  } catch {
+    failed += 1
+  }
+  return { picked, failed }
+}
+
+/** Walks launched handles without letting one unreadable handle drop the rest of the batch. */
+export const walkAllSettled = async (handles: readonly FileSystemHandle[]): Promise<WalkResult> => {
+  const results = await Promise.all(handles.map(handle => walkHandleSettled(handle, [])))
+  const picked: Picked[] = []
+  let failed = 0
+  for (const result of results) {
+    picked.push(...result.picked)
+    failed += result.failed
+  }
+  return { picked, failed }
+}
+
 /** Files chosen in the picker. Must be called straight from the click, which the picker needs. */
 export const pickFiles = (): Promise<Picked[]> =>
   orNothing(async () => walkAll(await showOpenFilePicker({ multiple: true })))

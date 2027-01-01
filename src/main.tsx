@@ -52,5 +52,10 @@ const render = (app: App, mount: Platform['packages']['mount']) => {
   )
 }
 
-if (location.pathname.startsWith('/s/')) void import('./share').then(module => module.default())
+const openDrive = () => {
+  history.replaceState(null, '', '/')
+  void startDrive(render)
+}
+
+if (location.pathname.startsWith('/s/')) void import('./share').then(module => module.default(openDrive))
 else void startDrive(render)

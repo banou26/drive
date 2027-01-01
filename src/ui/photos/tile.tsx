@@ -4,9 +4,11 @@ import type { Tile as Box } from './layout'
 import type { ThumbSource } from './use-thumb'
 
 import { css } from '@emotion/react'
-import { Film, Star } from 'lucide-react'
+import { Film, Image, Star } from 'lucide-react'
 import { memo } from 'react'
 
+import { fileExtension } from '../../domain/media-kind'
+import { mediaFor } from '../../domain/photos'
 import Check from './check'
 import { durationText } from './labels'
 import { sliceKey, useThumb } from './use-thumb'
@@ -14,11 +16,11 @@ import { sliceKey, useThumb } from './use-thumb'
 /** One tile. `thumb` names its picture for the grid's `ThumbSource`, and `tint` is shown while it loads. */
 export type GridItem = { id: Id, name: string, starred: boolean, media?: Media, tint?: string, thumb?: string }
 
-export const gridItem = (node: FileNode, content: Content): GridItem => ({
+export const gridItem = (node: FileNode, content: Content, media?: Media): GridItem => ({
   id: node.id,
   name: node.name,
   starred: node.starred,
-  media: content.media,
+  media: media ?? mediaFor(node, content) ?? undefined,
   tint: content.thumbs?.tint,
   thumb: content.thumbs && sliceKey(content.thumbs.grid),
 })
@@ -70,6 +72,20 @@ const frameStyle = css`
   }
 `
 
+const plainStyle = css`
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+`
+
+const plainLabelStyle = css`
+  font-size: 11px;
+  font-weight: 500;
+  letter-spacing: 0.04em;
+  line-height: 1;
+`
+
 const cornerStyle = css`
   position: absolute;
   bottom: 6px;
@@ -96,6 +112,7 @@ const Tile = ({ item, index, box, thumbs, selectable, selected, active, onPick }
   const { media } = item
   const url = useThumb(item.thumb, thumbs)
   const video = media?.kind === 'video'
+  const ext = fileExtension(item.name).toUpperCase()
   return (
     <div
       role="gridcell"
@@ -108,7 +125,14 @@ const Tile = ({ item, index, box, thumbs, selectable, selected, active, onPick }
       onClick={event => onPick(index, event.shiftKey ? 'range' : 'open', event)}
     >
       <div css={frameStyle} style={{ background: item.tint ?? 'var(--control)' }}>
-        {url ? <img src={url} alt="" draggable={false} /> : video && item.thumb === undefined ? <Film size={20} aria-hidden /> : null}
+        {url ? <img src={url} alt="" draggable={false} /> : item.thumb === undefined ? (
+          video ? <Film size={20} aria-hidden /> : (
+            <span css={plainStyle} aria-hidden>
+              <Image size={20} aria-hidden />
+              {ext ? <span css={plainLabelStyle}>{ext}</span> : null}
+            </span>
+          )
+        ) : null}
         {video && media.durationMs !== undefined ? <span css={cornerStyle} style={{ right: 8 }}>{durationText(media.durationMs)}</span> : null}
         {item.starred ? <span css={cornerStyle} style={{ left: 8 }}><Star size={14} fill="currentColor" aria-label="Favorite" /></span> : null}
       </div>

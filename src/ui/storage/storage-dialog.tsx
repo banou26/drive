@@ -13,6 +13,7 @@ import ConfirmDialog from '../shared/confirm-dialog'
 import Dialog, { dialogActions, dialogError } from '../shared/dialog'
 import { messageOf } from '../shared/message'
 import { cancelled } from '../shared/picker'
+import { canPickFolder } from './background-label'
 import { amountsLine, testLine } from './describe'
 import { fieldsStyle, noteStyle, ProblemLine, SelectField, TextField } from './fields'
 import { checkForm, emptyForm, formOf } from './form'
@@ -72,7 +73,7 @@ const SIGN_INS: Array<{ value: SignIn, label: string }> = [
   { value: 'token', label: 'Token' },
 ]
 
-export const canPickFolder = () => typeof (globalThis as { showDirectoryPicker?: unknown }).showDirectoryPicker === 'function'
+export { canPickFolder }
 
 type Props = { entry: BackendEntry | null, onClose: () => void }
 

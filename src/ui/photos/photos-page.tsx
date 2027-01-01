@@ -53,7 +53,7 @@ const PhotosPage = () => {
     const kept = favorites ? all.filter(item => item.node.starred) : all
     return groupByDay(query === '' ? kept : searchPhotos(kept, query, zone), zone)
   }, [view, favorites, query, zone])
-  const items = useMemo(() => days.flatMap(day => day.items.map(item => gridItem(item.node, item.content))), [days])
+  const items = useMemo(() => days.flatMap(day => day.items.map(item => gridItem(item.node, item.content, item.media))), [days])
   const thumbs = useLibraryThumbs()
   const groups = useMemo(() => {
     const today = dayAt(now, zone)

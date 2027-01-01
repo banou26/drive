@@ -79,6 +79,9 @@ const next = (job: UploadJob, event: JobEvent): Partial<UploadJob> | null => {
   }
 }
 
+/** Whether two millisecond timestamps fall in the same whole second. */
+export const sameSecond = (a: number, b: number): boolean => Math.floor(a / 1000) === Math.floor(b / 1000)
+
 /** The job after `event`, or the same object when the event does not apply in its phase. */
 export const transition = (job: UploadJob, event: JobEvent): UploadJob => {
   const change = next(job, event)

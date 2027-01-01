@@ -1,5 +1,6 @@
 import type { Row } from './listing'
 
+import { IMAGE_EXTENSIONS, VIDEO_EXTENSIONS } from '../../domain/media-kind'
 import { isFile } from '../../domain/types'
 
 /** Visual categories for browsing only. Opening a file still checks its bytes. */
@@ -24,8 +25,8 @@ const extensions: Partial<Record<FileKind, string>> = {
   sheet: 'xls xlsx xlsm ods numbers tsv csv',
   slides: 'ppt pptx pptm odp key',
   pdf: 'pdf',
-  image: 'jpg jpeg png gif bmp webp avif heic heif jxl tif tiff svg dng raw arw cr2 cr3 nef orf raf rw2 ico',
-  video: 'mp4 mov mkv m4v webm avi mpg mpeg m2ts wmv flv 3gp',
+  image: IMAGE_EXTENSIONS,
+  video: VIDEO_EXTENSIONS,
   audio: 'mp3 m4a ogg wav flac aac aiff wma opus m3u m3u8',
   archive: 'zip rar 7z tar tgz gz bz2 xz zst',
   code: 'js mjs cjs ts jsx tsx json yml yaml html htm css xml toml py rs go sh java rb c cpp h',

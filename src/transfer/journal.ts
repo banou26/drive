@@ -2,7 +2,7 @@ import type { Id } from '../domain/types'
 import type { UploadJob } from './job'
 
 import { done, openDeviceDb, request } from '../backends/device-db'
-import { transition } from './job'
+import { sameSecond, transition } from './job'
 
 export type StoredJob = { job: UploadJob, handle?: FileSystemFileHandle }
 
@@ -89,7 +89,7 @@ export const fileOf = async (handle: FileSystemFileHandle, job: UploadJob): Prom
   try {
     if (await (handle as Permissioned).queryPermission?.({ mode: 'read' }) !== 'granted') return null
     const file = await handle.getFile()
-    return file.size === job.size && file.lastModified === job.modifiedAt ? file : null
+    return file.size === job.size && sameSecond(file.lastModified, job.modifiedAt) ? file : null
   } catch {
     return null
   }

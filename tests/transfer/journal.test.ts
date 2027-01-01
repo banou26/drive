@@ -4,7 +4,7 @@ import type { UploadJob } from '../../src/transfer/job'
 
 import { describe, expect, test } from 'vite-plus/test'
 
-import { createIdbJobStore } from '../../src/transfer/journal'
+import { createIdbJobStore, fileOf } from '../../src/transfer/journal'
 import { fakeIndexedDB } from './idb'
 
 const job = (id: string): UploadJob => ({
@@ -64,5 +64,28 @@ describe('createIdbJobStore', () => {
     expect(await journal.assign(selection, 'hidden')).toBe(true)
     expect(await createIdbJobStore('lib', factory).all()).toEqual(selection.map(({ job }) => ({ job: { ...job, owner: 'hidden' } })))
     expect(await createIdbJobStore('lib', undefined).assign(selection, 'other')).toBe(false)
+  })
+})
+
+describe('fileOf', () => {
+  test('matches handles within the same whole second and rejects a different second', async () => {
+    const saved: UploadJob = { ...job('pic'), name: 'pic.jpg', size: 3, modifiedAt: 1_700_000_000_123 }
+    const sameSec = new File(['abc'], 'pic.jpg', { lastModified: 1_700_000_000_000 })
+    const sameHandle = {
+      kind: 'file',
+      name: 'pic.jpg',
+      queryPermission: async () => 'granted',
+      getFile: async () => sameSec,
+    } as unknown as FileSystemFileHandle
+    expect(await fileOf(sameHandle, saved)).toBe(sameSec)
+
+    const otherSec = new File(['abc'], 'pic.jpg', { lastModified: 1_699_999_999_999 })
+    const otherHandle = {
+      kind: 'file',
+      name: 'pic.jpg',
+      queryPermission: async () => 'granted',
+      getFile: async () => otherSec,
+    } as unknown as FileSystemFileHandle
+    expect(await fileOf(otherHandle, saved)).toBeNull()
   })
 })

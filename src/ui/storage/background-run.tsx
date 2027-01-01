@@ -1,10 +1,9 @@
 import { useEffect, useState } from 'react'
 
-import { canMoveFiles } from '../../app/folders'
 import { needsServicePage } from '../../transfer/policy'
 import { useLibrary, useSession } from '../context'
 import Checkbox from '../shared/checkbox'
-import { canPickFolder } from './storage-dialog'
+import { backgroundRunLabel } from './background-label'
 import { lineStyle, mainStyle } from './storage-row'
 
 const FAILED = 'Could not change background uploads. Try again.'
@@ -16,8 +15,7 @@ const BackgroundRun = () => {
   const [busy, setBusy] = useState(false)
   const [note, setNote] = useState('')
   const needsTab = needsServicePage(view)
-  const label = needsTab ? 'Run in the background' : canPickFolder() && canMoveFiles()
-    ? 'Sync and upload with this tab closed' : 'Keep uploading when this tab closes'
+  const label = backgroundRunLabel(needsTab)
 
   useEffect(() => {
     if (busy || !navigator.locks || !('BroadcastChannel' in globalThis)) return

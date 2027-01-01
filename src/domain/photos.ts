@@ -1,5 +1,6 @@
 import type { Album, Content, FileNode, Id, LibraryView, Media } from './types'
 
+import { mediaKindOf } from './media-kind'
 import { isTrashed, pathOf } from './tree'
 import { isFile, PACK_MIME } from './types'
 
@@ -39,8 +40,16 @@ export const inPhotosFolder = (view: LibraryView, id: Id): boolean => {
   return chain.length >= 2 && top !== undefined && top.parentId === null && !isFile(top) && top.name.toLowerCase() === 'photos'
 }
 
+/** A file's parsed media metadata, or minimal fallback metadata for image/video files without a preview. */
+export const mediaFor = (node: FileNode, content: Content): Media | null => {
+  if (content.media) return content.media
+  const kind = mediaKindOf(node.name, content.mime)
+  if (!kind) return null
+  return { kind, takenAt: node.modifiedAt || node.createdAt, width: 0, height: 0 }
+}
+
 /**
- * Every untrashed file inside a root `Photos` folder whose content has media, newest first, ties by node id.
+ * Every untrashed file inside a root `Photos` folder that is a photo or video, newest first, ties by node id.
  * The same bytes kept as two files inside `Photos` are one photo: only the file with the smallest id stands for them.
  */
 export const timeline = memo((view): TimelineItem[] => {
@@ -49,7 +58,8 @@ export const timeline = memo((view): TimelineItem[] => {
     .filter(node => inPhotosFolder(view, node.id))
     .flatMap(node => {
       const content = view.contents.get(node.contentId)
-      return content?.media ? [{ node, content, media: content.media }] : []
+      const media = content ? mediaFor(node, content) : null
+      return content && media ? [{ node, content, media }] : []
     })
     .sort((a, b) => b.media.takenAt - a.media.takenAt || (a.node.id < b.node.id ? -1 : 1))
     .filter(item => !seen.has(item.content.id) && seen.add(item.content.id))

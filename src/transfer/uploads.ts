@@ -9,7 +9,7 @@ import { roomIn, sealedSize } from '../backends/fkn'
 import { FKN_BACKEND, isFile } from '../domain/types'
 import { errorCode } from '../platform/port'
 import { createFactFinder } from './facts'
-import { transition } from './job'
+import { sameSecond, transition } from './job'
 import { takeOver } from './journal'
 import { creation, linking, mayRepeat, placeOfJob, planAdd, repeatOf } from './plan'
 import { isLeaving, placeFor, targetsOf } from './policy'
@@ -266,7 +266,7 @@ export const createUploads = (options: UploadsOptions): Uploads => {
   }
 
   const waitingFor = (job: UploadJob, file: File) => job.phase === 'needs-file' && job.name === file.name
-    && job.size === file.size && job.modifiedAt === file.lastModified && !sources.has(job.id)
+    && job.size === file.size && sameSecond(job.modifiedAt, file.lastModified) && !sources.has(job.id)
 
   const supply = (id: Id, file: File, handle?: FileSystemFileHandle) => {
     sources.set(id, file)

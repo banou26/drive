@@ -143,12 +143,35 @@ describe('recover', () => {
     expect(phases(b)).toEqual(['needs-file'])
     expect((await journal.all()).map(stored => stored.job.phase)).toEqual(['needs-file'])
     b.provide(picked([file('photo.jpg', 'pixelsss', 5)]))
-    b.provide(picked([file('photo.jpg', 'pixels', 6)]))
+    b.provide(picked([file('photo.jpg', 'pixels', 1005)]))
     b.provide(picked([file('other.jpg', 'pixels', 5)]))
     expect(phases(b)).toEqual(['needs-file'])
     b.provide(picked([file('photo.jpg', 'pixels', 5)]))
     await until(b, () => phases(b)[0] === 'done')
     expect(named(second.library, 'photo.jpg')).toHaveLength(1)
+  })
+
+  test('a reselected file matching within the same whole second resumes a waiting job', async () => {
+    const shared = world()
+    const journal = createMemoryJobStore()
+    const first = await rig({ shared, journal })
+    const release = first.platform.hold('objects.put')
+    const a = first.start()
+    await a.add(picked([file('shared.jpg', 'pixels', 1_700_000_000_456)]), null)
+    a.close()
+    release()
+
+    const second = await rig({ shared, journal, tabId: 'tab-b', presence: deadOwner })
+    const b = second.start()
+    await b.recover()
+    expect(phases(b)).toEqual(['needs-file'])
+
+    b.provide(picked([file('shared.jpg', 'pixels', 1_700_000_001_000)]))
+    expect(phases(b)).toEqual(['needs-file'])
+
+    b.provide(picked([file('shared.jpg', 'pixels', 1_700_000_000_000)]))
+    await until(b, () => phases(b)[0] === 'done')
+    expect(named(second.library, 'shared.jpg')).toHaveLength(1)
   })
 
   test('a job with a granted handle queues again with the handle file', async () => {

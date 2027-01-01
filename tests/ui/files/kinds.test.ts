@@ -10,8 +10,9 @@ const item = (name: string, date = 0): Row => ({ node: file(name, name), date, s
 describe('display categories', () => {
   test.each([
     ['archive.tar.GZ', 'archive'], ['Travel budget.ODS', 'sheet'], ['Product.key', 'slides'],
-    ['concert.m4a', 'audio'], ['photo.HEIC', 'image'], ['IMG_0001.CR3', 'image'], ['video.webm', 'video'],
-    ['concert.m2ts', 'video'], ['sample.ts', 'code'],
+    ['concert.m4a', 'audio'], ['photo.HEIC', 'image'], ['IMG_0001.CR3', 'image'], ['design.PSD', 'image'],
+    ['vector.svg', 'image'], ['raw.dng', 'image'], ['video.webm', 'video'],
+    ['concert.m2ts', 'video'], ['clip.ogv', 'video'], ['sample.ts', 'code'],
     ['paper.pdf', 'pdf'], ['draft.md', 'document'], ['script.tsx', 'code'],
     ['.pdf', 'other'], ['README', 'other'], ['no.such.extension', 'other'],
   ])('%s is shown as %s', (name, kind) => {
