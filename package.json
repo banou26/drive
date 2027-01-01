@@ -76,7 +76,7 @@
   },
   "devDependencies": {
     "@banou/fkn-3p-auth": "^0.2.1",
-    "@banou/hitch": "^0.0.49",
+    "@banou/hitch": "^0.0.51",
     "@banou/media-player": "^0.10.86",
     "@banou/ponyfill": "^0.0.29",
     "@banou/social": "^0.1.5",
