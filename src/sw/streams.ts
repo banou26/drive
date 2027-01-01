@@ -1,7 +1,7 @@
-import type { InlineType } from '../domain/sniff'
+import type { MediaType } from '../domain/sniff'
 import type { FromWorker, Lost, ToPort, ToWorker } from './protocol'
 
-import { isInlineType } from '../domain/sniff'
+import { isMediaType } from '../domain/sniff'
 import { disposition } from './disposition'
 import { DOWNLOAD_PREFIX, MEDIA_PREFIX } from './protocol'
 import { parseRange } from './range'
@@ -30,7 +30,7 @@ type Link = { port: MessagePort, handlers: Map<number, (message: ToPort) => void
 
 type Waiting = { name: string, size: number | null, link: Link, forget: ReturnType<typeof setTimeout> }
 
-type Media = { mime: InlineType, size: number, link: Link, clientId: string }
+type Media = { mime: MediaType, size: number, link: Link, clientId: string }
 
 type Running = { token: string, hush: () => void, fail: () => void }
 
@@ -193,7 +193,7 @@ export const createStreams = (options: StreamOptions = {}): Streams => {
       const forgetting = setTimeout(() => forget(message.token), forgetMs)
       waiting.set(message.token, { name: message.name, size: message.size, link: linkOf(port), forget: forgetting })
     } else if (message.route === 'media') {
-      if (!clientId || !isInlineType(message.mime) || !Number.isSafeInteger(message.size) || message.size < 0) return
+      if (!clientId || !isMediaType(message.mime) || !Number.isSafeInteger(message.size) || message.size < 0) return
       media.set(message.token, { mime: message.mime, size: message.size, link: linkOf(port), clientId })
       port.addEventListener('close', () => {
         if (media.get(message.token)?.link.port === port) close(message.token)

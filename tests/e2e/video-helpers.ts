@@ -1,24 +1,42 @@
-import type { Locator, Page } from '@playwright/test'
+import type { BrowserContext, Locator, Page } from '@playwright/test'
 
 import { readFileSync } from 'node:fs'
+import { fileURLToPath } from 'node:url'
 
 import { expect, within } from './fixture'
+
+export const HOST = 'https://player.sdbx.app'
+const PACKAGE = new URL('../../node_modules/@banou/media-player/', import.meta.url)
 
 // H.264 in Matroska, 64x64, 2 s at 10 fps with no B-frames, which libav remuxes without a timestamp warning. One line of
 // subtitles stands in all of it.
 export const CLIP = readFileSync(new URL('./media/clip.mkv', import.meta.url))
 
+/** Same video stream in MP4 with faststart, playable by native `<video>` in Chromium, Firefox, and WebKit. */
+export const MP4 = readFileSync(new URL('./media/clip.mp4', import.meta.url))
+
 /** As `CLIP`, but 3 s long and without subtitles, so a page can tell which of the two plays. */
 export const LONGER = readFileSync(new URL('./media/longer.mkv', import.meta.url))
 
-/** The player's chunks, workers, wasm and fonts, and the frame decoder that shares libav with it. */
-export const PLAYER = /^\/(assets\/(own-player|video|player-assets|worker|jassub-worker(-modern)?|default|noto-sans-jp)-[\w-]+\.\w+|player\/.*)$/
+/** Drive-origin player wrapper chunks, thumbnail frame decoder, libav assets, and any accidentally bundled player assets. */
+export const PLAYER = /^\/(assets\/(own-player|player-assets|video-frames|jassub-worker(-modern)?|noto-sans-jp)-[\w-]+\.\w+|player\/.*)$/
 
 const LIBAV = '/player/libav-worker.js'
 
+/** Serves the hosted `@banou/media-player` widget at `HOST`, or a page there that never answers, and has FKN allow it. */
+export const allowPlayer = async (context: BrowserContext, answers = true) => {
+  const page = `<!doctype html><meta charset="utf-8"><body>${answers ? '<script type="module" src="/app/embed.js"></script>' : ''}`
+  await context.route(`${HOST}/**`, route => {
+    const { pathname } = new URL(route.request().url())
+    return pathname === '/' ? route.fulfill({ contentType: 'text/html', body: page }) : route.fulfill({ path: fileURLToPath(new URL(`.${pathname}`, PACKAGE)) })
+  })
+  // The player asks FKN who is signed in, for the settings in their account.
+  await context.route('https://fkn.app/**', route => route.fulfill({ contentType: 'text/html', body: '' }))
+  await context.addInitScript(host => Object.assign(globalThis, { __driveWidget: `${host}/` }), HOST)
+}
+
 /**
- * Every libav worker the page starts, playback and frame decoding alike, and whether each has ended. The player's own
- * preview generator is one more of them beside the playback one, so a count tells it apart.
+ * Every Drive-origin libav worker the page starts (used for thumbnails and seek-bar frames), and whether each has ended.
  */
 export const libavWorkers = (page: Page) => {
   const started: { closed: boolean }[] = []
@@ -31,6 +49,24 @@ export const libavWorkers = (page: Page) => {
     })
   })
   return { count: () => started.length, open: () => started.filter(entry => !entry.closed).length }
+}
+
+const isHostedLibav = (pathname: string) => {
+  try {
+    return readFileSync(fileURLToPath(new URL(`.${pathname}`, PACKAGE)), 'utf8').includes('makeRemuxer')
+  } catch {
+    return false
+  }
+}
+
+/** Every libav worker started from the hosted player origin `HOST` (excluding subtitle workers). */
+export const hostedWorkers = (page: Page) => {
+  const started: string[] = []
+  page.on('worker', worker => {
+    const { origin, pathname } = new URL(worker.url(), HOST)
+    if (origin === HOST && isHostedLibav(pathname)) started.push(pathname)
+  })
+  return { count: () => started.length, paths: () => [...started] }
 }
 
 type View = { nodes: Map<string, { name: string, contentId?: string }>, contents: Map<string, { thumbs?: { seek?: { every: number, frames: unknown[] } } }> }
@@ -62,10 +98,10 @@ export const imageSources = (page: Page) =>
 export const playing = (video: Locator) =>
   expect.poll(() => video.evaluate((element: HTMLVideoElement) => element.currentTime, null, { timeout: 20_000 }), { timeout: 20_000 }).toBeGreaterThan(0.2)
 
-/** Opens the video tile `tile` and waits until it plays. */
+/** Opens the video tile `tile` and waits until it plays inside the hosted player frame. */
 export const play = async (page: Page, tile: Locator, name: string) => {
   await tile.click()
-  const player = page.getByRole('dialog', { name }).locator('[data-player]')
+  const player = page.getByRole('dialog', { name }).frameLocator('iframe').locator('body')
   await playing(player.locator('video'))
   return player
 }

@@ -1,5 +1,5 @@
 import type { ByteSource } from '../backends/port'
-import type { InlineType } from '../domain/sniff'
+import type { MediaType } from '../domain/sniff'
 import type { FromWorker, Lost } from '../sw/protocol'
 import type { Serving } from './serve'
 import type { WorkerPort } from './streams'
@@ -16,7 +16,7 @@ export type MediaHost = {
   listen: (receive: (message: unknown) => void) => void
 }
 
-type Entry = { token: string, source: ByteSource, mime: InlineType, port: MessagePort | null, serving: Serving | null }
+type Entry = { token: string, source: ByteSource, mime: MediaType, port: MessagePort | null, serving: Serving | null }
 
 const isLost = (message: unknown): message is Lost =>
   (message as Lost | null)?.type === 'lost' && typeof (message as Lost).token === 'string'
@@ -80,7 +80,7 @@ export const mediaWith = (host: MediaHost) => {
     })
   }
 
-  return async (source: ByteSource, mime: InlineType): Promise<Media> => {
+  return async (source: ByteSource, mime: MediaType): Promise<Media> => {
     listen()
     const entry: Entry = { token: crypto.randomUUID(), source, mime, port: null, serving: null }
     open.set(entry.token, entry)
@@ -107,4 +107,4 @@ const windowHost: MediaHost = {
 let page: ReturnType<typeof mediaWith> | null = null
 
 /** A url this page alone can load `source` from, inline as `mime`, with ranges, until `close`. */
-export const openMedia = (source: ByteSource, mime: InlineType): Promise<Media> => (page ??= mediaWith(windowHost))(source, mime)
+export const openMedia = (source: ByteSource, mime: MediaType): Promise<Media> => (page ??= mediaWith(windowHost))(source, mime)

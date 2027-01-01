@@ -184,6 +184,16 @@ describe('the media route', () => {
     close()
   })
 
+  test.for(['video/mp4', 'video/webm', 'video/x-matroska'])('serves %s video bytes for native fallback playback', async mime => {
+    const { media, get } = rig()
+    const { url, close } = await media(patterned(100), mime as 'video/mp4' | 'video/webm' | 'video/x-matroska')
+    const response = await get(url, { range: 'bytes=10-29', destination: 'video' })
+    expect(response?.status).toBe(206)
+    expect(response?.headers.get('content-type')).toBe(mime)
+    expect(firstDifference(await bodyOf(response), 10)).toBe(-1)
+    close()
+  })
+
   test.for(['text/html', 'image/svg+xml', 'application/xhtml+xml', 'text/xml', ''])('open as %j is ignored', async mime => {
     const streams = createStreams()
     const { port1, port2 } = new MessageChannel()

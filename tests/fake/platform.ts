@@ -373,7 +373,10 @@ export const createFakePlatform = (server: FakeServer, options: FakeDeviceOption
         }),
     },
     frames: options.frames ?? noFrames,
-    packages: options.packages ?? { mount: () => Promise.reject(fail('unavailable', 'packages: not in this fake')) },
+    packages: options.packages ?? {
+      prepareWidget: () => Promise.reject(fail('unavailable', 'packages: not in this fake')),
+      mount: () => Promise.reject(fail('unavailable', 'packages: not in this fake')),
+    },
     setIdle: idle => void idleSaid.push(idle),
     social: options.social ?? { share: async () => ({ ok: true, sent: false }) },
   }

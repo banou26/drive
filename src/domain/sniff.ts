@@ -9,6 +9,19 @@ export type InlineType = typeof INLINE_TYPES[number]
 export const isInlineType = (value: unknown): value is InlineType =>
   (INLINE_TYPES as readonly unknown[]).includes(value)
 
+/** Video container types streamed over `/__media/` for the native `<video>` fallback when the hosted player cannot open. */
+export const VIDEO_TYPES = [
+  'video/mp4', 'video/webm', 'video/quicktime', 'video/x-matroska',
+  'video/x-msvideo', 'video/mp2t', 'video/mpeg', 'video/x-flv',
+] as const
+
+export type VideoType = typeof VIDEO_TYPES[number]
+
+export type MediaType = InlineType | VideoType
+
+export const isMediaType = (value: unknown): value is MediaType =>
+  isInlineType(value) || (VIDEO_TYPES as readonly unknown[]).includes(value)
+
 /** How many first bytes `kindOf` wants: enough for every signature, and the sample a text check reads. */
 export const SNIFF_BYTES = 4_096
 
@@ -85,18 +98,32 @@ const isProgramStream = (head: Uint8Array) => {
   return (flags & 0xf1) === 0x21 || (flags & 0xc4) === 0x44
 }
 
-/** A video container, played by a player that reads the bytes itself. Give it 389 bytes when the content has them. */
-export const isVideoContainer = (head: Uint8Array): boolean => {
-  const major = brand(head)
-  if (major !== null) return !IMAGE_BRANDS.has(major) && !AUDIO_BRANDS.has(major)
-  return at(head, [0x1a, 0x45, 0xdf, 0xa3])
-    || riff(head, 'AVI ')
-    || isProgramStream(head)
-    || (head[0] === 0x47 && head[188] === 0x47)
-    // M2TS puts a four-byte timestamp before each 188-byte packet. Check three sync bytes inside the file.
-    || (head[4] === 0x47 && head[196] === 0x47 && head[388] === 0x47)
-    || at(head, [0x46, 0x4c, 0x56, 0x01])
+const hasAscii = (head: Uint8Array, text: string, limit = head.length): boolean => {
+  const end = Math.min(head.length, limit)
+  for (let offset = 0; offset + text.length <= end; offset++) {
+    if (has(head, text, offset)) return true
+  }
+  return false
 }
+
+/** The video container MIME type from a file's first bytes, or `null` when not a recognized video container. Give it 389 bytes when available. */
+export const sniffVideoMime = (head: Uint8Array): VideoType | null => {
+  const major = brand(head)
+  if (major !== null) {
+    if (IMAGE_BRANDS.has(major) || AUDIO_BRANDS.has(major)) return null
+    return major === 'qt  ' ? 'video/quicktime' : 'video/mp4'
+  }
+  if (at(head, [0x1a, 0x45, 0xdf, 0xa3])) return hasAscii(head, 'webm', 64) ? 'video/webm' : 'video/x-matroska'
+  if (riff(head, 'AVI ')) return 'video/x-msvideo'
+  if (isProgramStream(head)) return 'video/mpeg'
+  // M2TS puts a four-byte timestamp before each 188-byte packet. Check three sync bytes inside the file.
+  if ((head[0] === 0x47 && head[188] === 0x47) || (head[4] === 0x47 && head[196] === 0x47 && head[388] === 0x47)) return 'video/mp2t'
+  if (at(head, [0x46, 0x4c, 0x56, 0x01])) return 'video/x-flv'
+  return null
+}
+
+/** A video container, played by a player that reads the bytes itself. Give it 389 bytes when the content has them. */
+export const isVideoContainer = (head: Uint8Array): boolean => sniffVideoMime(head) !== null
 
 /** A HEIF still image (HEIC and its kin) by the major brand of its `ftyp`: a video that only lists one as compatible stays a video. An AVIF is never one. */
 export const isHeif = (head: Uint8Array): boolean => {

@@ -15,7 +15,7 @@ import { FKN_BACKEND, isFile, PACK_MIME } from '../../src/domain/types'
 import { encodeSegment } from '../../src/library/codec'
 import { openMedia } from '../../src/transfer/media'
 import { browserMemoryProvider, createBrowserFrames } from './frames-browser'
-import { mountWidget } from './packages-browser'
+import { mountWidget, prepareWidget } from './packages-browser'
 import { createFakePlatform } from './platform'
 import { createFakeServer, sealedSize } from './server'
 
@@ -207,7 +207,7 @@ export const createBrowserPlatform = async (): Promise<Platform> => {
   const sites = createBrowserFrames()
   const device = createFakePlatform(server, {
     frames: sites.frames,
-    packages: { mount: mountWidget },
+    packages: { mount: mountWidget, prepareWidget },
     account: deviceState ? deviceState.account : DEFAULT_ACCOUNT,
     lastAccount: deviceState?.lastAccount,
     locked: deviceState?.locked,

@@ -1,13 +1,30 @@
-// `packages.mount` in the test build: what FKN does once it lets a widget start. A journey says where the widget's page
-// is, in `__driveWidget`. Without one every widget is refused, and Drive plays its videos itself.
-import type { Platform } from '../../src/platform/port'
+// `packages` in the test build: what FKN does to prepare and start a hosted widget. A journey says where the widget's
+// page is, in `__driveWidget`. Without one every widget is refused, and Drive falls back to native video playback.
+import type { Platform, PlatformErrorCode } from '../../src/platform/port'
 
 import { expose } from 'osra'
 
 import { platformError } from '../../src/platform/port'
 
+type WidgetGlobals = {
+  __driveWidget?: string
+  __drivePreparedWidgets?: Array<{ uri: string, widget: string, protocol: string }>
+  __drivePrepareWidgetError?: PlatformErrorCode
+}
+
+export const prepareWidget: Platform['packages']['prepareWidget'] = async (uri, { widget, protocol }) => {
+  const globals = globalThis as WidgetGlobals
+  globals.__drivePreparedWidgets ??= []
+  globals.__drivePreparedWidgets.push({ uri, widget, protocol })
+  if (globals.__drivePrepareWidgetError) {
+    throw platformError(globals.__drivePrepareWidgetError, `packages.prepareWidget: ${globals.__drivePrepareWidgetError}`)
+  }
+  if (!globals.__driveWidget) throw platformError('denied', `packages.prepareWidget: ${uri} was refused`)
+  return { version: '0.10.86' }
+}
+
 export const mountWidget: Platform['packages']['mount'] = async (uri, { iframe, protocol, payload, signal }) => {
-  const page = (globalThis as { __driveWidget?: string }).__driveWidget
+  const page = (globalThis as WidgetGlobals).__driveWidget
   if (!page) throw platformError('denied', `packages.mount: ${uri} was refused`)
   const lifetime = new AbortController()
   const { promise: closed, resolve: end } = Promise.withResolvers<void>()

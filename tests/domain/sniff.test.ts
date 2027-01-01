@@ -2,7 +2,7 @@
 import { viewerEndings } from '@banou/hitch/file'
 import { describe, expect, test } from 'vite-plus/test'
 
-import { isHeif, isOffice, isPdf, isText, isVideoContainer, kindOf, MAX_TEXT_BYTES, OFFICE_EXTENSIONS, sniffInline } from '../../src/domain/sniff'
+import { isHeif, isMediaType, isOffice, isPdf, isText, isVideoContainer, kindOf, MAX_TEXT_BYTES, OFFICE_EXTENSIONS, sniffInline, sniffVideoMime } from '../../src/domain/sniff'
 
 const bytes = (...parts: Array<string | number[]>) =>
   Uint8Array.from(parts.flatMap(part => (typeof part === 'string' ? Array.from(part, char => char.charCodeAt(0)) : part)))
@@ -156,6 +156,30 @@ describe('kindOf', () => {
   test('the bytes decide: a file named .heic that is not HEIF is not heif', () => {
     expect(kindOf('photo.heic', 5, text('hello'))).toEqual({ kind: 'none' })
     expect(kindOf('photo.HEIC', 100, bytes([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]))).toEqual({ kind: 'image', mime: 'image/png' })
+  })
+
+  test('sniffVideoMime distinguishes video containers and matches isMediaType', () => {
+    expect(sniffVideoMime(box('isom'))).toBe('video/mp4')
+    expect(sniffVideoMime(box('mp42'))).toBe('video/mp4')
+    expect(sniffVideoMime(box('qt  '))).toBe('video/quicktime')
+    expect(sniffVideoMime(bytes([0x1a, 0x45, 0xdf, 0xa3, 0x42, 0x82, 0x84], 'webm'))).toBe('video/webm')
+    expect(sniffVideoMime(bytes([0x1a, 0x45, 0xdf, 0xa3, 0x42, 0x82, 0x88], 'matroska'))).toBe('video/x-matroska')
+    expect(sniffVideoMime(bytes('RIFF', [0, 0, 0, 0], 'AVI LIST'))).toBe('video/x-msvideo')
+    expect(sniffVideoMime(bytes([0, 0, 1, 0xba, 0x44]))).toBe('video/mpeg')
+    expect(sniffVideoMime(transportStream())).toBe('video/mp2t')
+    expect(sniffVideoMime(transportStream(4))).toBe('video/mp2t')
+    expect(sniffVideoMime(bytes('FLV', [1, 5]))).toBe('video/x-flv')
+    expect(sniffVideoMime(box('avif'))).toBe(null)
+    expect(sniffVideoMime(box('M4A '))).toBe(null)
+    expect(sniffVideoMime(HTML)).toBe(null)
+
+    expect(isMediaType('image/png')).toBe(true)
+    expect(isMediaType('audio/flac')).toBe(true)
+    expect(isMediaType('video/mp4')).toBe(true)
+    expect(isMediaType('video/webm')).toBe(true)
+    expect(isMediaType('video/x-matroska')).toBe(true)
+    expect(isMediaType('text/html')).toBe(false)
+    expect(isMediaType('image/svg+xml')).toBe(false)
   })
 
   test('audio, video, and a text file only up to 2 MiB', () => {

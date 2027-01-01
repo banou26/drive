@@ -6,7 +6,7 @@ import { openAuthWindow } from '@banou/fkn-3p-auth'
 import { createGoogleAuthAdapter, DEFAULT_GOOGLE_INTERACTION_REASON } from '@banou/fkn-3p-auth/google'
 import { social } from '@banou/social'
 import { getBackgroundRun, isExtensionExposed, readExtensionHandshake, requestBackgroundRun, stopBackgroundRun } from '@fkn/lib/extension'
-import { mount } from '@fkn/lib/packages'
+import { mount, prepareWidget } from '@fkn/lib/packages'
 
 import { createFknFiles, translate } from './fkn-files'
 
@@ -37,7 +37,9 @@ const runningCode = (reason: string): CategoryRequest => ({ category: 'evaluatio
 
 const pageOf = (frame: Frame, iframe: HTMLIFrameElement): AttachedPage => ({
   backend: frame.backend() === 'extension' ? 'extension' : 'cloud',
-  goto: (url, timeout) => translate(frame.goto(url, timeout === undefined ? undefined : { timeout })),
+  goto: async (url, timeout) => {
+    await translate(frame.goto(url, timeout === undefined ? undefined : { timeout }))
+  },
   evaluate: <R, A>(run: ((arg: A) => R | Promise<R>) | string, arg?: A) => translate(frame.evaluate(run, arg)) as Promise<R>,
   post: (message, targetOrigin, transfer = []) => translate(frame.postMessage(message, targetOrigin, transfer)),
   onMessage: listener =>
@@ -95,6 +97,7 @@ export const createFknPlatform = (): Platform => ({
     signIn,
   },
   packages: {
+    prepareWidget: (uri, options) => translate(prepareWidget(uri, options)),
     mount: (uri, options) => translate(mount(uri, options)),
   },
   setIdle: idle => void root().then(({ shell }) => shell.setIdle(idle)).catch(() => {}),

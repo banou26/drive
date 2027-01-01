@@ -1,4 +1,4 @@
-import type { InlineType } from '../domain/sniff'
+import type { MediaType } from '../domain/sniff'
 
 export const DOWNLOAD_PREFIX = '/__dl/'
 export const MEDIA_PREFIX = '/__media/'
@@ -24,7 +24,7 @@ export const MEDIA_PREFIX = '/__media/'
  */
 export type Open =
   | { type: 'open', token: string, route: 'dl', name: string, size: number | null }
-  | { type: 'open', token: string, route: 'media', mime: InlineType, size: number }
+  | { type: 'open', token: string, route: 'media', mime: MediaType, size: number }
 
 export type ToWorker = Open | { type: 'close', token: string } | { type: 'ping' } | { type: 'claim' }
 

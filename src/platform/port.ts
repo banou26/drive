@@ -192,6 +192,15 @@ export type Platform = {
   }
   packages: {
     /**
+     * Has this device hold a widget's newest release whole, so that `mount` can start it without a network.
+     * Shows nothing and runs nothing of the widget. Rejects when the release cannot be prepared.
+     */
+    prepareWidget: (uri: string, options: {
+      widget: string
+      protocol: string
+      signal?: AbortSignal
+    }) => Promise<{ version: string }>
+    /**
      * Runs the widget of another FKN app in `iframe`, a frame of this page, and connects to it. FKN may first ask the
      * person, over the page and for as long as they take. Rejects when it does not start or `signal` aborts.
      */

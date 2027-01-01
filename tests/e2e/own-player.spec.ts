@@ -1,30 +1,14 @@
 // A video plays in the person's own player: the page that FKN runs from the player's package, here its real files on an
-// origin of their own, in the frame and under the policy that Drive gives it. Without it Drive plays the video itself, as
-// every other journey with a video does.
-import type { BrowserContext, Locator, Page } from '@playwright/test'
-
-import { fileURLToPath } from 'node:url'
+// origin of their own, in the frame and under the policy that Drive gives it. Without it Drive falls back to a native
+// `<video>` element streamed over `/__media/`.
+import type { Locator, Page } from '@playwright/test'
 
 import { diskFile, expect, row, rowMenu, shell, test, upload, uploadRow } from './fixture'
 import { albumFromSelection, crumb, folderWith, linkDialog, listed, signedOut } from './link-helpers'
 import { tile } from './photo-helpers'
-import { CLIP, dropThumbs, hoverSeekBar, LONGER, playing, previewPainted, seekFrames } from './video-helpers'
+import { allowPlayer, CLIP, dropThumbs, HOST, hostedWorkers, hoverSeekBar, LONGER, MP4, playing, previewPainted, seekFrames } from './video-helpers'
 
-const HOST = 'https://player.sdbx.app'
-const PACKAGE = new URL('../../node_modules/@banou/media-player/', import.meta.url)
 const PIXEL = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==', 'base64')
-
-/** Serves the widget at `HOST`, or a page there that never answers, and has FKN allow it. */
-const allowPlayer = async (context: BrowserContext, answers = true) => {
-  const page = `<!doctype html><meta charset="utf-8"><body>${answers ? '<script type="module" src="/app/embed.js"></script>' : ''}`
-  await context.route(`${HOST}/**`, route => {
-    const { pathname } = new URL(route.request().url())
-    return pathname === '/' ? route.fulfill({ contentType: 'text/html', body: page }) : route.fulfill({ path: fileURLToPath(new URL(`.${pathname}`, PACKAGE)) })
-  })
-  // The player asks FKN who is signed in, for the settings in their account.
-  await context.route('https://fkn.app/**', route => route.fulfill({ contentType: 'text/html', body: '' }))
-  await context.addInitScript(host => Object.assign(globalThis, { __driveWidget: `${host}/` }), HOST)
-}
 
 const added = async (page: Page, files: Record<string, Buffer>) => {
   await upload(page, Object.entries(files).map(([name, content]) => diskFile(name, content)))
@@ -51,11 +35,7 @@ const linkOf = async (page: Page) => {
 
 test('a video plays in the person\'s own player, which stays from one file to the next', async ({ page, context }) => {
   await allowPlayer(context)
-  const workers: string[] = []
-  page.on('worker', worker => {
-    const { origin, pathname } = new URL(worker.url(), HOST)
-    if (origin === HOST) workers.push(pathname)
-  })
+  const workers = hostedWorkers(page)
   await shell(page)
   await added(page, { 'a.mkv': CLIP, 'b.png': PIXEL, 'c.mkv': LONGER })
   for (const name of ['a.mkv', 'c.mkv']) await expect.poll(() => seekFrames(page, name), { timeout: 20_000 }).toBeGreaterThan(0)
@@ -78,7 +58,7 @@ test('a video plays in the person\'s own player, which stays from one file to th
   await expect(page.locator('dialog iframe')).toBeHidden()
   await expect.poll(() => video.evaluateAll(elements => elements.every(element => (element as HTMLVideoElement).readyState === 0))).toBe(true)
 
-  const before = workers.length
+  const before = workers.count()
   await next.click()
   await expect(page.getByRole('dialog', { name: 'c.mkv' })).toBeVisible()
   await playingFor(video, 3)
@@ -88,7 +68,7 @@ test('a video plays in the person\'s own player, which stays from one file to th
   // No pictures are stored for this one: a second worker would be reading the whole film to make them.
   await hoverSeekBar(page, frame.locator('body'))
   await expect(frame.locator('.progress-bar .cursor-time')).toBeVisible()
-  expect(workers.length - before).toBe(1)
+  expect(workers.count() - before).toBe(1)
 
   // The arrows seek while the player has the focus, and Escape goes through it.
   await video.click()
@@ -156,26 +136,96 @@ test('Escape closes the viewer after a click on a player that is still opening',
   await expect(page.getByRole('dialog')).toHaveCount(0)
 })
 
-test('a player that never answers gives way to the page\'s own, and is asked again only after ten minutes', async ({ page, context }) => {
+test('a player that never answers falls back to native video over /__media/, and retries after thirty seconds', async ({ page, context }) => {
   await allowPlayer(context, false)
   await shell(page)
-  await added(page, { 'a.mkv': CLIP, 'c.mkv': LONGER })
+  await added(page, { 'a.mp4': MP4, 'b.mp4': MP4 })
   const frames = page.locator('dialog iframe')
-  await row(page, 'a.mkv').dblclick()
+  await row(page, 'a.mp4').dblclick()
   await expect(frames).toHaveCount(1)
-  await playingFor(page.getByRole('dialog', { name: 'a.mkv' }).locator('[data-player] video'), 2)
+  const video = page.getByRole('dialog', { name: 'a.mp4' }).locator('[data-player] video')
+  await playingFor(video, 2)
+  expect(await video.getAttribute('src')).toMatch(/^\/__media\//)
   await expect(frames).toHaveCount(0)
 
   await page.keyboard.press('Escape')
-  await row(page, 'c.mkv').dblclick()
-  await expect(page.getByRole('dialog', { name: 'c.mkv' }).locator('[data-player] video')).toHaveCount(1, { timeout: 5_000 })
+  await row(page, 'b.mp4').dblclick()
+  const second = page.getByRole('dialog', { name: 'b.mp4' }).locator('[data-player] video')
+  await expect(second).toHaveCount(1, { timeout: 5_000 })
+  expect(await second.getAttribute('src')).toMatch(/^\/__media\//)
   await expect(frames).toHaveCount(0)
 
   await page.keyboard.press('Escape')
   await page.evaluate(() => {
     const now = Date.now
-    Date.now = () => now() + 600_000
+    Date.now = () => now() + 30_000
   })
-  await row(page, 'a.mkv').dblclick()
+  await row(page, 'a.mp4').dblclick()
   await expect(frames).toHaveCount(1)
 })
+
+test('coming back online clears the player fallback pause right away', async ({ page }) => {
+  await shell(page)
+  await added(page, { 'a.mp4': MP4, 'b.mp4': MP4 })
+  const frames = page.locator('dialog iframe')
+  await row(page, 'a.mp4').dblclick()
+  const video = page.getByRole('dialog', { name: 'a.mp4' }).locator('[data-player] video')
+  await playingFor(video, 2)
+  expect(await video.getAttribute('src')).toMatch(/^\/__media\//)
+  await expect(frames).toHaveCount(0)
+
+  await page.keyboard.press('Escape')
+  await row(page, 'b.mp4').dblclick()
+  await expect(page.getByRole('dialog', { name: 'b.mp4' }).locator('[data-player] video')).toHaveCount(1, { timeout: 5_000 })
+  await expect(frames).toHaveCount(0)
+
+  await page.keyboard.press('Escape')
+  await page.evaluate(host => {
+    Object.assign(globalThis, { __driveWidget: `${host}/` })
+    window.dispatchEvent(new Event('online'))
+  }, HOST)
+  await row(page, 'a.mp4').dblclick()
+  await expect(frames).toHaveCount(1)
+})
+
+test('online startup prepares the hosted player widget, while /background and offline boot skip it', async ({ page, context }) => {
+  await allowPlayer(context)
+  await shell(page)
+  await expect.poll(() => page.evaluate(() => (globalThis as { __drivePreparedWidgets?: unknown[] }).__drivePreparedWidgets ?? [])).toEqual([
+    { uri: 'npm:@banou/media-player', widget: 'player', protocol: 'fkn-video-player@1' },
+  ])
+
+  const bg = await context.newPage()
+  await bg.goto('/background')
+  await bg.waitForLoadState('load')
+  await expect(bg).toHaveURL(/\/background$/)
+  expect(await bg.evaluate(() => (globalThis as { __drivePreparedWidgets?: unknown[] }).__drivePreparedWidgets ?? [])).toEqual([])
+  await bg.close()
+
+  const offline = await context.newPage()
+  await offline.addInitScript(() => {
+    Object.defineProperty(navigator, 'onLine', { get: () => false })
+  })
+  await shell(offline)
+  expect(await offline.evaluate(() => (globalThis as { __drivePreparedWidgets?: unknown[] }).__drivePreparedWidgets ?? [])).toEqual([])
+  await offline.close()
+})
+
+for (const code of ['denied', 'unavailable', 'invalid'] as const) {
+  test(`prepareWidget ${code} rejection is ignored quietly during boot`, async ({ page, context }) => {
+    const errors: string[] = []
+    page.on('pageerror', error => errors.push(error.message))
+    page.on('console', message => {
+      if (message.type() === 'error') errors.push(message.text())
+    })
+    await allowPlayer(context)
+    await page.addInitScript(value => {
+      Object.assign(globalThis, { __drivePrepareWidgetError: value })
+    }, code)
+    await shell(page)
+    await expect.poll(() => page.evaluate(() => (globalThis as { __drivePreparedWidgets?: unknown[] }).__drivePreparedWidgets ?? [])).toEqual([
+      { uri: 'npm:@banou/media-player', widget: 'player', protocol: 'fkn-video-player@1' },
+    ])
+    expect(errors).toEqual([])
+  })
+}
