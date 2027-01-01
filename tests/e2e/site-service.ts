@@ -29,6 +29,10 @@ export const createSiteService = () => {
   let release = () => {}
   /** How many uploads were kept but answered with an error, `null` while each gets its real answer. */
   let refused: number | null = null
+  let releaseList = () => {}
+  let listHeld: Promise<void> | null = null
+  let listing = 0
+  let listRefused: number | null = null
 
   const signedIn = (req: IncomingMessage) => sessions.has(new RegExp(`(?:^|;\\s*)${COOKIE}=([\\w-]+)`).exec(req.headers.cookie ?? '')?.[1] ?? '')
 
@@ -49,6 +53,18 @@ export const createSiteService = () => {
     release()
   }
 
+  const holdList = () => {
+    const held = new Promise<void>(resolve => {
+      releaseList = resolve
+    })
+    listHeld = held
+  }
+
+  const freeList = () => {
+    listHeld = null
+    releaseList()
+  }
+
   const controls: Record<string, (req: IncomingMessage) => unknown> = {
     'GET /state': () => ({
       files: service.files(),
@@ -57,6 +73,8 @@ export const createSiteService = () => {
       uploads: service.uploads(),
       reads: service.state.reads,
       refused,
+      listing,
+      listRefused,
     }),
     'POST /seed': async req => {
       const chunks: Buffer[] = []
@@ -72,9 +90,31 @@ export const createSiteService = () => {
     'POST /refuse-commits': () => {
       refused = 0
     },
+    'POST /hold-list': holdList,
+    'POST /release-list': freeList,
+    'POST /refuse-list': () => {
+      listRefused = 0
+    },
+    'POST /allow-list': () => {
+      listRefused = null
+    },
   }
 
   const api = async (req: IncomingMessage, res: ServerResponse, path: string) => {
+    if (req.method === 'GET' && path.startsWith('/api/children')) {
+      if (listHeld) {
+        listing++
+        try {
+          await listHeld
+        } finally {
+          listing--
+        }
+      }
+      if (listRefused !== null) {
+        listRefused++
+        return reply(res, 409, '')
+      }
+    }
     const headers = FORWARDED.flatMap(name => (typeof req.headers[name] === 'string' ? [[name, req.headers[name]] as [string, string]] : []))
     const body = req.method === 'GET' || req.method === 'HEAD' ? undefined : Readable.toWeb(req) as ReadableStream<Uint8Array>
     const request = new Request(new URL(path, 'http://site.test'), { method: req.method, headers, body, duplex: 'half' } as RequestInit)

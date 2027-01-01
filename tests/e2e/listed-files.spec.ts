@@ -4,7 +4,7 @@ import type { Page } from '@playwright/test'
 
 import { go } from '../e2e-storage/rig'
 import { barAction, expect, fake, grid, newFolder, rename, row, rowMenu, shell, test } from './fixture'
-import { addSite, digest, serviceState, SITE, signIn } from './site-helpers'
+import { addSite, control, digest, serviceState, SITE, signIn } from './site-helpers'
 
 const seed = async (page: Page, files: Record<string, string>) => {
   for (const [path, body] of Object.entries(files)) {
@@ -116,21 +116,13 @@ test('shows Syncing files while a first crawl runs and reveals files without cli
   await shell(page)
   await seed(page, { 'hello.txt': 'world' })
   await addSite(page)
-  let release: () => void = () => {}
-  const held = new Promise<void>(resolve => { release = resolve })
-  let paused = false
-  await page.route('**/__site/api/children**', async route => {
-    if (!paused) {
-      paused = true
-      await held
-    }
-    await route.continue()
-  })
+  await control(page, 'hold-list')
   await signIn(page)
+  await expect.poll(async () => (await serviceState(page)).listing, { timeout: 15_000 }).toBe(1)
   await go(page, 'Files')
   await expect(page.getByText('Syncing files')).toBeVisible()
   await expect(page.getByText('This folder is empty')).toHaveCount(0)
-  release()
+  await control(page, 'release-list')
   await expect(row(page, 'hello.txt')).toBeVisible({ timeout: 20_000 })
 })
 
@@ -138,23 +130,18 @@ test('shows a crawl error alert with a Retry button that recovers when clicked',
   await shell(page)
   await seed(page, { 'recovered.txt': 'back' })
   await addSite(page)
-  let fail = true
-  let failures = 0
-  await page.route('**/__site/api/children**', async route => {
-    if (fail) {
-      failures++
-      return route.abort('internetdisconnected')
-    }
-    await route.continue()
-  })
+  await control(page, 'hold-list')
+  await control(page, 'refuse-list')
   await signIn(page)
+  await expect.poll(async () => (await serviceState(page)).listing, { timeout: 15_000 }).toBe(1)
   await go(page, 'Files')
-  await expect.poll(() => failures, { timeout: 20_000 }).toBeGreaterThanOrEqual(2)
+  await expect(page.getByText('Syncing files')).toBeVisible()
+  await control(page, 'release-list')
   const alert = page.getByRole('alert')
   await expect(alert).toBeVisible({ timeout: 20_000 })
   await expect(alert).toContainText(SITE)
   await expect(page.getByRole('button', { name: 'Sync', exact: true })).toBeVisible()
-  fail = false
+  await control(page, 'allow-list')
   await alert.getByRole('button', { name: 'Retry' }).click()
   await expect(row(page, 'recovered.txt')).toBeVisible({ timeout: 20_000 })
   await expect(alert).toHaveCount(0)
