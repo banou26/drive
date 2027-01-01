@@ -85,7 +85,11 @@ check(!/rel="(?:manifest|icon)"/.test(html), 'index.html names a manifest or an 
 for (const name of ['libav-worker.js', 'libav.wasm', 'libav-jspi.wasm']) check(existsSync(join(dir, 'player', name)), `player/${name} is missing`)
 for (const name of ['frame.html', 'index.js', 'pdf.js', 'office.js', 'sheets.js']) check(existsSync(join(dir, 'viewers', name)), `viewers/${name} is missing`)
 const entry = /<script type="module"[^>]*src="\/(assets\/index-[\w-]+\.js)"/.exec(html)?.[1]
-check(entry !== undefined && !read(entry).includes('makeRemuxer'), 'the entry chunk carries the video player')
+check(entry !== undefined && !read(entry).includes('makeRemuxer'), 'the entry chunk carries the video thumbnailer')
+check(!text.includes('onAmbientModeChange'), 'the build carries the bundled MediaPlayer component')
+const bundledPlayerAssets = files.filter(entry => /jassub|noto-sans-jp/i.test(entry.name)).map(entry => entry.name)
+check(bundledPlayerAssets.length === 0, `the build carries removed player assets: ${bundledPlayerAssets.join(', ')}`)
+check(!/jassub|noto-sans-jp/i.test(text), 'the build references jassub or noto-sans-jp')
 check(entry !== undefined && !read(entry).includes('The viewer must be served by this app.'), 'the entry chunk carries the document viewer')
 check(entry !== undefined && !read(entry).includes('hitch-text'), 'the entry chunk carries the markdown viewer')
 
@@ -104,7 +108,8 @@ check(read('licenses/libheif.txt').includes('GNU LESSER GENERAL PUBLIC LICENSE')
 
 // One package from the app, one from a worker and one that is copied, then the fonts, whose names end in a hash.
 const licenses = read('licenses/all.txt')
-for (const name of ['preact', 'lfa-ponyfill', 'libheif-js', '@banou/hitch']) check((`\n${licenses}`).includes(`\n${name} `), `licenses/all.txt does not name ${name}`)
+for (const name of ['preact', 'libav-wasm', 'libheif-js', '@banou/hitch']) check((`\n${licenses}`).includes(`\n${name} `), `licenses/all.txt does not name ${name}`)
+if (!fake) check((`\n${licenses}`).includes('\n@fkn/lib '), 'licenses/all.txt does not name @fkn/lib')
 check(licenses.includes('@embedpdf/viewer'), 'licenses/all.txt does not include viewers/LICENSES.txt')
 for (const { name } of files) {
   const font = /^(.+)-[\w-]{8}(\.(?:woff2?|otf|ttf))$/.exec(name)

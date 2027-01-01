@@ -7,15 +7,12 @@ const LINE = `\n\n${'-'.repeat(80)}\n\n`
 
 /** What others made of a package, which its own licence does not tell. */
 const HOLDS = {
-  '@banou/media-player': 'Its font noto-sans-jp.otf is Noto Sans JP, OFL-1.1.',
-  jassub: 'Its font default.woff2 is Liberation Sans, © 2010 Google Corporation, © 2012 Red Hat, Inc., OFL-1.1.',
   'libav-wasm': 'It is built from FFmpeg, https://ffmpeg.org, LGPL-2.1-or-later.',
 }
 
 /** A licence that lies deeper in its package. */
 const DEEPER = {
   '@banou/hitch': ['app/viewers/LICENSES.txt'],
-  '@banou/media-player': ['src/lib/assets/noto-sans-jp.LICENSE.txt'],
 }
 
 const textIn = (...path) => readFileSync(join(...path), 'utf8').trim()

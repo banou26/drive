@@ -62,7 +62,7 @@ const buildWorker = async (outDir: string, write: boolean): Promise<string> => {
   return output.output[0].code
 }
 
-// The video player compiles libav and jassub wasm (`wasm-unsafe-eval`) and plays through a MediaSource url (`blob:`).
+// Thumbnail generation compiles libav wasm (`wasm-unsafe-eval`) and native video fallback streams through `blob:`/`/__media/`.
 // Storage the person adds is reached from the browser, at any https host or on this machine.
 // A site storage's frames are FKN's own pages, and FKN runs the person's player on an origin of its own under sdbx.app.
 // Only the test build frames Google's and Microsoft's origins itself, through the e2e routes that stand in for them.
@@ -421,8 +421,6 @@ export default defineConfig(() => {
         { find: /^react-dom\/client$/, replacement: 'preact/compat/client' },
         { find: /^react-dom$/, replacement: 'preact/compat' },
         { find: /^react$/, replacement: 'preact/compat' },
-        // Under the GPL, and every browser has by now what jassub takes it for.
-        { find: /^rvfc-polyfill$/, replacement: resolve('scripts/nothing.mjs') },
       ],
     },
     optimizeDeps: {
