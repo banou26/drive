@@ -5,7 +5,7 @@ import type { GridItem } from './tile'
 import type { ThumbSource } from './use-thumb'
 
 import { css } from '@emotion/react'
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useState } from 'react'
 
 import { dropStyle } from '../files/list-style'
 import { carriesFiles } from '../files/pick'
@@ -71,6 +71,14 @@ type Props = {
 /** Justified rows of photos under day headers, drawn only near the viewport, as one focusable grid. */
 const PhotoGrid = ({ label, items, groups, thumbs, selection = emptySelection, dispatch, onOpen, onDelete, onDrop, scrubber, empty }: Props) => {
   const { ref, frame } = useViewport()
+  const hasScrubber = Boolean(scrubber && items.length > 0)
+  const frameWidth = useLatest(frame.width)
+  useLayoutEffect(() => {
+    const element = ref.current
+    if (element && frameWidth.current > 0 && element.clientWidth !== frameWidth.current) {
+      element.dispatchEvent(new Event('scroll'))
+    }
+  }, [hasScrubber, ref, frameWidth])
   const [cursor, setCursor] = useState<number | null>(null)
   const [dropping, setDropping] = useState(false)
   const { rows, height } = useMemo(() => layout(groups, frame.width), [groups, frame.width])
@@ -206,7 +214,7 @@ const PhotoGrid = ({ label, items, groups, thumbs, selection = emptySelection, d
         </div>
         {items.length === 0 ? <div css={emptyStyle}>{empty}</div> : null}
       </div>
-      {scrubber && rows.length > 0 ? (
+      {hasScrubber ? (
         <Scrubber
           rows={rows}
           at={height > 0 ? frame.top / height : 0}
