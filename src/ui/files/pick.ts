@@ -51,7 +51,7 @@ const walkEntry = async (entry: FileSystemEntry, path: string[]): Promise<Picked
   return (await Promise.all(children.map(child => walkEntry(child, inner)))).flat()
 }
 
-const walkAll = async (handles: readonly FileSystemHandle[]) =>
+export const walkAll = async (handles: readonly FileSystemHandle[]) =>
   (await Promise.all(handles.map(handle => walkHandle(handle, [])))).flat()
 
 /** Files chosen in the picker. Must be called straight from the click, which the picker needs. */

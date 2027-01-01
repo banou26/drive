@@ -9,6 +9,7 @@ import Button from '../shared/button'
 import Feedback from '../shared/feedback'
 import TransfersPanel from '../transfers/transfers-panel'
 import Drawer from './drawer'
+import { LaunchConsumer } from './use-launch'
 import Rail from './rail'
 import TopBar from './top-bar'
 import { NARROW } from './top-bar-style'
@@ -102,6 +103,7 @@ const Shell = () => {
 
   return (
     <Feedback transfers={panel && jobs.length > 0 ? <TransfersPanel onHide={() => setPanel(false)} /> : null}>
+      <LaunchConsumer />
       <div css={style}>
         <aside css={railStyle}>
           <Rail onNewFolder={() => setNewFolder(true)} />
