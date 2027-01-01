@@ -45,3 +45,7 @@ test('Social finds the picker by its keyword and declaration, whose module a han
 test('the published package depends on nothing', () => {
   expect(pkg).not.toHaveProperty('dependencies')
 })
+
+test('declares microphone and speaker-selection so Media Player keeps Sound output inside fkn.app', () => {
+  expect(pkg.fkn.allow).toEqual(['microphone', 'speaker-selection'])
+})

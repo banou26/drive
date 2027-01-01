@@ -21,6 +21,10 @@
     "app": "fkn:app:1rf2zo5zdc2lxnsepun2ybzgyuq4v3va2pyzaaak4eykpjgq4hluq",
     "signed": true,
     "url": "https://drive.fkn.app/",
+    "allow": [
+      "microphone",
+      "speaker-selection"
+    ],
     "backgroundRun": {
       "page": "/background"
     },

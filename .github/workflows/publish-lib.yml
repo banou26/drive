@@ -130,7 +130,7 @@ jobs:
       - name: Sign the package in place
         env:
           FKN_RELEASE_KEY: ${{ secrets.FKN_RELEASE_KEY }}
-        run: npx --yes @fkn/sign@0.0.16 release . --npm --list "$RUNNER_TEMP/fkn-keys.json"
+        run: npx --yes @fkn/sign@0.0.25 release . --npm --list "$RUNNER_TEMP/fkn-keys.json"
 
       - name: Verify the artifact before it leaves the runner
         env:
@@ -181,7 +181,7 @@ jobs:
         run: |
           for attempt in $(seq 1 40); do
             set +e
-            npx --yes @fkn/sign@0.0.16 verify "npm:@banou/drive@$VERSION" --list "$RUNNER_TEMP/fkn-keys.json"
+            npx --yes @fkn/sign@0.0.25 verify "npm:@banou/drive@$VERSION" --list "$RUNNER_TEMP/fkn-keys.json"
             CODE=$?
             set -e
             if [ "$CODE" = "0" ]; then exit 0; fi

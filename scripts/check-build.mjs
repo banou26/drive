@@ -31,6 +31,7 @@ const manifest = JSON.parse(read('package.json') || '{}')
 check(manifest.name === pkg.name && manifest.version === pkg.version && manifest.main === pkg.main
   && manifest.keywords?.includes('fkn-type:app') && manifest.fkn?.backgroundRun?.page === '/background'
   && manifest.fkn.backgroundRun.everyHours === undefined, 'the site does not declare a continuous background run')
+check(JSON.stringify(manifest.fkn?.allow) === JSON.stringify(pkg.fkn?.allow), 'the site manifest does not mirror fkn.allow')
 const launcher = read(pkg.main)
 check(launcher.includes('https://drive.fkn.app/') && launcher.includes('https://photos.fkn.app/'), 'the site manifest does not lead to the launcher')
 check(!launcher.includes('drive-files@1'), 'the website launcher includes the npm file service')

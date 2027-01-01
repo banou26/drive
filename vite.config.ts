@@ -190,7 +190,7 @@ const sitePackage = (): Plugin => ({
   apply: 'build',
   async buildStart() {
     const { name, version, main, keywords, fkn } = JSON.parse(await readFile(resolve('package.json'), 'utf8'))
-    const manifest = { name, version, main, keywords, fkn: { backgroundRun: fkn.backgroundRun } }
+    const manifest = { name, version, main, keywords, fkn: { allow: fkn.allow, backgroundRun: fkn.backgroundRun } }
     this.emitFile({ type: 'asset', fileName: 'package.json', source: JSON.stringify(manifest) })
     this.emitFile({ type: 'chunk', fileName: main, id: resolve('src/package/launcher.ts') })
   },
