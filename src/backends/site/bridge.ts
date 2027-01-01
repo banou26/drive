@@ -1,4 +1,5 @@
 import type { AttachedPage } from '../../platform/port'
+import type { RawEntry } from '../raw'
 import type { SiteProvider } from './agent'
 import type { FromAgent, Hello, RefreshState, SiteOp, SiteOps, ToAgent } from './protocol'
 import type { Schedule } from './schedule'
@@ -34,6 +35,7 @@ export type Upload = (path: string, data: Blob | { size: number, stream: Readabl
  */
 export type Bridge = {
   call: <K extends Simple>(op: K, args: SiteOps[K]['args']) => Promise<SiteOps[K]['value']>
+  list: (prefix: string, onProgress?: (entries: readonly RawEntry[]) => void) => Promise<RawEntry[]>
   read: (path: string, start: number, end: number, signal?: AbortSignal) => ReadableStream<Uint8Array>
   upload: Upload
   close: () => void
@@ -89,16 +91,28 @@ export const createBridge = (options: BridgeOptions): Bridge => {
     target.handlers.clear()
   }
 
-  const ask = (target: Link, message: ToAgent, transfer: Transferable[] = [], ms = timeoutMs) =>
+  const ask = (
+    target: Link,
+    message: ToAgent,
+    transfer: Transferable[] = [],
+    ms = timeoutMs,
+    onProgress?: (entries: readonly RawEntry[]) => void,
+  ) =>
     new Promise<FromAgent>((resolve, reject) => {
       if (target.dead) return reject(LOST)
-      const stop = schedule(() => lose(target), ms)
+      let stop = schedule(() => lose(target), ms)
       const settle = () => {
         stop()
         target.handlers.delete(message.id)
       }
       target.handlers.set(message.id, {
         answer: reply => {
+          if ('type' in reply && reply.type === 'progress') {
+            stop()
+            stop = schedule(() => lose(target), ms)
+            onProgress?.(reply.entries)
+            return
+          }
           settle()
           resolve(reply)
         },
@@ -114,8 +128,14 @@ export const createBridge = (options: BridgeOptions): Bridge => {
       target.port.postMessage(message, transfer)
     })
 
-  const request = async (target: Link, message: ToAgent & { op: SiteOp }, transfer: Transferable[] = [], ms = timeoutMs) => {
-    const answer = await ask(target, message, transfer, ms)
+  const request = async (
+    target: Link,
+    message: ToAgent & { op: SiteOp },
+    transfer: Transferable[] = [],
+    ms = timeoutMs,
+    onProgress?: (entries: readonly RawEntry[]) => void,
+  ) => {
+    const answer = await ask(target, message, transfer, ms, onProgress)
     if (!('ok' in answer)) throw siteError('unavailable', 'The page answered out of turn.')
     if (!answer.ok) throw siteError(answer.code, answer.message)
     return answer.value
@@ -220,9 +240,12 @@ export const createBridge = (options: BridgeOptions): Bridge => {
             if (answer.type === 'end') {
               opened = null
               controller.close()
-            } else {
+            } else if (answer.type === 'chunk') {
               at += answer.data.byteLength
               controller.enqueue(answer.data)
+            } else {
+              opened = null
+              throw siteError('unavailable', 'The page answered out of turn.')
             }
             return
           } catch (error) {
@@ -238,6 +261,8 @@ export const createBridge = (options: BridgeOptions): Bridge => {
 
   return {
     call: (op, args) => retried(target => request(target, { id: nextId++, op, args })) as never,
+    list: (prefix, onProgress) =>
+      retried(target => request(target, { id: nextId++, op: 'list', args: [prefix] }, [], timeoutMs, onProgress)) as Promise<RawEntry[]>,
     read,
     upload: createUpload({
       chunkSize: provider.uploadChunk,

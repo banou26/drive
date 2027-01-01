@@ -53,7 +53,7 @@ export type Backend = {
   /** Separate access to unencrypted third-party files outside Drive's own managed objects. */
   crawl?: {
     /** All of them, or those under `folder`. */
-    list: (folder?: string) => Promise<CrawledObject[]>
+    list: (folder?: string, onProgress?: (entries: readonly CrawledObject[]) => void) => Promise<CrawledObject[]>
     open: (path: string, signal?: AbortSignal) => Promise<ByteSource>
     /** Only in a folder on this device: the SHA-256 of a file. The folder of another device can have another one of its name and size. */
     hash?: (path: string, size: number) => Promise<string>

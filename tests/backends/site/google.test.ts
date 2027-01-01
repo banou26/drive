@@ -670,4 +670,23 @@ describe('root-anchored crawl', () => {
     const source = await crawl.open('Taxes/2025.txt')
     expect(await text(source.read(0, 9))).toBe('tax-notes')
   })
+
+  test('batches parent folders into fewer list queries and emits incremental progress', async () => {
+    const rig = await googleRig({ service: { pageSize: 100 } })
+    for (let index = 0; index < 26; index++) {
+      const name = `folder-${String(index).padStart(2, '0')}`
+      rig.google.seed(`${name}/doc.txt`, { bytes: new TextEncoder().encode(`body-${index}`) })
+    }
+    const before = requested(rig, 'GET clients6.google.com/drive/v2internal/files')
+    const batches: string[][] = []
+    const found = await rig.store.list('/', entries => {
+      batches.push(entries.map(entry => entry.path))
+    })
+    const requests = requested(rig, 'GET clients6.google.com/drive/v2internal/files') - before
+    const expected = Array.from({ length: 26 }, (_, index) => `folder-${String(index).padStart(2, '0')}/doc.txt`).sort()
+    expect(found.map(entry => entry.path).sort()).toEqual(expected)
+    expect(batches.flat().sort()).toEqual(expected)
+    expect(batches.length).toBeGreaterThanOrEqual(2)
+    expect(requests).toBeLessThanOrEqual(5)
+  })
 })

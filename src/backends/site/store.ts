@@ -18,7 +18,7 @@ const toRaw = (error: unknown): unknown => {
 const { guard, guardStream } = guards(toRaw)
 
 /** A `RawStore` inside the service, through its page. A `signed-out` answer rejects `denied`. */
-export const createSiteStore = (session: Pick<SiteSession, 'call' | 'read' | 'upload'>): RawStore => {
+export const createSiteStore = (session: Pick<SiteSession, 'call' | 'list' | 'read' | 'upload'>): RawStore => {
   const store: Omit<RawStore, 'test'> = {
     put: async (path, data, { createOnly, signal, onProgress } = {}) => {
       if (createOnly && await guard(session.call('size', [path])) !== null) throw rawError('exists', `${path} exists`)
@@ -31,7 +31,7 @@ export const createSiteStore = (session: Pick<SiteSession, 'call' | 'read' | 'up
     copy: (from, to, { createOnly = false } = {}) => guard(session.call('copy', [from, to, createOnly])).then(() => {}),
     move: (from, to, size) => guard(session.call('move', [from, to, size])).then(() => {}),
     moveFolder: (from, to) => guard(session.call('moveFolder', [from, to])).then(() => {}),
-    list: prefix => guard(session.call('list', [prefix])),
+    list: (prefix, onProgress) => guard(session.list(prefix, onProgress)),
   }
   return { ...store, test: () => probe(store) }
 }
@@ -41,6 +41,7 @@ export const createRefusingStore = (code: RawError['code'], message: string): Ra
   const refuse = () => Promise.reject(rawError(code, message))
   return createSiteStore({
     call: refuse,
+    list: refuse,
     upload: refuse,
     read: () => new ReadableStream({ start: controller => controller.error(rawError(code, message)) }),
   })

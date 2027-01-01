@@ -300,6 +300,9 @@ export const createSession = (options: SessionOptions): Session => {
     sites,
     site: registry.site,
     changed: reconciler.kick,
+    onReady: id => {
+      if (!options.inBackground) void crawlRef?.refresh(id).catch(() => {})
+    },
     onRemoved: id => crawl.forgetBackend(id),
   })
   const crawl = createCrawl({ ...parts, files: platform.files, status: storage.status, now })

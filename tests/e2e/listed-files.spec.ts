@@ -111,3 +111,51 @@ test('files moved into a folder of Drive leave their storage once Drive has a co
   await expect(row(page, 'a.txt')).toBeVisible()
   await expect(row(page, 'trip')).toBeVisible()
 })
+
+test('shows Syncing files while a first crawl runs and reveals files without clicking Sync', async ({ page }) => {
+  await shell(page)
+  await seed(page, { 'hello.txt': 'world' })
+  await addSite(page)
+  let release: () => void = () => {}
+  const held = new Promise<void>(resolve => { release = resolve })
+  let paused = false
+  await page.route('**/__site/api/children**', async route => {
+    if (!paused) {
+      paused = true
+      await held
+    }
+    await route.continue()
+  })
+  await signIn(page)
+  await go(page, 'Files')
+  await expect(page.getByText('Syncing files')).toBeVisible()
+  await expect(page.getByText('This folder is empty')).toHaveCount(0)
+  release()
+  await expect(row(page, 'hello.txt')).toBeVisible({ timeout: 20_000 })
+})
+
+test('shows a crawl error alert with a Retry button that recovers when clicked', async ({ page }) => {
+  await shell(page)
+  await seed(page, { 'recovered.txt': 'back' })
+  await addSite(page)
+  let fail = true
+  let failures = 0
+  await page.route('**/__site/api/children**', async route => {
+    if (fail) {
+      failures++
+      return route.abort('internetdisconnected')
+    }
+    await route.continue()
+  })
+  await signIn(page)
+  await go(page, 'Files')
+  await expect.poll(() => failures, { timeout: 20_000 }).toBeGreaterThanOrEqual(2)
+  const alert = page.getByRole('alert')
+  await expect(alert).toBeVisible({ timeout: 20_000 })
+  await expect(alert).toContainText(SITE)
+  await expect(page.getByRole('button', { name: 'Sync', exact: true })).toBeVisible()
+  fail = false
+  await alert.getByRole('button', { name: 'Retry' }).click()
+  await expect(row(page, 'recovered.txt')).toBeVisible({ timeout: 20_000 })
+  await expect(alert).toHaveCount(0)
+})

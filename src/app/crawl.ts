@@ -223,7 +223,6 @@ export const createCrawl = (deps: CrawlDeps): CrawlStore => {
       }
       const latestConfig = library.view().backends.get(id)
       if (!latestConfig || closed) return
-      attempted.set(id, configSignature(latestConfig))
       const backend = backends().get(id)
       if (!backend?.crawl) return
 
@@ -235,15 +234,35 @@ export const createCrawl = (deps: CrawlDeps): CrawlStore => {
       }
       publish()
 
+      const hadCached = (byBackend.get(id)?.entries.length ?? 0) > 0
+      const partialByPath = new Map<string, CrawledFile>()
+      let lastPublished = 0
+
       try {
         const viewBefore = library.view()
         missed.set(id, [])
-        const found: readonly CrawledFile[] = await backend.crawl.list()
+        const onProgress = (entries: readonly CrawledFile[]) => {
+          if (closed || hadCached || entries.length === 0) return
+          for (const file of entries) partialByPath.set(file.path, file)
+          const nowMs = Date.now()
+          if (lastPublished !== 0 && nowMs - lastPublished < 150) return
+          const viewNow = library.view()
+          const entryNow = viewNow.backends.get(id)
+          if (!entryNow) return
+          const initial: readonly CrawledFile[] = [...partialByPath.values()]
+          const merged = missed.get(id)?.reduce((files, update) => update(files), initial) ?? initial
+          const filtered = filterCrawledEntries(entryNow, viewNow, filterCrawledEntries(entryNow, viewBefore, merged))
+          byBackend = new Map(byBackend).set(id, { backendId: id, crawledAt: deps.now(), entries: filtered })
+          lastPublished = nowMs
+          publish()
+        }
+        const found: readonly CrawledFile[] = await backend.crawl.list(undefined, onProgress)
         if (closed) return
         const rawEntries = missed.get(id)?.reduce((files, update) => update(files), found) ?? found
         const viewNow = library.view()
         const entryNow = viewNow.backends.get(id)
         if (!entryNow) return
+        attempted.set(id, configSignature(entryNow))
         const crawl: ProviderCrawl = {
           backendId: id,
           crawledAt: deps.now(),
@@ -262,6 +281,11 @@ export const createCrawl = (deps: CrawlDeps): CrawlStore => {
         await persist(id)
       } catch (error) {
         if (closed) return
+        if (!hadCached && byBackend.has(id)) {
+          const nextBy = new Map(byBackend)
+          nextBy.delete(id)
+          byBackend = nextBy
+        }
         status = new Map(status).set(id, 'error')
         errors = new Map(errors).set(id, errorLine(error))
         publish()

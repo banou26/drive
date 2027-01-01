@@ -85,6 +85,8 @@ export const createStorage = (parts: Parts, deps: {
   site?: (id: Id) => SiteSession | null
   /** Called when a folder becomes usable, so the copies it wants can be made. */
   changed?: () => void
+  /** Called when a storage finishes sign-in or gets folder access on this device. */
+  onReady?: (id: Id) => void
   onRemoved?: (id: Id) => void
   newId?: () => Id
 }): StorageCommands => {
@@ -205,17 +207,24 @@ export const createStorage = (parts: Parts, deps: {
       const session = sessionOf(id)
       const provider = entry?.kind === 'site' ? servedProvider(providers, entry) : undefined
       if (!deps.sites || entry?.kind !== 'site' || !provider || !session) return refuse('This storage cannot be signed in to here.')
-      return session.signIn()
+      return session.signIn().then(outcome => {
+        if (outcome === 'authed') deps.onReady?.(id)
+        return outcome
+      })
     },
     folder: deps.handles.get,
     linkFolder: async (id, handle) => {
       if (await deps.isKept?.(handle)) return refuse('Drive uses this folder already.')
       await deps.handles.set(id, handle)
       deps.changed?.()
+      deps.onReady?.(id)
     },
     allow: async id => {
       const allowed = await deps.handles.request(id)
-      if (allowed) deps.changed?.()
+      if (allowed) {
+        deps.changed?.()
+        deps.onReady?.(id)
+      }
       return allowed
     },
   }

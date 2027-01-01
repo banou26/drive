@@ -170,7 +170,8 @@ export const googleAgent: SiteAgent = (port, options) => {
 
   const split = (path: string) => (path === '' ? [] : path.split('/').filter(Boolean))
   const base = split(options.folder)
-  const WALK_CONCURRENCY = 4
+  const WALK_CONCURRENCY = 6
+  const WALK_BATCH_PARENTS = 20
   const WALK_MAX_FILES = 5_000
 
   // Google compares a title without its case.
@@ -279,35 +280,95 @@ export const googleAgent: SiteAgent = (port, options) => {
     await removeAll(older.map(item => item.id))
   }
 
-  const walk = async (rootParents: string[], rootPrefix: string): Promise<{ path: string, size: number, modified: number }[]> => {
+  const walk = async (
+    rootParents: string[],
+    rootPrefix: string,
+    onBatch?: (entries: { path: string, size: number, modified: number }[]) => void,
+  ): Promise<{ path: string, size: number, modified: number }[]> => {
     const out: { path: string, size: number, modified: number }[] = []
     const queue: Array<{ parents: string[], prefix: string }> = [{ parents: rootParents, prefix: rootPrefix }]
     let at = 0
     const worker = async () => {
       while (at < queue.length && out.length < WALK_MAX_FILES) {
-        const next = queue[at++]
-        if (!next) break
-        const children = await query(within(next.parents))
-        const subfolders = new Map<string, Item[]>()
-        const files = new Map<string, Item>()
-        for (const item of children) {
-          if (item.mimeType === FOLDER) subfolders.set(item.title, [...subfolders.get(item.title) ?? [], item])
-          else if (item.fileSize !== undefined && (!files.has(item.title) || oldest(files.get(item.title) as Item, item) < 0)) files.set(item.title, item)
+        const batch: Array<{ parents: string[], prefix: string }> = []
+        const parentIds: string[] = []
+        const seenParents = new Set<string>()
+        while (at < queue.length) {
+          const next = queue[at]
+          if (!next) break
+          const additions = next.parents.filter(id => !seenParents.has(id))
+          if (batch.length > 0 && parentIds.length + additions.length > WALK_BATCH_PARENTS) break
+          at++
+          batch.push(next)
+          for (const id of additions) {
+            seenParents.add(id)
+            parentIds.push(id)
+          }
         }
-        const join = (title: string) => (next.prefix ? `${next.prefix}/${title}` : title)
-        for (const item of files.values()) {
-          if (out.length >= WALK_MAX_FILES) break
-          out.push({ path: join(item.title), size: Number(item.fileSize), modified: Date.parse(item.createdDate) })
+        if (batch.length === 0) break
+        const children = await query(within(parentIds))
+        let buckets: Item[][]
+        if (batch.length === 1) {
+          buckets = [children]
+        } else {
+          buckets = batch.map(() => [])
+          const byParent = new Map<string, number[]>()
+          batch.forEach((entry, index) => {
+            for (const parent of entry.parents) {
+              const list = byParent.get(parent)
+              if (list) list.push(index)
+              else byParent.set(parent, [index])
+            }
+          })
+          for (const item of children) {
+            const matched = new Set<number>()
+            for (const ref of item.parents ?? []) {
+              const indices = byParent.get(ref.id)
+              if (!indices) continue
+              for (const index of indices) matched.add(index)
+            }
+            for (const index of matched) buckets[index]?.push(item)
+          }
         }
-        for (const [title, items] of subfolders) {
-          queue.push({ parents: items.sort(oldest).map(item => item.id), prefix: join(title) })
+        const added: { path: string, size: number, modified: number }[] = []
+        for (let index = 0; index < batch.length; index++) {
+          const next = batch[index]
+          const items = buckets[index] ?? []
+          if (!next) continue
+          const subfolders = new Map<string, Item[]>()
+          const files = new Map<string, Item>()
+          for (const item of items) {
+            if (item.mimeType === FOLDER) subfolders.set(item.title, [...subfolders.get(item.title) ?? [], item])
+            else if (item.fileSize !== undefined && (!files.has(item.title) || oldest(files.get(item.title) as Item, item) < 0)) files.set(item.title, item)
+          }
+          const join = (title: string) => (next.prefix ? `${next.prefix}/${title}` : title)
+          for (const item of files.values()) {
+            if (out.length >= WALK_MAX_FILES) break
+            const entry = { path: join(item.title), size: Number(item.fileSize), modified: Date.parse(item.createdDate) }
+            out.push(entry)
+            added.push(entry)
+          }
+          for (const [title, items] of subfolders) {
+            queue.push({ parents: items.sort(oldest).map(item => item.id), prefix: join(title) })
+          }
         }
+        if (added.length > 0) onBatch?.(added)
       }
     }
     while (at < queue.length && out.length < WALK_MAX_FILES) {
       await Promise.all(Array.from({ length: Math.min(WALK_CONCURRENCY, queue.length - at) }, worker))
     }
     return out
+  }
+
+  const listFiles = async (
+    prefix: string,
+    onBatch?: (entries: { path: string, size: number, modified: number }[]) => void,
+  ) => {
+    const rooted = prefix.startsWith('/')
+    const sub = split(rooted ? prefix.slice(1) : prefix)
+    const parents = await folderSet(rooted ? sub : [...base, ...sub])
+    return parents.length === 0 ? [] : walk(parents, sub.join('/'), onBatch)
   }
 
   const handleOf = (upload: string) => JSON.parse(upload) as Handle
@@ -387,12 +448,7 @@ export const googleAgent: SiteAgent = (port, options) => {
       folders.clear()
       return null
     },
-    list: async (prefix: string) => {
-      const rooted = prefix.startsWith('/')
-      const sub = split(rooted ? prefix.slice(1) : prefix)
-      const parents = await folderSet(rooted ? sub : [...base, ...sub])
-      return parents.length === 0 ? [] : walk(parents, sub.join('/'))
-    },
+    list: (prefix: string) => listFiles(prefix),
     begin: async (path: string, total: number, createOnly: boolean) => {
       const { title, dirs } = where(path)
       if (total === 0) return JSON.stringify({ path, title, parent: (await ensure(dirs))[0] ?? '', total, createOnly, location: null } satisfies Handle)
@@ -480,6 +536,16 @@ export const googleAgent: SiteAgent = (port, options) => {
     }
     if (message.type === 'cancel') return void opened.delete(message.id)
     if (message.op === 'open') return void opened.add(message.id)
+    if (message.op === 'list') {
+      try {
+        const prefix = (message.args as [string])[0]
+        const value = await listFiles(prefix, entries => port.postMessage({ id: message.id, type: 'progress', entries }))
+        port.postMessage({ id: message.id, ok: true, value })
+      } catch (error) {
+        fail(message.id, error)
+      }
+      return
+    }
     const op = ops[message.op]
     if (!op) return fail(message.id, unavailable(`No operation ${message.op}.`))
     try {

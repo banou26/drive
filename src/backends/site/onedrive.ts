@@ -290,7 +290,12 @@ export const onedriveAgent: SiteAgent = (port, options) => {
     return ((await accepted(created, 'a new folder')).json() as Promise<Item>).then(item => item.id)
   }
 
-  const walk = async (api: string, startUrl: string, startPrefix: string): Promise<{ path: string, size: number, modified: number }[]> => {
+  const walk = async (
+    api: string,
+    startUrl: string,
+    startPrefix: string,
+    onBatch?: (entries: { path: string, size: number, modified: number }[]) => void,
+  ): Promise<{ path: string, size: number, modified: number }[]> => {
     const files: Array<{ path: string, size: number, modified: number }> = []
     const queue: Array<{ url: string, prefix: string }> = [{ url: startUrl, prefix: startPrefix }]
     let at = 0
@@ -318,6 +323,7 @@ export const onedriveAgent: SiteAgent = (port, options) => {
           }
         }
         if (missing) continue
+        const added: Array<{ path: string, size: number, modified: number }> = []
         for (const item of items) {
           if (!item.name) continue
           const path = task.prefix ? `${task.prefix}/${item.name}` : item.name
@@ -328,16 +334,28 @@ export const onedriveAgent: SiteAgent = (port, options) => {
             })
           } else if (item.file && typeof item.size === 'number') {
             if (files.length < WALK_MAX_FILES) {
-              files.push({ path, size: item.size, modified: Date.parse(item.lastModifiedDateTime ?? '') || 0 })
+              const entry = { path, size: item.size, modified: Date.parse(item.lastModifiedDateTime ?? '') || 0 }
+              files.push(entry)
+              added.push(entry)
             }
           }
         }
+        if (added.length > 0) onBatch?.(added)
       }
     }
     while (at < queue.length && files.length < WALK_MAX_FILES) {
       await Promise.all(Array.from({ length: Math.min(WALK_CONCURRENCY, queue.length - at) }, worker))
     }
     return files
+  }
+
+  const listFiles = async (
+    prefix: string,
+    onBatch?: (entries: { path: string, size: number, modified: number }[]) => void,
+  ) => {
+    const api = await baseOf()
+    const normalized = split(prefix.startsWith('/') ? prefix.slice(1) : prefix).join('/')
+    return walk(api, itemUrl(api, segmentsOf(prefix), '/children?$top=1000&$select=id,name,size,folder,file,lastModifiedDateTime'), normalized, onBatch)
   }
 
   const handleOf = (upload: string) => JSON.parse(upload) as Handle
@@ -505,11 +523,7 @@ export const onedriveAgent: SiteAgent = (port, options) => {
       if ((await metaOf(api, to))?.folder) return null
       throw failure('not-found', `${from} is not in OneDrive.`)
     },
-    list: async (prefix: string) => {
-      const api = await baseOf()
-      const normalized = split(prefix.startsWith('/') ? prefix.slice(1) : prefix).join('/')
-      return walk(api, itemUrl(api, segmentsOf(prefix), '/children?$top=1000&$select=id,name,size,folder,file,lastModifiedDateTime'), normalized)
-    },
+    list: (prefix: string) => listFiles(prefix),
     begin: async (path: string, total: number) => {
       const api = await baseOf()
       const prev = await metaOf(api, path)
@@ -679,6 +693,16 @@ export const onedriveAgent: SiteAgent = (port, options) => {
     if (message.type === 'pull') return void pull(message.id)
     if (message.type === 'cancel') return cancel(message.id)
     if (message.op === 'open') return open(message.id, ...(message.args as [string, number, number]))
+    if (message.op === 'list') {
+      try {
+        const prefix = (message.args as [string])[0]
+        const value = await listFiles(prefix, entries => port.postMessage({ id: message.id, type: 'progress', entries }))
+        port.postMessage({ id: message.id, ok: true, value })
+      } catch (error) {
+        fail(message.id, error)
+      }
+      return
+    }
     const op = ops[message.op]
     if (!op) return fail(message.id, unavailable(`No operation ${message.op}.`))
     try {

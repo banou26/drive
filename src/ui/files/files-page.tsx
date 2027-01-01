@@ -114,6 +114,26 @@ const syncWrapStyle = css`
   flex: none;
 `
 
+const crawlErrorBarStyle = css`
+  display: flex;
+  flex: none;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 16px;
+  min-height: 36px;
+  padding: 6px 16px;
+  border-bottom: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--danger);
+  font-size: 13px;
+`
+
+const crawlErrorItemStyle = css`
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+`
+
 const updatingBarStyle = css`
   display: flex;
   flex: none;
@@ -211,6 +231,15 @@ const FilesPage = ({ folderId }: { folderId: Id | null }) => {
   useEffect(() => {
     void session.crawl.ensure()
   }, [session.crawl, backendsKey])
+
+  useEffect(() => {
+    const stops = [...view.backends.values()]
+      .filter(entry => entry.kind === 'site')
+      .map(entry => session.storage.watch(entry.id, () => void session.crawl.ensure()))
+    return () => {
+      for (const stop of stops) stop()
+    }
+  }, [session.storage, session.crawl, view.backends])
 
   const setViewMode = (next: FilesViewMode) => {
     setFilesViewMode(next)
@@ -337,6 +366,14 @@ const FilesPage = ({ folderId }: { folderId: Id | null }) => {
   ]
   const providers = allProviders(view)
   const syncing = [...crawl.status.values()].some(state => state === 'crawling')
+  const syncingCurrent = providerFilter === 'fkn' ? false
+    : providerFilter !== null ? crawl.status.get(providerFilter) === 'crawling' : syncing
+  const failedCrawls = [...crawl.errors.entries()].flatMap(([id, text]) => {
+    if (crawl.status.get(id) !== 'error') return []
+    if (providerFilter !== null && providerFilter !== id) return []
+    const info = providerInfoOf(view, id)
+    return info ? [{ id, name: info.name, text }] : []
+  })
   const updating = useMemo(
     () => updatingFiles(view, providerUpdates, reconcileActive),
     [view, providerUpdates, reconcileActive],
@@ -344,8 +381,16 @@ const FilesPage = ({ folderId }: { folderId: Id | null }) => {
 
   const title = mode === 'search' ? 'Search results' : mode === 'recent' ? 'Recent' : mode === 'starred' ? 'Starred'
     : crawledPath?.split('/').at(-1) ?? (folderId ? view.nodes.get(folderId)?.name : null) ?? 'Files'
-  const filtered = !!(filters.type || filters.modified || providerFilter)
-  const empty = mode === 'all' && !filtered ? (
+  const hasFilters = !!(filters.type || filters.modified)
+  const filtered = !!(hasFilters || providerFilter)
+  const empty = mode === 'all' && !hasFilters && syncingCurrent ? (
+    <>
+      <Loader2 size={32} css={spinStyle} aria-hidden />
+      <p css={emptyTitleStyle}>
+        {providerFilter ? `Syncing ${providerInfoOf(view, providerFilter)?.name ?? 'files'}` : 'Syncing files'}
+      </p>
+    </>
+  ) : mode === 'all' && !filtered ? (
     <>
       <FolderArt />
       <p css={emptyTitleStyle}>This folder is empty</p>
@@ -424,11 +469,21 @@ const FilesPage = ({ folderId }: { folderId: Id | null }) => {
             ))}
             <span css={syncWrapStyle}>
               <Button kind="quiet" disabled={syncing} onClick={() => void session.crawl.refresh()}>
-                <RefreshCw size={13} aria-hidden />
+                <RefreshCw size={13} css={syncing ? spinStyle : undefined} aria-hidden />
                 {syncing ? 'Syncing' : 'Sync'}
               </Button>
             </span>
           </nav>
+        ) : null}
+        {failedCrawls.length > 0 ? (
+          <div role="alert" css={crawlErrorBarStyle}>
+            {failedCrawls.map(item => (
+              <span key={item.id} css={crawlErrorItemStyle}>
+                <span>{`${item.name}: ${item.text}`}</span>
+                <Button kind="quiet" onClick={() => void session.crawl.refresh(item.id).catch(() => {})}>Retry</Button>
+              </span>
+            ))}
+          </div>
         ) : null}
         {updating.length > 0 ? (
           <div role="status" aria-live="polite" aria-label="Updating files" data-updating-bar css={updatingBarStyle}>

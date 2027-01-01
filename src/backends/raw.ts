@@ -42,7 +42,7 @@ export type RawStore = {
   move: (from: string, to: string, size: number) => Promise<void>
   /** Only where the service itself moves folders: the one at `from` with everything in it, by the same rules. */
   moveFolder?: (from: string, to: string) => Promise<void>
-  list: (prefix: string) => Promise<RawEntry[]>
+  list: (prefix: string, onProgress?: (entries: readonly RawEntry[]) => void) => Promise<RawEntry[]>
   /** Writes, reads back and removes a small probe object. */
   test: () => Promise<TestResult>
 }

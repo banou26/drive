@@ -278,3 +278,74 @@ test('a call answers what the agent answered, and a missing object is null', asy
   expect(await rig.bridge.call('whoami', [])).toBe('me')
   expect(await rig.bridge.call('size', ['none.txt'])).toBe(null)
 })
+
+test('list forwards progress batches and resets the inactivity deadline on each batch', async () => {
+  const listeners = new Set<(event: { origin: string, data: unknown, ports: readonly MessagePort[] }) => void>()
+  let agentPort: MessagePort | null = null
+  const timers: Array<{ run: () => void, ms: number, live: boolean }> = []
+  const schedule = (run: () => void, ms: number) => {
+    const entry = { run, ms, live: true }
+    timers.push(entry)
+    return () => { entry.live = false }
+  }
+  const page = {
+    backend: 'cloud',
+    goto: async () => {},
+    evaluate: async () => {},
+    post: async (_message: unknown, _origin: string, transfer?: Transferable[]) => {
+      agentPort = transfer?.[0] as MessagePort
+      agentPort.start()
+    },
+    onMessage: listener => {
+      listeners.add(listener)
+      return () => { listeners.delete(listener) }
+    },
+    onDocument: () => () => {},
+    allow: async () => true,
+    close: () => {},
+  } as AttachedPage
+  const bridge = createBridge({
+    page,
+    provider: { ...MEMORY_PROVIDER, agent: () => {} },
+    folder: 'Drive',
+    schedule,
+    timeoutMs: DEADLINE,
+  })
+  const batches: string[][] = []
+  let settled = false
+  const listing = bridge.list('/', entries => batches.push(entries.map(entry => entry.path))).finally(() => {
+    settled = true
+  })
+  expect(await until(() => agentPort !== null)).toBe(true)
+  let requestId = 0
+  const port = agentPort as unknown as MessagePort
+  port.onmessage = ({ data }: MessageEvent<{ id: number }>) => { requestId = data.id }
+  expect(await until(() => requestId !== 0)).toBe(true)
+
+  const firstTimer = timers[0]!
+  port.postMessage({ id: requestId, type: 'progress', entries: [{ path: 'a.txt', size: 1, modified: 1 }] })
+  expect(await until(() => batches.length === 1)).toBe(true)
+  expect(firstTimer.live).toBe(false)
+  expect(settled).toBe(false)
+
+  const secondTimer = timers[1]!
+  expect(secondTimer.live).toBe(true)
+  port.postMessage({ id: requestId, type: 'progress', entries: [{ path: 'b.txt', size: 2, modified: 2 }] })
+  expect(await until(() => batches.length === 2)).toBe(true)
+  expect(secondTimer.live).toBe(false)
+  expect(timers[2]?.live).toBe(true)
+
+  port.postMessage({
+    id: requestId,
+    ok: true,
+    value: [
+      { path: 'a.txt', size: 1, modified: 1 },
+      { path: 'b.txt', size: 2, modified: 2 },
+    ],
+  })
+  const result = await listing
+  expect(batches).toEqual([['a.txt'], ['b.txt']])
+  expect(result.map(entry => entry.path)).toEqual(['a.txt', 'b.txt'])
+  bridge.close()
+  port.close()
+})

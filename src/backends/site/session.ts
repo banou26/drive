@@ -36,7 +36,7 @@ export const createSeen = (seen = false): Seen => ({
  * empty page presented at the reader's origin, attached on the first read and closed with the first. On the browser's
  * own session a provider that is not `native` is never attached: every operation rejects `unavailable`.
  */
-export type SiteSession = Pick<Bridge, 'call' | 'read' | 'upload'> & {
+export type SiteSession = Pick<Bridge, 'call' | 'list' | 'read' | 'upload'> & {
   status: () => SiteStatus
   /** Whether the person signed in there on this device before. */
   seen: () => boolean
@@ -299,6 +299,7 @@ export const createSiteSession = (options: SiteSessionOptions): SiteSession => {
 
   return {
     call: (op, args) => run(bridge => bridge.call(op, args)),
+    list: (prefix, onProgress) => run(bridge => bridge.list(prefix, onProgress)),
     read,
     upload: (path, data, uploadOptions) => run(bridge => bridge.upload(path, data, uploadOptions)),
     status: () => status,

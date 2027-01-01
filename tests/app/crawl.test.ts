@@ -403,4 +403,127 @@ describe('crawl', () => {
     crawlA.close()
     libraryA.close()
   })
+
+  test('streams progress on a first crawl without persisting until complete, keeps cache on re-crawl, and retries after failure', async () => {
+    const w = storageWorld()
+    const d = await w.device()
+    const box = await d.storage.add(dav('Box', false))
+    const firstGate = Promise.withResolvers<void>()
+    const recrawlGate = Promise.withResolvers<void>()
+    let phase: 'first' | 'fail' | 'recrawl' | 'ok' = 'first'
+    let listCalls = 0
+
+    d.wraps.set(box, backend => ({
+      ...backend,
+      crawl: backend.crawl
+        ? {
+            ...backend.crawl,
+            list: async (_folder, onProgress) => {
+              listCalls++
+              if (phase === 'first') {
+                onProgress?.([{ path: 'early.txt', size: 1, modified: 1 }])
+                await firstGate.promise
+                return [
+                  { path: 'early.txt', size: 1, modified: 1 },
+                  { path: 'final.txt', size: 2, modified: 2 },
+                ]
+              }
+              if (phase === 'fail') {
+                onProgress?.([{ path: 'partial.txt', size: 1, modified: 1 }])
+                await firstGate.promise
+                throw new Error('temporary failure')
+              }
+              if (phase === 'recrawl') {
+                onProgress?.([{ path: 'replacement.txt', size: 3, modified: 3 }])
+                await recrawlGate.promise
+                return [{ path: 'replacement.txt', size: 3, modified: 3 }]
+              }
+              return [{ path: 'recovered.txt', size: 4, modified: 4 }]
+            },
+          }
+        : undefined,
+    }))
+
+    const crawl = createCrawl({ ...d.parts, files: d.platform.files, status: async () => 'ready', now: w.server.time })
+    const first = crawl.refresh(box)
+    await expect.poll(() => crawl.view().byBackend.get(box)?.entries.map(e => e.path)).toEqual(['early.txt'])
+    expect(crawl.view().status.get(box)).toBe('crawling')
+    expect((await d.platform.files.list()).some(item => item.path === crawlPath(box))).toBe(false)
+    firstGate.resolve()
+    await first
+    expect(crawl.view().byBackend.get(box)?.entries.map(e => e.path)).toEqual(['early.txt', 'final.txt'])
+    expect((await d.platform.files.list()).some(item => item.path === crawlPath(box))).toBe(true)
+
+    phase = 'recrawl'
+    const recrawl = crawl.refresh(box)
+    await expect.poll(() => crawl.view().status.get(box)).toBe('crawling')
+    expect(crawl.view().byBackend.get(box)?.entries.map(e => e.path)).toEqual(['early.txt', 'final.txt'])
+    recrawlGate.resolve()
+    await recrawl
+    expect(crawl.view().byBackend.get(box)?.entries.map(e => e.path)).toEqual(['replacement.txt'])
+    crawl.close()
+
+    const retryWorld = storageWorld()
+    const d2 = await retryWorld.device()
+    const site = await d2.storage.add(dav('Site', false))
+    let mode: 'fail' | 'ok' = 'fail'
+    let attempts = 0
+    d2.wraps.set(site, backend => ({
+      ...backend,
+      crawl: backend.crawl
+        ? {
+            ...backend.crawl,
+            list: async (_folder, onProgress) => {
+              attempts++
+              if (mode === 'fail') {
+                onProgress?.([{ path: 'partial.txt', size: 1, modified: 1 }])
+                throw new Error('offline')
+              }
+              return [{ path: 'recovered.txt', size: 4, modified: 4 }]
+            },
+          }
+        : undefined,
+    }))
+    const retryCrawl = createCrawl({ ...d2.parts, files: d2.platform.files, status: async () => 'ready', now: retryWorld.server.time })
+    await retryCrawl.ensure()
+    expect(attempts).toBe(1)
+    expect(retryCrawl.view().status.get(site)).toBe('error')
+    expect(retryCrawl.view().byBackend.has(site)).toBe(false)
+    mode = 'ok'
+    await retryCrawl.ensure()
+    expect(attempts).toBe(2)
+    expect(retryCrawl.view().byBackend.get(site)?.entries.map(e => e.path)).toEqual(['recovered.txt'])
+    expect(listCalls).toBe(2)
+    retryCrawl.close()
+  })
+
+  test('storage.signIn calls onReady only when sign-in returns authed', async () => {
+    const w = storageWorld()
+    const d = await w.device()
+    const ready: string[] = []
+    let outcome: 'authed' | 'closed' = 'closed'
+    const id = await d.storage.add({ kind: 'site', name: 'GDrive', provider: 'google-drive', jar: 'persistent', folder: 'FKN Drive', encrypted: true, mirror: false })
+    const storage = createStorage(d.parts, {
+      relay: d.platform.relay,
+      handles: createMemoryLocalHandles(),
+      sites: { frames: d.platform.frames, mount: () => ({}) as HTMLIFrameElement },
+      site: () => ({
+        status: () => 'signed-out',
+        seen: () => false,
+        subscribe: () => () => {},
+        signIn: async () => outcome,
+        call: async () => null,
+        list: async () => [],
+        read: () => new ReadableStream(),
+        upload: async () => {},
+        close: () => {},
+      }),
+      onReady: backendId => ready.push(backendId),
+    })
+    expect(await storage.signIn(id)).toBe('closed')
+    expect(ready).toEqual([])
+    outcome = 'authed'
+    expect(await storage.signIn(id)).toBe('authed')
+    expect(ready).toEqual([id])
+  })
 })

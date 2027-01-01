@@ -65,6 +65,7 @@ export type ToAgent = { id: number, op: SiteOp, args: unknown[] } | { id: number
 export type FromAgent =
   | { id: number, ok: true, value: unknown }
   | { id: number, ok: false, code: SiteCode, message: string }
+  | { id: number, type: 'progress', entries: RawEntry[] }
   | { id: number, type: 'chunk', data: Uint8Array }
   | { id: number, type: 'end' }
 

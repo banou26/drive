@@ -114,7 +114,7 @@ export const createExternalBackend = (
   })
 
   const crawl: NonNullable<Backend['crawl']> = {
-    list: (folder = '') => guard(raw.list(toRawPath(folder))),
+    list: (folder = '', onProgress) => guard(raw.list(toRawPath(folder), onProgress)),
     open: async (path, signal) => {
       const locator = toRawPath(path)
       // Not the size it was listed with, or a file that has grown since is read without its end.
