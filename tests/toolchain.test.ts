@@ -27,3 +27,9 @@ test('Drive and Media Player share one copy of libav-wasm', () => {
   const copies = Object.keys(packages).filter(path => path.endsWith('node_modules/libav-wasm'))
   expect(copies).toEqual(['node_modules/libav-wasm'])
 })
+
+test('Drive, FKN and Media Player share one copy of osra', () => {
+  const { packages } = read('package-lock.json')
+  const copies = Object.keys(packages).filter(path => path.endsWith('node_modules/osra'))
+  expect(copies).toEqual(['node_modules/osra'])
+})
